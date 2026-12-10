@@ -124,16 +124,11 @@ impl Display {
             (41, 184, 219),
             (255, 255, 255),
         ];
-        let width = rows.iter().map(Vec::len).max().unwrap_or(0).max(96) as f32 * 8.0;
-        let height = rows.len().max(36) as f32 * 9.0;
-        let (w, h) = self.canvas.output_size()?;
-        if w == 0 || h == 0 {
+        let Some(frame::FrameFit { scale, left, top }) =
+            frame::fit(rows, self.canvas.output_size()?)
+        else {
             return Ok(false);
-        }
-        let scale = (w as f32 / width).min(h as f32 / height);
-        let scale = if scale >= 1.0 { scale.floor() } else { scale };
-        let left = (w as f32 - width * scale) / 2.0;
-        let top = (h as f32 - height * scale) / 2.0;
+        };
         let mut pixels: [Vec<FRect>; 16] = std::array::from_fn(|_| Vec::new());
         for (row, cells) in rows.iter().enumerate() {
             for (column, cell) in cells.iter().enumerate() {
@@ -301,6 +296,15 @@ fn run(args: Args) -> Result<()> {
                     win_event: WindowEvent::FocusLost,
                     ..
                 } => input.focus(false, &mut packets),
+                Event::Window {
+                    win_event:
+                        WindowEvent::Resized(_, _)
+                        | WindowEvent::PixelSizeChanged(_, _)
+                        | WindowEvent::Exposed,
+                    ..
+                } if finished => {
+                    display.draw(&frame::decode(&pipe.output))?;
+                }
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
                     repeat: false,

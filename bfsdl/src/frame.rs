@@ -4,6 +4,28 @@ pub const END: u8 = 0x1e;
 pub const HOME: u8 = 0x0c;
 pub const DEFAULT: usize = 7;
 
+#[derive(Debug, PartialEq)]
+pub struct FrameFit {
+    pub scale: f32,
+    pub left: f32,
+    pub top: f32,
+}
+
+pub fn fit(rows: &[Vec<Cell>], output: (u32, u32)) -> Option<FrameFit> {
+    let (w, h) = output;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0).max(1) as f32 * 8.0;
+    let height = rows.len().max(1) as f32 * 9.0;
+    let scale = (w as f32 / width).min(h as f32 / height);
+    Some(FrameFit {
+        left: (w as f32 - width * scale) / 2.0,
+        top: (h as f32 - height * scale) / 2.0,
+        scale,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub byte: u8,
@@ -68,6 +90,24 @@ pub fn terminal_order(bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_uses_the_available_area_without_distorting_glyphs() {
+        let rows = decode(b"0123456789\n0123456789");
+        let wide = fit(&rows, (201, 100)).unwrap();
+        assert!((wide.scale * 80.0 - 201.0).abs() < 0.001);
+        assert!(wide.left.abs() < 0.001 && wide.top > 0.0);
+        let tall = fit(&rows, (100, 18)).unwrap();
+        assert_eq!(
+            tall,
+            FrameFit {
+                scale: 1.0,
+                left: 10.0,
+                top: 0.0
+            }
+        );
+        assert!(fit(&rows, (100, 0)).is_none());
+    }
 
     #[test]
     fn terminal_frame_order_spaces_and_sgr_are_preserved() {
