@@ -276,7 +276,7 @@ class AngularGrid:
                 bf.add(lower, 16)
                 bf.add(upper, -1)
 
-    def angular_ray(self, angle, correction, surface, marker, band, *, layer=None):
+    def angular_ray(self, angle, correction, surface, marker, band, *, layer=None, melee=False):
         bf = self.bf
         math = self.math
         with bf.scratch(19) as vx:
@@ -329,7 +329,15 @@ class AngularGrid:
                     self.sample(position, active, surface, marker, center=True)
                 else:
                     self.sample_layers(position, active, surface, marker, layer, distance, speed, x_first)
-            self.projection_band(distance, speed, correction, band)
+            if melee:
+                with bf.scratch(3) as limit:
+                    fraction, outside = limit + 1, limit + 2
+                    math.split(speed, 2, limit, fraction)
+                    math.less(limit, distance, outside)
+                    with bf.nonzero(outside):
+                        bf.clear(self.target)
+            else:
+                self.projection_band(distance, speed, correction, band)
             if layer is not None:
                 with bf.nonzero(marker):
                     self.projection_band(layer[3], layer[4], correction, layer[2])

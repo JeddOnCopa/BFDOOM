@@ -240,6 +240,7 @@ class GlyphCampaign(RealTimeCampaign):
                     for buffer, address in ((kind, surface), (depths, depth), (slots, slot)):
                         buffer.read(col, address)
                     compose(surface, depth, slot)
+                self.pose_camera()
                 for row in range(self.view_height):
                     self.pixels[row].write(col, self.column_pixels + row)
                     self.inks[row].write(col, self.column_inks + row)
@@ -248,6 +249,9 @@ class GlyphCampaign(RealTimeCampaign):
 
     def background(self, row):
         self.paint(row, " " if row <= self.view_height // 2 else ".", 1)
+
+    def pose_camera(self):
+        """Optional vertical projection adjustment of the finished scene column."""
 
     def write_view(self, reticle=False):
         bf = self.bf

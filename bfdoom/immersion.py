@@ -41,6 +41,11 @@ def visual_masks():
 class ImmersionCampaign(GlyphCampaign):
     visual_effects = True
     sprite_catalog = visual_masks()
+    weapon_visuals = (("P", PISTOL), ("G", SHOTGUN))
+    weapon_poses = (
+        (0, 0, False), (1, 1, False), (0, 1, True),
+        (0, 1, False), (2, 3, False), (-1, 2, False), (0, 3, False),
+    )
 
     def allocate_grid(self):
         bf = self.bf
@@ -231,18 +236,19 @@ class ImmersionCampaign(GlyphCampaign):
                         bf.set(pose, 5)
             with bf.nonzero(self.switching):
                 bf.set(pose, 6)
-            for weapon, (glyph, mask) in enumerate((("P", PISTOL), ("G", SHOTGUN))):
+            self.extra_weapon_pose(pose)
+            for weapon, (glyph, mask) in enumerate(self.weapon_visuals):
                 with bf.equal(self.weapon, weapon):
-                    for index, (x, y, flash) in enumerate((
-                        (0, 0, False), (1, 1, False), (0, 1, True),
-                        (0, 1, False), (2, 3, False), (-1, 2, False), (0, 3, False),
-                    )):
+                    for index, (x, y, flash) in enumerate(self.weapon_poses):
                         with bf.equal(pose, index):
                             self.stamp_weapon(mask, glyph, x, y, flash=flash)
         with bf.nonzero(self.damage_flash):
             for row in range(self.view_height):
                 for col in (0, self.view_width - 1):
                     bf.set(self.inks[row].base + 4 * col, 5)
+
+    def extra_weapon_pose(self, pose):
+        """Optional pose override emitted by a newer weapon set."""
 
     def control_note(self):
         # Present the existing realtime status without the long glyph legend.

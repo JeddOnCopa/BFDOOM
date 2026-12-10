@@ -180,22 +180,26 @@ class Campaign(GridEngine):
                         self.notice("miss")
                     self.bounded_add(self.shots, 99, 1)
                     bf.set(self.acted, 1)
-                    for number, ((_, hp, _), kind) in enumerate(zip(self.enemies, self.kinds), 1):
-                        with bf.equal(self.target, number):
-                            for _ in range(damage):
-                                with bf.nonzero(hp):
-                                    bf.add(hp, -1)
-                            self.notice("hit")
-                            with bf.zero(hp):
-                                bf.add(self.left, -1)
-                                self.bounded_add(self.kills, 99, 1)
-                                self.notice("kill")
-                            with bf.equal(kind, ord("Z")):
-                                with bf.zero(self.boss_phase):
-                                    for remaining in range(1, 7):
-                                        with bf.equal(hp, remaining):
-                                            bf.set(self.boss_phase, 1)
-                                            self.notice("phase")
+                    self.hit_target(damage)
+
+    def hit_target(self, damage):
+        bf = self.bf
+        for number, ((_, hp, _), kind) in enumerate(zip(self.enemies, self.kinds), 1):
+            with bf.equal(self.target, number):
+                for _ in range(damage):
+                    with bf.nonzero(hp):
+                        bf.add(hp, -1)
+                self.notice("hit")
+                with bf.zero(hp):
+                    bf.add(self.left, -1)
+                    self.bounded_add(self.kills, 99, 1)
+                    self.notice("kill")
+                with bf.equal(kind, ord("Z")):
+                    with bf.zero(self.boss_phase):
+                        for remaining in range(1, 7):
+                            with bf.equal(hp, remaining):
+                                bf.set(self.boss_phase, 1)
+                                self.notice("phase")
 
     def reload(self):
         bf = self.bf
@@ -368,6 +372,7 @@ class Campaign(GridEngine):
                 bf.literal(b"  RES ")
                 self.number(reserve)
                 bf.literal(self.weapon_art(weapon, art))
+        self.render_extra_weapon()
         with bf.nonzero(self.key):
             bf.literal(b"Key: held\n")
         for (_, hp, _), kind in zip(self.enemies, self.kinds):
@@ -431,6 +436,9 @@ class Campaign(GridEngine):
 
     def weapon_art(self, weapon, original):
         return original
+
+    def render_extra_weapon(self):
+        """Optional HUD entry for alternate weapon sets."""
 
     def additional_actions(self):
         return {}

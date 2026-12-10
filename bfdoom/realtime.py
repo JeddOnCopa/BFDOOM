@@ -6,6 +6,8 @@ from .campaign import EXIT
 
 
 class RealTimeCampaign(AngularCampaign):
+    action_slots = 5
+
     def __init__(self, levels, fov):
         super().__init__(levels, fov, compact_residue=True)
         self.bf.set(self.enemy_clock, 30)
@@ -18,7 +20,7 @@ class RealTimeCampaign(AngularCampaign):
             bf.cells() for _ in range(9)
         )
         self.held = tuple(bf.cells() for _ in range(6))
-        self.edges = tuple(bf.cells() for _ in range(5))
+        self.edges = tuple(bf.cells() for _ in range(self.action_slots))
         return super().allocate_grid()
 
     def fields(self, source, count):
@@ -106,35 +108,17 @@ class RealTimeCampaign(AngularCampaign):
             with bf.nonzero(self.switching):
                 bf.add(self.switching, -1)
                 with bf.zero(self.switching):
-                    with bf.zero(self.next_weapon):
-                        self.equip(0)
-                    with bf.nonzero(self.next_weapon):
-                        self.equip(1)
+                    self.finish_switch()
             with bf.scratch() as fire:
                 bf.copy(self.buttons, fire)
                 for index, pending in enumerate(self.edges):
                     with bf.consume_if(pending):
-                        if index == 0:
-                            bf.set(fire, 1)
-                        elif index == 2:
-                            self.refresh_heading()
-                            self.open_door()
-                        else:
-                            with bf.zero(self.reloading):
-                                with bf.zero(self.switching):
-                                    if index == 1:
-                                        self.start_reload()
-                                    else:
-                                        self.start_switch(index - 3)
+                        self.action(index, fire)
                 with bf.nonzero(fire):
                     with bf.zero(self.reloading):
                         with bf.zero(self.switching):
                             with bf.zero(self.cooldown):
-                                self.aim()
-                                self.shoot()
-                                bf.set(self.cooldown, 12)
-                                with bf.nonzero(self.weapon):
-                                    bf.set(self.cooldown, 30)
+                                self.attack()
             bf.add(self.enemy_clock, -1)
             with bf.zero(self.enemy_clock):
                 bf.set(self.enemy_clock, 30)
@@ -149,6 +133,35 @@ class RealTimeCampaign(AngularCampaign):
                 self.finish(False)
             with bf.nonzero(self.running):
                 self.advance()
+
+    def finish_switch(self):
+        with self.bf.zero(self.next_weapon):
+            self.equip(0)
+        with self.bf.nonzero(self.next_weapon):
+            self.equip(1)
+
+    def action(self, index, fire):
+        bf = self.bf
+        if index == 0:
+            bf.set(fire, 1)
+        elif index == 2:
+            self.refresh_heading()
+            self.open_door()
+        else:
+            with bf.zero(self.reloading):
+                with bf.zero(self.switching):
+                    if index == 1:
+                        self.start_reload()
+                    else:
+                        self.start_switch(index - 3)
+
+    def attack(self):
+        bf = self.bf
+        self.aim()
+        self.shoot()
+        bf.set(self.cooldown, 12)
+        with bf.nonzero(self.weapon):
+            bf.set(self.cooldown, 30)
 
     def advance(self):
         bf = self.bf
@@ -230,7 +243,7 @@ class RealTimeCampaign(AngularCampaign):
                     bf.go(payload)
                     bf.emit(",")
                     with bf.zero(self.paused):
-                        for index, bit in self.fields(payload, 5):
+                        for index, bit in self.fields(payload, self.action_slots):
                             with bf.nonzero(bit):
                                 bf.set(self.edges[index], 1)
                 with bf.equal(self.command, 133):
@@ -249,6 +262,10 @@ class RealTimeCampaign(AngularCampaign):
                 with bf.equal(self.command, 136):
                     bf.go(self.sensitivity)
                     bf.emit(",")
+                self.extra_packets(payload)
+
+    def extra_packets(self, payload):
+        """Optional protocol extension for newer artifacts."""
 
 
 def generate_realtime(levels, fov):

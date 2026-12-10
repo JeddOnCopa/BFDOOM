@@ -8,6 +8,10 @@ from .engine import HEIGHT, SLOPES, tile
 
 
 def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy"):
+    if map_name == "combat-momentum":
+        from .combat import COMBAT_LEVELS, generate_combat
+
+        return generate_combat(COMBAT_LEVELS if levels is None else levels, fov, profile)
     if map_name == "expansion":
         from .expansion import LEVELS, generate_expansion
 
@@ -54,16 +58,16 @@ def main():
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, default=60, help="horizontal degrees for the angular renderer")
-    profiled = ("glyph", "immersion", "expansion")
+    profiled = ("glyph", "immersion", "expansion", "combat-momentum")
     parser.add_argument("--profile", choices=PROFILES, help="resolution profile for angular presentation variants")
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
     if args.profile and args.map not in profiled:
-        parser.error("--profile requires glyph, immersion, or expansion")
-    profile = args.profile or ("medium" if args.map in ("immersion", "expansion") else "legacy")
+        parser.error("--profile requires a renderer with configurable dimensions")
+    profile = args.profile or ("medium" if args.map in profiled[1:] else "legacy")
     try:
         levels = None
         if args.config is not None:
