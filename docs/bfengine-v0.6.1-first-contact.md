@@ -10,14 +10,16 @@ The authorized validation branch's first run passed the Windows MSVC frontend te
 
 The 62 local Python tests passed in 255.733 seconds. The two standalone Rust model tests passed. Packaging and unpacking were verified for both formats using the real Cargo dependency graphs, all notices and the real Brainfuck artifact, with synthetic executable headers for the packaging-only check.
 
+After adding `libxtst-dev`, both SDL jobs on revision `40ff318` passed the frontend tests, linked the release executables, audited their dependencies and ran the extracted archives with the dummy video driver before uploading them. The same workflow has a separate Linux BFVM terminal job that failed in the CSI-u PTY exercise. [Corrected validation run](https://github.com/JeddOnCopa/BFDOOM/actions/runs/48589041071)
+
 ## Download layout
 
 The workflow assembles each archive, extracts it into a clean directory and runs the packaged binary and its packaged Brainfuck artifact with SDL's dummy video driver. Only a successful extracted-package smoke test reaches the release-package upload step. The archive formats preserve the appropriate platform layout.
 
 | Runner | Actions artifact | Inner archive |
 | --- | --- | --- |
-| Windows MSVC x64 | `BFEngine-v0.6.1-x86_64-pc-windows-msvc` | `.zip` |
-| Ubuntu 24.04 x64 | `BFEngine-v0.6.1-x86_64-unknown-linux-gnu` | `.tar.gz` |
+| Windows MSVC x64 | [BFEngine-v0.6.1-x86_64-pc-windows-msvc](https://github.com/JeddOnCopa/BFDOOM/actions/runs/48589041071/artifacts/16424969812) | `.zip` |
+| Ubuntu 24.04 x64 | [BFEngine-v0.6.1-x86_64-unknown-linux-gnu](https://github.com/JeddOnCopa/BFDOOM/actions/runs/48589041071/artifacts/16424577821) | `.tar.gz` |
 
 Each archive contains the release executable, `realtime.bf`, the project license, the locked dependency notices including SDL's upstream license, `NATIVE-LINKAGE.txt`, an execution guide and per-file SHA-256 checksums. CI also uploads the SHA-256 digest of the archive alongside it. SDL is statically linked, so the intended packages ship with a single executable. System libraries remain supplied by the OS.
 

@@ -15,6 +15,9 @@ def tile(x, y):
 class GridEngine:
     """Tape layout, grid primitives and ray traversal independent of game rules."""
 
+    view_width = len(SLOPES)
+    view_height = HEIGHT
+
     def __init__(self, enemy_slots=2):
         self.bf = bf = Emitter()
         self.player, self.facing, self.target = (bf.cells() for _ in range(3))
@@ -27,7 +30,7 @@ class GridEngine:
     def allocate_grid(self):
         bf = self.bf
         scratch_start = bf.cells(64)
-        self.screen = bf.cells(HEIGHT * len(SLOPES))
+        self.screen = bf.cells(self.view_height * self.view_width)
         self.maze = IndexedBytes(bf, [0] * (WIDTH * WIDTH))
         return scratch_start
 
@@ -61,7 +64,7 @@ class GridEngine:
 
 
     def pixel(self, row, column):
-        return self.screen + row * len(SLOPES) + column
+        return self.screen + row * self.view_width + column
 
 
     def ray(self, column, slope):

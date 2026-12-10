@@ -7,13 +7,17 @@ from .classic import Game, MAP, MAPS
 from .engine import HEIGHT, SLOPES, tile
 
 
-def generate(map_name="campaign", *, levels=None, fov=60):
-    if map_name in ("campaign", "cardinal", "angular-optimized", "realtime"):
+def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy"):
+    if map_name in ("campaign", "cardinal", "angular-optimized", "realtime", "glyph"):
         from .campaign import generate_campaign
         from .config import validate_levels
         from .levels import LEVELS
 
         checked = validate_levels(LEVELS if levels is None else levels)
+        if map_name == "glyph":
+            from .glyph import generate_glyph
+
+            return generate_glyph(checked, fov, profile)
         if map_name == "realtime":
             from .realtime import generate_realtime
 
@@ -37,24 +41,37 @@ def generate(map_name="campaign", *, levels=None, fov=60):
 
 
 def main():
+    from .glyph import PROFILES
+
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, default=60, help="horizontal degrees for the angular renderer")
-    parser.add_argument("--output", type=Path, default=directory / "doom.bf")
+    parser.add_argument("--profile", choices=PROFILES, help="resolution profile for --map glyph")
+    parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
+    if args.profile and args.map != "glyph":
+        parser.error("--profile requires --map glyph")
     try:
         levels = None
         if args.config is not None:
             from .config import read_config
 
             levels = read_config(args.config)
-        artifact = generate(args.map or "campaign", levels=levels, fov=args.fov)
+        artifact = generate(args.map or "campaign", levels=levels, fov=args.fov,
+                            profile=args.profile or "legacy")
     except (ValueError, OSError) as error:
         parser.error(str(error))
-    args.output.write_bytes(artifact)
+    output = args.output
+    if output is None:
+        if args.map == "glyph":
+            output = directory / "build" / f"glyph-{args.profile or 'legacy'}.bf"
+            output.parent.mkdir(exist_ok=True)
+        else:
+            output = directory / "doom.bf"
+    output.write_bytes(artifact)
 
 
 if __name__ == "__main__":

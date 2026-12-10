@@ -37,9 +37,9 @@ class AngularGrid:
         self.angle, self.x, self.y, self.x_error, self.y_error = (bf.cells() for _ in range(5))
         self.math = FixedMath(bf)
         scratch = super().allocate_grid()
-        self.ray_surface = IndexedBytes(bf, [0] * 17)
-        self.ray_band = IndexedBytes(bf, [0] * 17)
-        self.ray_marker = IndexedBytes(bf, [0] * 17)
+        self.ray_surface = IndexedBytes(bf, [0] * self.view_width)
+        self.ray_band = IndexedBytes(bf, [0] * self.view_width)
+        self.ray_marker = IndexedBytes(bf, [0] * self.view_width)
         return scratch
 
     def spawn_angle(self, x, y):
@@ -193,6 +193,9 @@ class AngularGrid:
                     bf.add(fraction, -1)
                     bf.add(result, -1)
 
+    def ray_offsets(self):
+        return angle_columns(self.fov)
+
     def projection_band(self, distance, speed, correction, result):
         """Compare a runtime hit distance to perpendicular-depth boundaries.
 
@@ -204,7 +207,7 @@ class AngularGrid:
             high, low, keep, deeper = range(limits + 6, limits + 10)
             self.math.split(speed, 8, high, low)
             corrections = sorted({round(SCALE * cos(offset * tau / 256))
-                                  for offset in angle_columns(self.fov)})
+                                  for offset in self.ray_offsets()})
             for cosine in corrections:
                 with bf.equal(correction, cosine):
                     for group in range(9):
@@ -271,7 +274,7 @@ class AngularGrid:
                 bf.add(lower, 16)
                 bf.add(upper, -1)
 
-    def angular_ray(self, angle, correction, surface, marker, band):
+    def angular_ray(self, angle, correction, surface, marker, band, *, layer=None):
         bf = self.bf
         math = self.math
         with bf.scratch(19) as vx:
@@ -320,8 +323,14 @@ class AngularGrid:
                     with bf.nonzero(nx):
                         bf.set(step, -1)
                     bf.add_from(step, position)
-                self.sample(position, active, surface, marker, center=True)
+                if layer is None:
+                    self.sample(position, active, surface, marker, center=True)
+                else:
+                    self.sample_layers(position, active, surface, marker, layer, distance, speed)
             self.projection_band(distance, speed, correction, band)
+            if layer is not None:
+                with bf.nonzero(marker):
+                    self.projection_band(layer[3], layer[4], correction, layer[2])
 
     def draw_view(self):
         bf = self.bf

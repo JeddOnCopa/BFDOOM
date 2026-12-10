@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — Glyph Geometry
+
+- Added an optional Brainfuck renderer with 17 × 11, 25 × 15 and experimental 33 × 21 profiles.
+- Added monochromatic door and sprite masks, distance-dependent scale, scene occlusion and wall shading.
+- Preserved the original artifacts, campaign rules and frontend protocol.
+
 ## 0.6.1 — First Contact
 
 - Prepared downloadable Windows and Linux SDL archives with locked dependency notices, linkage inventories and SHA-256 verification.

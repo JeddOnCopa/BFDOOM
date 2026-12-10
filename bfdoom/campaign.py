@@ -350,7 +350,7 @@ class Campaign(GridEngine):
                 self.number(magazine)
                 bf.literal(b"  RES ")
                 self.number(reserve)
-                bf.literal(art)
+                bf.literal(self.weapon_art(weapon, art))
         with bf.nonzero(self.key):
             bf.literal(b"Key: held\n")
         for (_, hp, _), kind in zip(self.enemies, self.kinds):
@@ -407,6 +407,9 @@ class Campaign(GridEngine):
 
     def control_note(self):
         """Optional build-time controls hook."""
+
+    def weapon_art(self, weapon, original):
+        return original
 
     def additional_actions(self):
         return {}
