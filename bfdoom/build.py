@@ -8,7 +8,7 @@ from .engine import HEIGHT, SLOPES, tile
 
 
 def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy"):
-    if map_name in ("campaign", "cardinal", "angular-optimized", "realtime", "glyph"):
+    if map_name in ("campaign", "cardinal", "angular-optimized", "realtime", "glyph", "immersion"):
         from .campaign import generate_campaign
         from .config import validate_levels
         from .levels import LEVELS
@@ -18,6 +18,10 @@ def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy"):
             from .glyph import generate_glyph
 
             return generate_glyph(checked, fov, profile)
+        if map_name == "immersion":
+            from .immersion import generate_immersion
+
+            return generate_immersion(checked, fov, profile)
         if map_name == "realtime":
             from .realtime import generate_realtime
 
@@ -46,14 +50,15 @@ def main():
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, default=60, help="horizontal degrees for the angular renderer")
-    parser.add_argument("--profile", choices=PROFILES, help="resolution profile for --map glyph")
+    parser.add_argument("--profile", choices=PROFILES, help="resolution profile for glyph or immersion")
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
-    if args.profile and args.map != "glyph":
-        parser.error("--profile requires --map glyph")
+    if args.profile and args.map not in ("glyph", "immersion"):
+        parser.error("--profile requires --map glyph or --map immersion")
+    profile = args.profile or ("medium" if args.map == "immersion" else "legacy")
     try:
         levels = None
         if args.config is not None:
@@ -61,13 +66,13 @@ def main():
 
             levels = read_config(args.config)
         artifact = generate(args.map or "campaign", levels=levels, fov=args.fov,
-                            profile=args.profile or "legacy")
+                            profile=profile)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     output = args.output
     if output is None:
-        if args.map == "glyph":
-            output = directory / "build" / f"glyph-{args.profile or 'legacy'}.bf"
+        if args.map in ("glyph", "immersion"):
+            output = directory / "build" / f"{args.map}-{profile}.bf"
             output.parent.mkdir(exist_ok=True)
         else:
             output = directory / "doom.bf"

@@ -138,6 +138,10 @@ class Campaign(GridEngine):
                     self.visible_terrain.clear_at(position)
                     bf.set(self.acted, 1)
                     self.notice("door")
+                    self.door_opened(position)
+
+    def door_opened(self, position):
+        """Optional presentation notification for a successful interaction."""
 
     def equip(self, weapon):
         bf = self.bf
@@ -249,12 +253,16 @@ class Campaign(GridEngine):
                         with bf.nonzero(nominal):
                             self.deal_adjacent_damage(enemy, nominal, self.health, actual)
                             with bf.nonzero(actual):
+                                self.enemy_attacked(enemy)
                                 self.relative_direction(enemy, side)
                                 self.events.append(MESSAGES["damage"], subject=kind,
                                                    amount=actual, direction=side)
         for clock, period in clocks:
             with bf.zero(clock):
                 bf.set(clock, period)
+
+    def enemy_attacked(self, enemy):
+        """Optional presentation notification for an attack that dealt damage."""
 
     def spot_enemy(self, index, position):
         known, last, visible = self.last_seen[index]
@@ -386,10 +394,14 @@ class Campaign(GridEngine):
                 bf.output(kind)
                 bf.literal(b"\n")
         self.control_note()
+        self.render_help()
+        self.control_summary()
+
+    def render_help(self):
+        bf = self.bf
         bf.literal(b"Walk onto pickups to collect them. H is a medkit tile.\n")
         bf.literal(b"Minimap: lowercase enemies are last seen positions.\n")
         bf.literal(b"E sentry S stalker T tank Z boss | A bullets C shells G shotgun H medkit K key D door X exit\n")
-        self.control_summary()
 
     def render_events(self):
         bf = self.bf

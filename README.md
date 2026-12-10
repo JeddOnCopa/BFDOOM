@@ -14,6 +14,8 @@ BFDOOM is an independent first-person ASCII game inspired by DOOM (1993). It is 
 
 ## SDL3 real-time play
 
+The [Immersion renderer](docs/bfengine-v0.8-immersion.md) adds first-person character weapons, tick-based reactions and lighting. Run `python -m bfdoom.build --map immersion` to generate `build/immersion-medium.bf` for BFSDL. Glyph Geometry and the original real-time artifact remain available.
+
 The experimental [Glyph Geometry renderer](docs/bfengine-v0.7-glyph-geometry.md) builds shapes from individual characters. Generate it with `python -m bfdoom.build --map glyph --profile medium --output glyph-medium.bf` and pass `glyph-medium.bf` to BFSDL. The original campaign artifact remains the default documented below.
 
 **BFEngine v0.6.1 — First Contact**

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — Immersion
+
+- Added an optional Brainfuck renderer with first-person weapon masks, tick-driven effects and a compact HUD.
+- Added scale-to-fit SDL presentation with uniform glyph proportions.
+- Kept the campaign balance and existing Brainfuck artifacts and protocol. Updated benchmarks and the physical acceptance procedure.
+
 ## 0.7.0 — Glyph Geometry
 
 - Added an optional Brainfuck renderer with 17 × 11, 25 × 15 and experimental 33 × 21 profiles.

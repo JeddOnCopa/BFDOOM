@@ -26,6 +26,9 @@ SPRITES = {
 
 
 class GlyphCampaign(RealTimeCampaign):
+    sprite_catalog = SPRITES
+    visual_effects = False
+
     def __init__(self, levels, fov, profile="legacy"):
         angle_columns(fov)  # Apply the angular engine's field-of-view contract.
         self.view_width, self.view_height = PROFILES[profile]
@@ -57,9 +60,9 @@ class GlyphCampaign(RealTimeCampaign):
     def pixel(self, row, column):
         return self.pixels[row].base + 4 * column
 
-    def sample_layers(self, position, active, surface, sprite, layer, distance, speed):
+    def sample_layers(self, position, active, surface, sprite, layer, distance, speed, x_first):
         bf = self.bf
-        wall, entity_tile, _, sprite_distance, sprite_speed = layer
+        wall, entity_tile, _, sprite_distance, sprite_speed = layer[:5]
         with bf.scratch(2) as terrain:
             occupant = terrain + 1
             self.maze.read(position, terrain)
@@ -70,27 +73,44 @@ class GlyphCampaign(RealTimeCampaign):
                     bf.clear(active)
             with bf.nonzero(active):
                 with bf.zero(sprite):
-                    self.enemy_at(position, occupant)
+                    self.visual_enemy_at(position, occupant)
                     for number, kind in enumerate(self.kinds, 1):
                         with bf.equal(occupant, number):
-                            bf.copy(kind, sprite)
-                            self.spot_enemy(number - 1, position)
-                            bf.copy(occupant, self.target)
+                            self.actor_glyph(number - 1, kind, sprite)
+                            self.seen_actor(number - 1, position, occupant)
                     with bf.zero(occupant):
                         with bf.nonzero(terrain):
                             bf.copy(terrain, sprite)
                             self.spot_object(position, terrain)
+                        if self.visual_effects:
+                            with bf.zero(terrain):
+                                self.empty_glyph(position, sprite)
                     with bf.nonzero(sprite):
                         bf.copy(position, entity_tile)
                         bf.copy(distance, sprite_distance)
                         bf.copy(speed, sprite_speed)
 
+    def visual_enemy_at(self, position, occupant):
+        self.enemy_at(position, occupant)
+
+    def actor_glyph(self, index, kind, sprite):
+        self.bf.copy(kind, sprite)
+
+    def seen_actor(self, index, position, occupant):
+        self.spot_enemy(index, position)
+        self.bf.copy(occupant, self.target)
+
+    def empty_glyph(self, position, sprite):
+        """Optional translucent visual effect in an empty tile."""
+
     def trace_view(self):
         bf = self.bf
-        with bf.scratch(13) as col:
+        with bf.scratch(14 if self.visual_effects else 13) as col:
             left, ray, correction, wall, sprite, depth = range(col + 1, col + 7)
             layer = tuple(range(col + 7, col + 12))
             center_target = col + 12
+            if self.visual_effects:
+                layer += (col + 13,)
             bf.set(left, self.view_width)
             with bf.loop(left):
                 bf.copy(self.angle, ray)
@@ -108,6 +128,8 @@ class GlyphCampaign(RealTimeCampaign):
                     (self.wall_tiles, layer[0]), (self.layer_tiles, layer[1]), (self.layer_depths, layer[2]),
                 ):
                     buffer.write(col, value)
+                if self.visual_effects:
+                    self.ray_faces.write(col, layer[5])
                 bf.add(col, 1)
                 bf.add(left, -1)
             bf.copy(center_target, self.target)
@@ -190,7 +212,7 @@ class GlyphCampaign(RealTimeCampaign):
         with bf.nonzero(sprite):
             for band, radius in enumerate(self.heights()):
                 with bf.equal(depth, band):
-                    for kind, (glyph, ink, mask) in SPRITES.items():
+                    for kind, (glyph, ink, mask) in self.sprite_catalog.items():
                         with bf.equal(sprite, ord(kind)):
                             # Smaller pickups sit on the same ground plane.
                             height = radius + 1 if kind in "ACGKH" else 2 * radius + 1
@@ -209,6 +231,8 @@ class GlyphCampaign(RealTimeCampaign):
             with bf.loop(remaining):
                 for row in range(self.view_height):
                     self.paint(row, " " if row <= self.view_height // 2 else ".", 1)
+                if self.visual_effects:
+                    self.ray_faces.read(col, self.column_face)
                 for kind, depths, slots, compose in (
                     (self.ray_surface, self.ray_band, self.wall_slots, self.walls),
                     (self.ray_marker, self.layer_depths, self.layer_slots, self.sprites),

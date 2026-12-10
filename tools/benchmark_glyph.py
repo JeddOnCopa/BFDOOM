@@ -36,6 +36,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--seconds", type=int, default=5)
+    parser.add_argument("--immersion", action="store_true", help="compare Glyph medium and the Immersion profiles")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.seconds < 1:
@@ -53,12 +54,18 @@ def main():
         "profiles": {},
     }
     environment = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software")
-    for name in ("baseline", *PROFILES):
-        if name == "baseline":
+    workloads = [("baseline", "realtime", "legacy")]
+    if args.immersion:
+        workloads.append(("glyph-medium", "glyph", "medium"))
+        workloads.extend((f"immersion-{profile}", "immersion", profile) for profile in PROFILES)
+    else:
+        workloads.extend((profile, "glyph", profile) for profile in PROFILES)
+    for name, renderer, profile in workloads:
+        if renderer == "realtime":
             source = ROOT / "realtime.bf"
         else:
-            source = output / f"glyph-{name}.bf"
-            source.write_bytes(generate("glyph", profile=name))
+            source = output / f"{renderer}-{profile}.bf"
+            source.write_bytes(generate(renderer, profile=profile))
         completed = subprocess.run(
             [str(executable), "--no-mouse", "--seconds", str(args.seconds), str(source)],
             env=environment, capture_output=True, text=True, timeout=args.seconds + 90,
@@ -66,7 +73,7 @@ def main():
         if completed.returncode:
             raise RuntimeError(f"BFSDL exited {completed.returncode}:\n{completed.stderr}")
         report["profiles"][name] = {
-            "resolution": PROFILES["legacy" if name == "baseline" else name],
+            "resolution": PROFILES[profile],
             "source_bytes": source.stat().st_size,
             "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
             **measurements(completed.stderr),

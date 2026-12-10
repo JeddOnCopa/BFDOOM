@@ -326,7 +326,7 @@ class AngularGrid:
                 if layer is None:
                     self.sample(position, active, surface, marker, center=True)
                 else:
-                    self.sample_layers(position, active, surface, marker, layer, distance, speed)
+                    self.sample_layers(position, active, surface, marker, layer, distance, speed, x_first)
             self.projection_band(distance, speed, correction, band)
             if layer is not None:
                 with bf.nonzero(marker):
