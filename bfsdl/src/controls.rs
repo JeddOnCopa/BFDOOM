@@ -6,11 +6,20 @@ pub struct Controls {
     pub paused: bool,
     motion: u8,
     actions: u8,
+    combat_input: bool,
+    stance: u8,
     mouse_down: bool,
     fraction: f64,
 }
 
 impl Controls {
+    pub fn new(combat_input: bool) -> Self {
+        Self {
+            combat_input,
+            ..Self::default()
+        }
+    }
+
     pub fn key(&mut self, key: char, down: bool, bytes: &mut Vec<u8>) {
         if !self.focused || self.paused {
             return;
@@ -26,7 +35,13 @@ impl Controls {
                 self.motion = next;
                 bytes.extend([129, next]);
             }
-        } else if let Some(index) = "fro12".find(key) {
+        } else if let Some(index) = (if self.combat_input {
+            "fro123 "
+        } else {
+            "fro12"
+        })
+        .find(key)
+        {
             let mask = 1 << index;
             if down && self.actions & mask == 0 {
                 self.actions |= mask;
@@ -34,6 +49,21 @@ impl Controls {
             } else if !down {
                 self.actions &= !mask;
             }
+        }
+    }
+
+    pub fn stance(&mut self, bit: u8, down: bool, bytes: &mut Vec<u8>) {
+        if !self.combat_input || !self.focused || self.paused {
+            return;
+        }
+        let next = if down {
+            self.stance | bit
+        } else {
+            self.stance & !bit
+        };
+        if next != self.stance {
+            self.stance = next;
+            bytes.extend([137, next]);
         }
     }
 
@@ -68,6 +98,10 @@ impl Controls {
         self.fraction = 0.0;
         self.mouse_down = false;
         bytes.extend([129, 0, 131, 0]);
+        if self.stance != 0 {
+            self.stance = 0;
+            bytes.extend([137, 0]);
+        }
     }
 
     pub fn focus(&mut self, focused: bool, bytes: &mut Vec<u8>) {
@@ -87,6 +121,30 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combat_edges_and_stances_clear_on_focus_loss() {
+        let mut controls = Controls::new(true);
+        let mut bytes = Vec::new();
+        controls.focus(true, &mut bytes);
+        controls.key('3', true, &mut bytes);
+        controls.key(' ', true, &mut bytes);
+        controls.key(' ', true, &mut bytes);
+        controls.stance(1, true, &mut bytes);
+        controls.stance(2, true, &mut bytes);
+        controls.stance(1, false, &mut bytes);
+        controls.focus(false, &mut bytes);
+        assert_eq!(
+            bytes,
+            [132, 32, 132, 64, 137, 1, 137, 3, 137, 2, 129, 0, 131, 0, 137, 0, 134]
+        );
+        let mut legacy = Controls::default();
+        let mut bytes = Vec::new();
+        legacy.focus(true, &mut bytes);
+        legacy.key('3', true, &mut bytes);
+        legacy.stance(1, true, &mut bytes);
+        assert!(bytes.is_empty());
+    }
 
     #[test]
     fn concurrent_motion_click_focus_and_resume() {

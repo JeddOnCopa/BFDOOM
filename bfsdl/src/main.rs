@@ -30,6 +30,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Args {
     source: Option<PathBuf>,
     mouse_off: bool,
+    combat_input: bool,
     monochrome: bool,
     fullscreen: bool,
     seconds: Option<u64>,
@@ -41,10 +42,11 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: bfsdl [--combat-input] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
+            Some("--combat-input") => args.combat_input = true,
             Some("--mono") => args.monochrome = true,
             Some("--fullscreen") => args.fullscreen = true,
             Some("--seconds") => {
@@ -183,6 +185,8 @@ fn symbol(key: Keycode) -> Option<char> {
         Keycode::O => 'o',
         Keycode::_1 => '1',
         Keycode::_2 => '2',
+        Keycode::_3 => '3',
+        Keycode::Space => ' ',
         _ => return None,
     })
 }
@@ -231,7 +235,7 @@ fn run(args: Args) -> Result<()> {
     if args.fullscreen {
         window.set_fullscreen(true)?;
     }
-    let mut input = Controls::default();
+    let mut input = Controls::new(args.combat_input);
     let mut pipe = Pipe::default();
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
@@ -311,6 +315,14 @@ fn run(args: Args) -> Result<()> {
                     ..
                 } if input.focused => input.pause(&mut packets),
                 Event::KeyDown {
+                    keycode: Some(Keycode::LCtrl),
+                    ..
+                } => input.stance(2, true, &mut packets),
+                Event::KeyUp {
+                    keycode: Some(Keycode::LCtrl),
+                    ..
+                } => input.stance(2, false, &mut packets),
+                Event::KeyDown {
                     keycode: Some(key),
                     repeat: false,
                     ..
@@ -337,6 +349,14 @@ fn run(args: Args) -> Result<()> {
                     mouse_btn: MouseButton::Left,
                     ..
                 } => input.mouse(false, &mut packets),
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                } if display.captured => input.stance(1, true, &mut packets),
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                } => input.stance(1, false, &mut packets),
                 _ => {}
             }
             if paused != input.paused || focused != input.focused {
