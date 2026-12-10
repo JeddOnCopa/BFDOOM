@@ -6,18 +6,18 @@ from .engine import WIDTH
 from .levels import ENEMY_HEALTH
 
 
-def validate_levels(levels):
+def validate_levels(levels, *, width=WIDTH, enemy_slots=2):
     if not 1 <= len(levels) <= 255:
         raise ValueError("expected 1 to 255 levels")
     for number, (rows, spawn, enemies) in enumerate(levels, 1):
         def reject(message):
             raise ValueError(f"level {number}: {message}")
 
-        if len(rows) != WIDTH or any(not isinstance(row, str) or len(row) != WIDTH for row in rows):
-            reject("each level must be 8 by 8")
+        if len(rows) != width or any(not isinstance(row, str) or len(row) != width for row in rows):
+            reject(f"each level must be {width} by {width}")
         if any(char not in "#.DXACGHK" for row in rows for char in row):
             reject("unknown terrain symbol")
-        if (rows[0] != "#" * WIDTH or rows[-1] != "#" * WIDTH
+        if (rows[0] != "#" * width or rows[-1] != "#" * width
                 or any(row[0] != "#" or row[-1] != "#" for row in rows)):
             reject("the map perimeter must be solid")
         terrain = "".join(rows)
@@ -28,14 +28,15 @@ def validate_levels(levels):
 
         def floor(position, allowed):
             return (len(position) == 2 and
-                    all(type(n) is int and 0 < n < WIDTH - 1 for n in position)
+                    all(type(n) is int and 0 < n < width - 1 for n in position)
                     and rows[position[1]][position[0]] in allowed)
 
         if not floor(spawn, ".ACGHK"):
             reject("spawn must be on an interior walkable tile")
         occupied = {tuple(spawn)}
-        if len(enemies) > 2:
-            reject("up to two enemies are supported")
+        if len(enemies) > enemy_slots:
+            reject("up to two enemies are supported" if enemy_slots == 2
+                   else f"up to {enemy_slots} enemies are supported")
         for kind, x, y in enemies:
             if not isinstance(kind, str) or kind not in ENEMY_HEALTH:
                 reject("unknown enemy type")

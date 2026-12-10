@@ -230,7 +230,7 @@ class GlyphCampaign(RealTimeCampaign):
             bf.set(remaining, self.view_width)
             with bf.loop(remaining):
                 for row in range(self.view_height):
-                    self.paint(row, " " if row <= self.view_height // 2 else ".", 1)
+                    self.background(row)
                 if self.visual_effects:
                     self.ray_faces.read(col, self.column_face)
                 for kind, depths, slots, compose in (
@@ -245,6 +245,9 @@ class GlyphCampaign(RealTimeCampaign):
                     self.inks[row].write(col, self.column_inks + row)
                 bf.add(col, 1)
                 bf.add(remaining, -1)
+
+    def background(self, row):
+        self.paint(row, " " if row <= self.view_height // 2 else ".", 1)
 
     def write_view(self, reticle=False):
         bf = self.bf

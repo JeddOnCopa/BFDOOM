@@ -17,6 +17,10 @@ class GridEngine:
 
     view_width = len(SLOPES)
     view_height = HEIGHT
+    world_width = WIDTH
+
+    def cardinal_steps(self):
+        return (-self.world_width, 1, self.world_width, -1)
 
     def __init__(self, enemy_slots=2):
         self.bf = bf = Emitter()
@@ -31,7 +35,7 @@ class GridEngine:
         bf = self.bf
         scratch_start = bf.cells(64)
         self.screen = bf.cells(self.view_height * self.view_width)
-        self.maze = IndexedBytes(bf, [0] * (WIDTH * WIDTH))
+        self.maze = IndexedBytes(bf, [0] * (self.world_width ** 2))
         return scratch_start
 
     def finish_layout(self, scratch_start):
@@ -49,11 +53,12 @@ class GridEngine:
 
     def orientation(self):
         bf = self.bf
-        for facing, step in enumerate(DIRECTIONS):
+        directions = self.cardinal_steps()
+        for facing, step in enumerate(directions):
             with bf.equal(self.facing, facing):
                 bf.set(self.forward, step)
-                bf.set(self.right, DIRECTIONS[(facing + 1) % 4])
-                bf.set(self.leftward, DIRECTIONS[(facing - 1) % 4])
+                bf.set(self.right, directions[(facing + 1) % 4])
+                bf.set(self.leftward, directions[(facing - 1) % 4])
 
 
     def rotate(self, delta):
@@ -275,7 +280,7 @@ class GridEngine:
             with bf.loop(remaining):
                 bf.add(remaining, -1)
                 bf.add(x, 1)
-                with bf.equal(x, WIDTH):
+                with bf.equal(x, self.world_width):
                     bf.clear(x)
                     bf.add(y, 1)
 
@@ -339,7 +344,7 @@ class GridEngine:
         bf.clear(actual)
         with bf.scratch(2) as nearby:
             remaining = nearby + 1
-            for step in DIRECTIONS:
+            for step in self.cardinal_steps():
                 bf.copy(attacker, nearby)
                 bf.add(nearby, step)
                 with bf.same(nearby, self.player):

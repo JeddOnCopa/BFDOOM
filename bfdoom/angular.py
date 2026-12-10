@@ -31,6 +31,7 @@ class AngularGrid:
 
     fov = 60
     compact_residue = False
+    depth_boundaries = 6
 
     def allocate_grid(self):
         bf = self.bf
@@ -109,7 +110,7 @@ class AngularGrid:
             bf.copy(column, position)
             with bf.loop(row):
                 bf.add(row, -1)
-                bf.add(position, 8)
+                bf.add(position, self.world_width)
 
     def free_position(self, x, y, blocked):
         bf = self.bf
@@ -203,8 +204,9 @@ class AngularGrid:
         direction units. Build-time tables store coefficients only.
         """
         bf = self.bf
-        with bf.scratch(10) as limits:
-            high, low, keep, deeper = range(limits + 6, limits + 10)
+        count = self.depth_boundaries
+        with bf.scratch(count + 4) as limits:
+            high, low, keep, deeper = range(limits + count, limits + count + 4)
             self.math.split(speed, 8, high, low)
             corrections = sorted({round(SCALE * cos(offset * tau / 256))
                                   for offset in self.ray_offsets()})
@@ -215,12 +217,12 @@ class AngularGrid:
                             for index in range(8 if group < 8 else 1):
                                 with bf.equal(low, index):
                                     rate = group * 8 + index
-                                    for band in range(6):
+                                    for band in range(count):
                                         threshold = (band + 1) * UNIT * rate // cosine
-                                        bf.set(limits + band, threshold)
+                                        bf.set(limits + band, min(255, threshold))
             bf.clear(result)
             bf.set(keep, 1)
-            for band in range(6):
+            for band in range(count):
                 with bf.nonzero(keep):
                     self.math.less(limits + band, distance, deeper)
                     with bf.zero(deeper):
@@ -310,9 +312,9 @@ class AngularGrid:
                         with bf.loop(remove):
                             bf.add(remove, -1)
                             bf.add(upper, -1)
-                    bf.set(step, 8)
+                    bf.set(step, self.world_width)
                     with bf.nonzero(ny):
-                        bf.set(step, -8)
+                        bf.set(step, -self.world_width)
                     bf.add_from(step, position)
                 with bf.nonzero(x_first):
                     bf.copy(vx, speed)

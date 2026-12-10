@@ -8,6 +8,10 @@ from .engine import HEIGHT, SLOPES, tile
 
 
 def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy"):
+    if map_name == "expansion":
+        from .expansion import LEVELS, generate_expansion
+
+        return generate_expansion(LEVELS if levels is None else levels, fov, profile)
     if map_name in ("campaign", "cardinal", "angular-optimized", "realtime", "glyph", "immersion"):
         from .campaign import generate_campaign
         from .config import validate_levels
@@ -50,15 +54,16 @@ def main():
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, default=60, help="horizontal degrees for the angular renderer")
-    parser.add_argument("--profile", choices=PROFILES, help="resolution profile for glyph or immersion")
+    profiled = ("glyph", "immersion", "expansion")
+    parser.add_argument("--profile", choices=PROFILES, help="resolution profile for angular presentation variants")
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
-    if args.profile and args.map not in ("glyph", "immersion"):
-        parser.error("--profile requires --map glyph or --map immersion")
-    profile = args.profile or ("medium" if args.map == "immersion" else "legacy")
+    if args.profile and args.map not in profiled:
+        parser.error("--profile requires glyph, immersion, or expansion")
+    profile = args.profile or ("medium" if args.map in ("immersion", "expansion") else "legacy")
     try:
         levels = None
         if args.config is not None:
@@ -71,7 +76,7 @@ def main():
         parser.error(str(error))
     output = args.output
     if output is None:
-        if args.map in ("glyph", "immersion"):
+        if args.map in profiled:
             output = directory / "build" / f"{args.map}-{profile}.bf"
             output.parent.mkdir(exist_ok=True)
         else:

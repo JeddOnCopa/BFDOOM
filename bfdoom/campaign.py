@@ -1,7 +1,7 @@
 """Generate the campaign. All state mutations below emit Brainfuck."""
 
 from .emitter import IndexedBytes
-from .engine import GridEngine, WIDTH, tile
+from .engine import GridEngine
 from .events import EventLog
 from .levels import ENEMY_HEALTH, LEVELS
 
@@ -29,8 +29,10 @@ MESSAGES = {key: number for number, key in enumerate(NOTICE, 1)}
 
 
 class Campaign(GridEngine):
+    enemy_slots = 2
+
     def __init__(self, levels=LEVELS):
-        super().__init__()
+        super().__init__(self.enemy_slots)
         bf = self.bf
         self.levels = levels
         self.level, self.key, self.owned, self.weapon = (bf.cells() for _ in range(4))
@@ -43,8 +45,8 @@ class Campaign(GridEngine):
         self.slow_clock, self.fast_clock = bf.cells(), bf.cells()
         self.color, self.turns, self.shots, self.kills = (bf.cells() for _ in range(4))
         scratch_start = self.allocate_grid()
-        self.visible_terrain = IndexedBytes(bf, [0] * (WIDTH * WIDTH))
-        self.map_enemies = IndexedBytes(bf, [0] * (WIDTH * WIDTH))
+        self.visible_terrain = IndexedBytes(bf, [0] * (self.world_width ** 2))
+        self.map_enemies = IndexedBytes(bf, [0] * (self.world_width ** 2))
         self.finish_layout(scratch_start)
         for cell, value in ((self.health, MAX_HEALTH), (self.magazine, 6), (self.reserve, 12)):
             bf.set(cell, value)
@@ -53,7 +55,7 @@ class Campaign(GridEngine):
     def load_level(self, number):
         rows, spawn, enemies = self.levels[number - 1]
         bf = self.bf
-        for cell, value in ((self.level, number), (self.player, tile(*spawn)),
+        for cell, value in ((self.level, number), (self.player, self.tile_index(*spawn)),
                             (self.facing, 1), (self.left, len(enemies)),
                             (self.patrol_clock, 3), (self.slow_clock, 4), (self.fast_clock, 2)):
             bf.set(cell, value)
@@ -69,12 +71,15 @@ class Campaign(GridEngine):
         for index, ((position, hp, step), kind) in enumerate(zip(self.enemies, self.kinds)):
             if index < len(enemies):
                 char, x, y = enemies[index]
-                for cell, value in ((position, tile(x, y)), (hp, ENEMY_HEALTH[char]),
-                                    (step, 8 if char == "T" else 1), (kind, ord(char))):
+                for cell, value in ((position, self.tile_index(x, y)), (hp, ENEMY_HEALTH[char]),
+                                    (step, self.world_width if char == "T" else 1), (kind, ord(char))):
                     bf.set(cell, value)
             else:
                 for cell in (position, hp, step, kind):
                     bf.clear(cell)
+
+    def tile_index(self, x, y):
+        return y * self.world_width + x
 
     def notice(self, name):
         self.events.append(MESSAGES[name])
@@ -240,7 +245,7 @@ class Campaign(GridEngine):
                             bf.set(nominal, 1)
                         with bf.equal(kind, ord("T")):
                             with bf.zero(self.slow_clock):
-                                self.enemy_step(enemy, step, 8, -8)
+                                self.enemy_step(enemy, step, self.world_width, -self.world_width)
                             bf.set(nominal, 2)
                         with bf.equal(kind, ord("Z")):
                             with bf.zero(self.boss_phase):
@@ -283,12 +288,16 @@ class Campaign(GridEngine):
                         with bf.zero(visible):
                             bf.add(glyph, 32)
                         self.map_enemies.write(position, glyph)
+        self.write_minimap()
+
+    def write_minimap(self):
+        bf = self.bf
         with bf.scratch(2) as ink:
             facing = ink + 1
             for index, glyph in enumerate(b"^>v<"):
                 with bf.equal(self.facing, index):
                     bf.set(facing, glyph)
-            for index in range(WIDTH * WIDTH):
+            for index in range(self.world_width ** 2):
                 bf.copy(self.visible_terrain.base + 4 * index, ink)
                 with bf.zero(ink):
                     bf.set(ink, ord("."))
@@ -299,7 +308,7 @@ class Campaign(GridEngine):
                 with bf.equal(self.player, index):
                     bf.copy(facing, ink)
                 bf.output(ink)
-                if index % WIDTH == WIDTH - 1:
+                if index % self.world_width == self.world_width - 1:
                     bf.literal(b"\n")
 
     def display_event(self, kind, subject, amount, direction):
