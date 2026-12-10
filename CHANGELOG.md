@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 — Expansion
+
+- Added an optional 16 × 16 campaign candidate with three larger layouts and four enemy slots.
+- Added deeper projection bands, floor and ceiling reference courses, and a compact large-map minimap emitter.
+- Preserved the original Brainfuck artifacts, SDL protocol and gameplay constants.
+
 ## 0.8.0 — Immersion
 
 - Added an optional Brainfuck renderer with first-person weapon masks, tick-driven effects and a compact HUD.

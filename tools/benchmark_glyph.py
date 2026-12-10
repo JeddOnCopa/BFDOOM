@@ -36,7 +36,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--seconds", type=int, default=5)
-    parser.add_argument("--immersion", action="store_true", help="compare Glyph medium and the Immersion profiles")
+    suites = parser.add_mutually_exclusive_group()
+    suites.add_argument("--immersion", action="store_true", help="compare Glyph medium and the Immersion profiles")
+    suites.add_argument("--expansion", action="store_true", help="compare Immersion and Expansion at 33 × 21")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.seconds < 1:
@@ -58,6 +60,8 @@ def main():
     if args.immersion:
         workloads.append(("glyph-medium", "glyph", "medium"))
         workloads.extend((f"immersion-{profile}", "immersion", profile) for profile in PROFILES)
+    elif args.expansion:
+        workloads = [("immersion", "immersion", "medium"), ("expansion-A", "expansion", "medium")]
     else:
         workloads.extend((profile, "glyph", profile) for profile in PROFILES)
     for name, renderer, profile in workloads:

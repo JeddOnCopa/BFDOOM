@@ -1,0 +1,27 @@
+{
+  "vm": "optimized Python",
+  "presentation": "none",
+  "source_sha256": "9771fd6656b33d39381eaf8de555b00d3a2e1779d71572889b97364277f6cb87",
+  "source_bytes": 26292453,
+  "generation_ms": 346.9812,
+  "compile_ms": 10519.8712,
+  "exploration_ticks": 3072,
+  "scenes": {
+    "first_encounter": 4,
+    "exploration": 4,
+    "arena_transition": 2,
+    "compiler": 3
+  },
+  "render": {
+    "samples": 13,
+    "median_ms": 780.4413,
+    "p95_ms": 1420.5711,
+    "max_ms": 1420.5711
+  },
+  "simulation": {
+    "samples": 13,
+    "median_ms": 202.2115,
+    "p95_ms": 21307.6336,
+    "max_ms": 21307.6336
+  }
+}

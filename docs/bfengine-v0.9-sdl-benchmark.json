@@ -1,0 +1,65 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "video_driver": "dummy/software",
+  "workload": "idle startup scene, color enabled, no mouse",
+  "seconds_requested": 5,
+  "executable_sha256": "880bad1ccf43a5ed8f5294777ad1d64b848eaa924e21f3c576f1ed33d2a27e8e",
+  "profiles": {
+    "immersion": {
+      "resolution": [
+        33,
+        21
+      ],
+      "source_bytes": 28705885,
+      "source_sha256": "a4a850f3b5ccf6fd4f3cda80162e0c861c451881676a0eff796b71db33263236",
+      "seconds": 5.0,
+      "active_seconds": 5.0,
+      "frames": 150,
+      "fps": 30.0,
+      "ticks": 299,
+      "dropped_wall_ticks": 0,
+      "retained_vm_bytes": 72741024,
+      "finished": false,
+      "tick_batch_samples": 298,
+      "tick_batch_median_ns": 29700,
+      "tick_batch_p95_ns": 62500,
+      "tick_batch_max_ns": 105900,
+      "brainfuck_render_samples": 150,
+      "brainfuck_render_median_ns": 11519200,
+      "brainfuck_render_p95_ns": 19566000,
+      "brainfuck_render_max_ns": 22172000,
+      "sdl_present_samples": 150,
+      "sdl_present_median_ns": 889200,
+      "sdl_present_p95_ns": 1742900,
+      "sdl_present_max_ns": 2205900
+    },
+    "expansion-A": {
+      "resolution": [
+        33,
+        21
+      ],
+      "source_bytes": 26292453,
+      "source_sha256": "9771fd6656b33d39381eaf8de555b00d3a2e1779d71572889b97364277f6cb87",
+      "seconds": 5.0,
+      "active_seconds": 5.0,
+      "frames": 150,
+      "fps": 30.0,
+      "ticks": 299,
+      "dropped_wall_ticks": 0,
+      "retained_vm_bytes": 73083184,
+      "finished": false,
+      "tick_batch_samples": 298,
+      "tick_batch_median_ns": 32000,
+      "tick_batch_p95_ns": 72700,
+      "tick_batch_max_ns": 177100,
+      "brainfuck_render_samples": 150,
+      "brainfuck_render_median_ns": 12439800,
+      "brainfuck_render_p95_ns": 22943000,
+      "brainfuck_render_max_ns": 27934600,
+      "sdl_present_samples": 150,
+      "sdl_present_median_ns": 1223400,
+      "sdl_present_p95_ns": 1914600,
+      "sdl_present_max_ns": 3396000
+    }
+  }
+}

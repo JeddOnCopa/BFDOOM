@@ -1,0 +1,7 @@
+Windows SDL dummy/software, 33 x 21, no input
+Source SHA-256 9771fd6656b33d39381eaf8de555b00d3a2e1779d71572889b97364277f6cb87
+BFSDL SHA-256 880bad1ccf43a5ed8f5294777ad1d64b848eaa924e21f3c576f1ed33d2a27e8e
+seconds=60.002 active_seconds=23.001 frames=690 fps=30.00 ticks=1380 dropped_wall_ticks=0 retained_vm_bytes=73083184 finished=true
+tick_batch_samples=1377 tick_batch_median_ns=37400 tick_batch_p95_ns=74100 tick_batch_max_ns=484900
+brainfuck_render_samples=690 brainfuck_render_median_ns=17470100 brainfuck_render_p95_ns=25486700 brainfuck_render_max_ns=32464800
+sdl_present_samples=690 sdl_present_median_ns=1151500 sdl_present_p95_ns=2047100 sdl_present_max_ns=3574800
