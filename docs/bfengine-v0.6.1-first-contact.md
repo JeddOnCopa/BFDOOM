@@ -6,7 +6,9 @@ GitHub's API returned one completed run on `feature/native-input`. Its revision 
 
 The SDL workflow targets Windows MSVC and Ubuntu 24.04 GNU, using locked Rust dependencies, CMake and SDL 3.4.22 from the pinned source crate. It builds and tests the Rust frontend, then records Windows imports with MSVC `dumpbin` or Linux dependencies with `ldd`. The packager rejects missing dynamic libraries reported by the runner and a dependency on an external SDL3 library. Host operating-system libraries, display drivers and any listed MSVC runtime are platform prerequisites. [Dependency and license notes](bfengine-v0.6-sdl.md)
 
-The linked SDL executable still requires a successful native build on an authorized runner. The local Windows GNU environment previously stopped before compiling the frontend because the required GNU import-library tooling was unavailable. MSVC and Windows SDK discovery found no local installation. These are environment findings. A Windows or Linux SDL build result from the new revision remains pending.
+The authorized validation branch's first run passed the Windows MSVC frontend tests, linked the release executable and passed the extracted-package smoke test. Linux failed in SDL's CMake configuration during X11 detection. SDL 3.4.22 enables XTest by default and treats a missing X11 extension as a configuration error on Linux. The workflow now installs `libxtst-dev` and records the build log with a diagnostic annotation on failure. The local Windows GNU build remains limited by its import-library tools. [First validation run](https://github.com/JeddOnCopa/BFDOOM/actions/runs/48586902700) · [Diagnostic run](https://github.com/JeddOnCopa/BFDOOM/actions/runs/48587900168)
+
+The 62 local Python tests passed in 255.733 seconds. The two standalone Rust model tests passed. Packaging and unpacking were verified for both formats using the real Cargo dependency graphs, all notices and the real Brainfuck artifact, with synthetic executable headers for the packaging-only check.
 
 ## Download layout
 

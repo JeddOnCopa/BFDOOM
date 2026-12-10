@@ -135,7 +135,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libwayland-dev wayland-protocols libxkbcommon-dev libasound2-dev libgl-dev libegl-dev
+          sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev wayland-protocols libxkbcommon-dev libasound2-dev libgl-dev libegl-dev
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --target ${{ matrix.target }}
       - name: Record build tools
@@ -149,7 +149,7 @@ jobs:
         shell: bash
         run: |
           if ! cargo +stable test --release --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }} 2>&1 | tee bfsdl-build-test.txt; then
-            python -c 'from pathlib import Path; b=Path("bfsdl-build-test.txt").read_text(errors="replace"); s=b[-6500:].replace("%","%25").replace(chr(13),"%0D").replace(chr(10),"%0A"); print("::error title=BFSDL build and test::"+s)'
+            python -c 'from pathlib import Path; b=Path("bfsdl-build-test.txt").read_text(errors="replace"); s=b[-3200:].replace("%","%25").replace(chr(13),"%0D").replace(chr(10),"%0A"); print("::error title=BFSDL build and test::"+s)'
             exit 1
           fi
       - name: Build the SDL frontend
