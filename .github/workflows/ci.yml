@@ -146,7 +146,12 @@ jobs:
       - name: Check formatting
         run: cargo +stable fmt --manifest-path bfsdl/Cargo.toml --check
       - name: Test input, frame layout and Brainfuck equivalence
-        run: cargo +stable test --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          if ! cargo +stable test --release --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }} 2>&1 | tee bfsdl-build-test.txt; then
+            python -c 'from pathlib import Path; b=Path("bfsdl-build-test.txt").read_text(errors="replace"); s=b[-6500:].replace("%","%25").replace(chr(13),"%0D").replace(chr(10),"%0A"); print("::error title=BFSDL build and test::"+s)'
+            exit 1
+          fi
       - name: Build the SDL frontend
         run: cargo +stable build --release --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }}
       - name: Inspect Linux native linkage
