@@ -21,3 +21,8 @@ Thumbs.db
 !.env.example
 
 /crossing.bf
+/demo.bf
+/custom.bf
+
+/bfvm/target/
+/bfsdl/target/

@@ -1,0 +1,186 @@
+{
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "logical_cpus": 8,
+    "python": "3.15.2"
+  },
+  "transport": "cargo-release-library",
+  "includes_conventional_python": true,
+  "cases": {
+    "realtime-equivalence": {
+      "source_sha256": "0db01d509f1a827e9a479d41e3051f9cd3cb016ebadd943db62abc546c9ee442",
+      "input_sha256": "fb7bfc292c88a546f970bb7d27e0ac4207707c14d6191d26399872c2bdb5253e",
+      "output_sha256": "3391a0b3301e2da0d775c25ba6d06b52b6e58f3cf987865546b1a3f2c5cf3e84",
+      "state_sha256": "2d0a659b728d629fd0a86191c202ac9016cf3acff937f6f38c599c6d77b8d24a",
+      "python_optimized": {
+        "compile_ns": 1907039000,
+        "init_ns": 11600,
+        "run_ns": 198932500,
+        "dispatches": 958690,
+        "retained_bytes": 46049537,
+        "ir_ops": 206341,
+        "frames": 1,
+        "median_ms": 198.7953,
+        "p95_ms": 198.7953,
+        "max_ms": 198.7953,
+        "theoretical_fps": 5.030300012123023
+      },
+      "python_plain": {
+        "compile_ns": 735114600,
+        "init_ns": 35500,
+        "run_ns": 6654703800,
+        "dispatches": 34870443,
+        "retained_bytes": 26265118,
+        "ir_ops": 5630604,
+        "frames": 1,
+        "median_ms": 6553.3237,
+        "p95_ms": 6553.3237,
+        "max_ms": 6553.3237,
+        "theoretical_fps": 0.15259432400691575
+      },
+      "rust_library": {
+        "compile_ns": 37266500,
+        "init_ns": 1600,
+        "run_ns": 2826500,
+        "ir_ops": 184555,
+        "dispatches": 786951,
+        "source_steps": 34870443,
+        "pointer_steps": 29722719,
+        "cells_touched": 1350,
+        "retained_bytes": 28096832,
+        "frames": 1,
+        "median_ms": 2.8214,
+        "p95_ms": 2.8214,
+        "max_ms": 2.8214,
+        "theoretical_fps": 354.4339689515843
+      }
+    },
+    "realtime-render": {
+      "source_sha256": "0db01d509f1a827e9a479d41e3051f9cd3cb016ebadd943db62abc546c9ee442",
+      "input_sha256": "4bfb9c69bc34b8ffa9255603b3f00f4eb5a0fc8bc7da1075bfc414a7fdefc7f5",
+      "output_sha256": "e958e39d1d3dcff9f9f9e94639fd82490e1b98a46274c861306002f0298a5fba",
+      "state_sha256": "0798ec2fe2039bde7d5e2a821f4e119514b30db8e01301d5287bb1f9967d856d",
+      "python_optimized": {
+        "compile_ns": 3258654500,
+        "init_ns": 15500,
+        "run_ns": 13357303900,
+        "dispatches": 63991534,
+        "retained_bytes": 46049537,
+        "ir_ops": 206341,
+        "frames": 90,
+        "median_ms": 133.61895,
+        "p95_ms": 254.09,
+        "max_ms": 374.8651,
+        "theoretical_fps": 7.483968404182191
+      },
+      "rust_library": {
+        "compile_ns": 32320900,
+        "init_ns": 17600,
+        "run_ns": 209269700,
+        "ir_ops": 184555,
+        "dispatches": 52542779,
+        "source_steps": 2573800096,
+        "pointer_steps": 2216512245,
+        "cells_touched": 1350,
+        "retained_bytes": 28096832,
+        "frames": 90,
+        "median_ms": 2.1782,
+        "p95_ms": 3.509,
+        "max_ms": 3.7803,
+        "theoretical_fps": 459.094665319989
+      }
+    },
+    "realtime-ticks": {
+      "source_sha256": "0db01d509f1a827e9a479d41e3051f9cd3cb016ebadd943db62abc546c9ee442",
+      "input_sha256": "4cccdf103a14effc369386a2068d568b5168a35bd680b92670d49c20a4eaa7f6",
+      "output_sha256": "bf28bd206a0a09cf05cd4b39f9a7dd2542126c9bad0a8711e0805fcdd791ee10",
+      "state_sha256": "0526701e266a71850732a2029cf330f3753f72c2124b9e468ea4abfb0ceddbd2",
+      "python_optimized": {
+        "compile_ns": 1948451700,
+        "init_ns": 45900,
+        "run_ns": 2446405200,
+        "dispatches": 12192028,
+        "retained_bytes": 46049537,
+        "ir_ops": 206341
+      },
+      "rust_library": {
+        "compile_ns": 32998200,
+        "init_ns": 9500,
+        "run_ns": 35565500,
+        "ir_ops": 184555,
+        "dispatches": 9903419,
+        "source_steps": 268810312,
+        "pointer_steps": 218750837,
+        "cells_touched": 1090,
+        "retained_bytes": 28096832
+      }
+    },
+    "realtime-victory": {
+      "source_sha256": "0db01d509f1a827e9a479d41e3051f9cd3cb016ebadd943db62abc546c9ee442",
+      "input_sha256": "8a6129104a4d27bf6fee5ec8d929773198165d6bfd57c29033e05df7e1450b0f",
+      "output_sha256": "89a1380395ca1edec331afa534f00e848aeedc2eec5297a51e70b9b52a8b3333",
+      "state_sha256": "c4b44bbd6e1ca8135d18eb8ccbc2db61691ffac144cc92987c06e98f2cd14606",
+      "python_optimized": {
+        "compile_ns": 5059184600,
+        "init_ns": 19100,
+        "run_ns": 7774910300,
+        "dispatches": 24068185,
+        "retained_bytes": 46049537,
+        "ir_ops": 206341
+      },
+      "python_plain": {
+        "compile_ns": 857085400,
+        "init_ns": 49000,
+        "run_ns": 100118108800,
+        "dispatches": 535453643,
+        "retained_bytes": 26265110,
+        "ir_ops": 5630604
+      },
+      "rust_library": {
+        "compile_ns": 33550400,
+        "init_ns": 2500,
+        "run_ns": 78353600,
+        "ir_ops": 184555,
+        "dispatches": 19596303,
+        "source_steps": 535453643,
+        "pointer_steps": 422867269,
+        "cells_touched": 1090,
+        "retained_bytes": 28096832
+      }
+    },
+    "realtime-defeat": {
+      "source_sha256": "0db01d509f1a827e9a479d41e3051f9cd3cb016ebadd943db62abc546c9ee442",
+      "input_sha256": "b2a9c7bddbc5c3ebc2e80b87ff90ef64cb97664e6e7de9e5e3c96d11fba04915",
+      "output_sha256": "ba749ac4f80efaa7ca1fea2ff8861754ca73ca2a1116627ad9f4ed7885064685",
+      "state_sha256": "b8e2589df8be804eb390fc6781c9ec0ef9424eff20c5a04b24673e1e187ad461",
+      "python_optimized": {
+        "compile_ns": 2367809000,
+        "init_ns": 40400,
+        "run_ns": 6319745600,
+        "dispatches": 21787475,
+        "retained_bytes": 46049537,
+        "ir_ops": 206341
+      },
+      "python_plain": {
+        "compile_ns": 668397800,
+        "init_ns": 33400,
+        "run_ns": 373755795600,
+        "dispatches": 491692741,
+        "retained_bytes": 26265102,
+        "ir_ops": 5630604
+      },
+      "rust_library": {
+        "compile_ns": 32367600,
+        "init_ns": 1900,
+        "run_ns": 71749300,
+        "ir_ops": 184555,
+        "dispatches": 17737934,
+        "source_steps": 491692741,
+        "pointer_steps": 387410887,
+        "cells_touched": 1090,
+        "retained_bytes": 28096832
+      }
+    }
+  }
+}

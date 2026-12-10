@@ -24,10 +24,10 @@ def first_surface(terrain, origin, forward, lateral, slope, enemies=()):
         cell[axis] += step
         x, y = cell
         surface = terrain[y][x]
-        if surface != ".":
+        if surface in "#DX":
             return (x, y), time, surface
         if (x, y) in enemies:
-            return (x, y), time, "E"
+            return (x, y), time, enemies[(x, y)] if isinstance(enemies, dict) else "E"
     raise AssertionError("fixture must have a closed border")
 
 

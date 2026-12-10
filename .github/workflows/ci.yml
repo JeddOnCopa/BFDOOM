@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      conventional_views:
+        description: Also render all 256 views in the conventional Python VM (slow)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,3 +35,167 @@ jobs:
       - name: Run the test suite
         # Includes byte-for-byte regeneration of the checked-in doom.bf.
         run: python -m unittest discover -v
+
+  native:
+    name: BFVM / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            executable: bfvm/target/x86_64-unknown-linux-gnu/release/bfvm
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            executable: bfvm/target/x86_64-pc-windows-msvc/release/bfvm.exe
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --target ${{ matrix.target }}
+      - name: Record the Rust toolchain and locked target dependencies
+        shell: bash
+        run: |
+          {
+            rustc +stable -vV
+            cargo +stable -V
+            cargo +stable tree --manifest-path bfvm/Cargo.toml --locked --target ${{ matrix.target }}
+          } | tee bfvm-toolchain.txt
+      - name: Check formatting
+        run: cargo +stable fmt --manifest-path bfvm/Cargo.toml --check
+      - name: Lint
+        run: cargo +stable clippy --manifest-path bfvm/Cargo.toml --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+      - name: Test the native runtime
+        run: cargo +stable test --manifest-path bfvm/Cargo.toml --locked --target ${{ matrix.target }}
+      - name: Build release
+        run: cargo +stable build --manifest-path bfvm/Cargo.toml --release --locked --target ${{ matrix.target }}
+      - name: Exercise CSI-u keyboard, mouse, resize and interrupt on a Linux PTY
+        if: runner.os == 'Linux'
+        run: |
+          python tools/bfvm_pty_check.py ${{ matrix.executable }} --interrupt key
+          python tools/bfvm_pty_check.py ${{ matrix.executable }} --interrupt signal
+          python tools/bfvm_pty_check.py ${{ matrix.executable }} --interrupt quit
+      - name: Measure 60 seconds of synthetic PTY presentation
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        shell: bash
+        run: python tools/bfvm_pty_check.py ${{ matrix.executable }} --seconds 60 --interrupt key | tee bfvm-pty-60s.txt
+      - name: Differential tests with both Python VMs
+        run: python tools/bfvm_compare.py --native ${{ matrix.executable }} --report bfvm-cli-quick.json
+      - name: Validate fixed-step replays through the release CLI
+        run: python tools/bfvm_compare.py --realtime --native ${{ matrix.executable }} --report bfvm-cli-realtime.json
+      - name: Validate all views and both campaigns through the release CLI
+        run: python tools/bfvm_compare.py --render-benchmark --native ${{ matrix.executable }} --report bfvm-cli-render.json
+      - name: Compare complete campaigns with the conventional VM
+        if: github.event_name == 'workflow_dispatch'
+        run: python tools/bfvm_compare.py --full --native ${{ matrix.executable }} --report bfvm-cli-full.json
+      - name: Compare every rendered orientation with the conventional VM
+        if: github.event_name == 'workflow_dispatch' && inputs.conventional_views
+        run: python tools/bfvm_compare.py --render-benchmark --include-plain --only render-256 --native ${{ matrix.executable }} --report bfvm-cli-conventional-views.json
+      - name: Retain validation measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bfvm-cli-${{ matrix.os }}
+          path: |
+            bfvm-cli-*.json
+            bfvm-pty-*.txt
+            bfvm-toolchain.txt
+          if-no-files-found: warn
+
+  sdl:
+    name: BFSDL / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            suffix: ''
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            suffix: '.exe'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install Linux window-system development headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libwayland-dev wayland-protocols libxkbcommon-dev libasound2-dev libgl-dev libegl-dev
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --target ${{ matrix.target }}
+      - name: Record build tools
+        shell: bash
+        run: |
+          rustc +stable -vV
+          cmake --version
+      - name: Check formatting
+        run: cargo +stable fmt --manifest-path bfsdl/Cargo.toml --check
+      - name: Test input, frame layout and Brainfuck equivalence
+        run: cargo +stable test --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }}
+      - name: Build the SDL frontend
+        run: cargo +stable build --release --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }}
+      - name: Inspect Linux native linkage
+        if: runner.os == 'Linux'
+        run: ldd bfsdl/target/${{ matrix.target }}/release/bfsdl | tee bfsdl-linkage.txt
+      - name: Inspect Windows native linkage
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'MSVC dumpbin not found' }
+          & $dumpbin /DEPENDENTS bfsdl/target/${{ matrix.target }}/release/bfsdl.exe | Tee-Object -FilePath bfsdl-linkage.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package the verified Brainfuck artifact, executable and notices
+        shell: bash
+        run: |
+          cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform ${{ matrix.target }} > bfsdl-metadata.json
+          cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target ${{ matrix.target }} --edges normal,build --prefix none --format '{p}' > bfsdl-dependencies.txt
+          python tools/package_bfsdl.py --target ${{ matrix.target }} --binary bfsdl/target/${{ matrix.target }}/release/bfsdl${{ matrix.suffix }} --metadata bfsdl-metadata.json --dependencies bfsdl-dependencies.txt --linkage bfsdl-linkage.txt
+          python -c "import pathlib, shutil; p=next(x for x in pathlib.Path('dist').iterdir() if x.name.endswith(('.zip','.tar.gz'))); shutil.unpack_archive(p, 'unpacked')"
+      - name: Exercise the extracted package with SDL's dummy video driver
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_RENDER_DRIVER: software
+        shell: bash
+        run: |
+          cd unpacked/BFEngine-v0.6.1-${{ matrix.target }}
+          ./bfsdl${{ matrix.suffix }} --no-mouse --seconds 2 realtime.bf 2>&1 | tee ../../bfsdl-smoke.txt
+      - name: Upload downloadable release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: BFEngine-v0.6.1-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+      - name: Exercise the SDL loop for 60 seconds
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_RENDER_DRIVER: software
+        shell: bash
+        run: bfsdl/target/${{ matrix.target }}/release/bfsdl${{ matrix.suffix }} --no-mouse --seconds 60 realtime.bf 2>&1 | tee bfsdl-60s.txt
+      - name: Store SDL measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bfsdl-${{ matrix.os }}
+          path: bfsdl-*.txt
+          if-no-files-found: warn

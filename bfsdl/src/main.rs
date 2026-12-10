@@ -1,0 +1,472 @@
+#![forbid(unsafe_code)]
+
+use bfsdl::{controls::Controls, frame};
+use bfvm::{
+    compiler::compile,
+    io::{Device, Input},
+    live::Clock,
+    vm::{Stop, Vm},
+};
+use font8x8::{UnicodeFonts, BASIC_FONTS};
+use sdl3::{
+    event::{Event, WindowEvent},
+    keyboard::Keycode,
+    mouse::MouseButton,
+    pixels::Color,
+    render::{create_renderer, FRect, WindowCanvas},
+};
+use std::{
+    collections::VecDeque,
+    error::Error,
+    fs, io,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Default)]
+struct Args {
+    source: Option<PathBuf>,
+    mouse_off: bool,
+    monochrome: bool,
+    fullscreen: bool,
+    seconds: Option<u64>,
+}
+
+fn options() -> Result<Option<Args>> {
+    let mut args = Args::default();
+    let mut raw = std::env::args_os().skip(1);
+    while let Some(value) = raw.next() {
+        match value.to_str() {
+            Some("--help" | "-h") => {
+                println!("usage: bfsdl [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                return Ok(None);
+            }
+            Some("--no-mouse") => args.mouse_off = true,
+            Some("--mono") => args.monochrome = true,
+            Some("--fullscreen") => args.fullscreen = true,
+            Some("--seconds") => {
+                let duration = raw
+                    .next()
+                    .and_then(|n| n.to_str()?.parse::<u64>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("--seconds requires a positive integer")?;
+                args.seconds = Some(duration);
+            }
+            Some(option) if option.starts_with('-') => {
+                return Err(format!("unknown option {option}").into())
+            }
+            _ if args.source.is_none() => args.source = Some(value.into()),
+            _ => return Err("expected one Brainfuck artifact".into()),
+        }
+    }
+    Ok(Some(args))
+}
+
+#[derive(Default)]
+struct Pipe {
+    bytes: VecDeque<u8>,
+    output: Vec<u8>,
+}
+
+impl Device for Pipe {
+    fn input(&mut self) -> io::Result<Input> {
+        Ok(self.bytes.pop_front().map_or(Input::Pending, Input::Byte))
+    }
+    fn output(&mut self, byte: u8) -> io::Result<()> {
+        if self.output.len() >= 64 * 1024 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unframed output exceeds 64 KiB",
+            ));
+        }
+        self.output.push(byte);
+        Ok(())
+    }
+}
+
+struct Display {
+    canvas: WindowCanvas,
+    mouse: sdl3::mouse::MouseUtil,
+    captured: bool,
+}
+
+impl Display {
+    fn capture(&mut self, desired: bool) {
+        if desired != self.captured {
+            self.mouse
+                .set_relative_mouse_mode(self.canvas.window(), desired);
+            self.captured = self.mouse.relative_mouse_mode(self.canvas.window());
+            if desired && !self.captured {
+                eprintln!("SDL relative capture unavailable: {}", sdl3::get_error());
+            }
+        }
+    }
+
+    fn draw(&mut self, rows: &[Vec<frame::Cell>]) -> Result<bool> {
+        const PALETTE: [(u8, u8, u8); 16] = [
+            (0, 0, 0),
+            (205, 49, 49),
+            (13, 188, 121),
+            (229, 229, 16),
+            (36, 114, 200),
+            (188, 63, 188),
+            (17, 168, 205),
+            (229, 229, 229),
+            (102, 102, 102),
+            (241, 76, 76),
+            (35, 209, 139),
+            (245, 245, 67),
+            (59, 142, 234),
+            (214, 112, 214),
+            (41, 184, 219),
+            (255, 255, 255),
+        ];
+        let width = rows.iter().map(Vec::len).max().unwrap_or(0).max(96) as f32 * 8.0;
+        let height = rows.len().max(36) as f32 * 9.0;
+        let (w, h) = self.canvas.output_size()?;
+        if w == 0 || h == 0 {
+            return Ok(false);
+        }
+        let scale = (w as f32 / width).min(h as f32 / height);
+        let scale = if scale >= 1.0 { scale.floor() } else { scale };
+        let left = (w as f32 - width * scale) / 2.0;
+        let top = (h as f32 - height * scale) / 2.0;
+        let mut pixels: [Vec<FRect>; 16] = std::array::from_fn(|_| Vec::new());
+        for (row, cells) in rows.iter().enumerate() {
+            for (column, cell) in cells.iter().enumerate() {
+                let Some(glyph) = BASIC_FONTS.get(char::from(cell.byte)) else {
+                    continue;
+                };
+                for (y, bits) in glyph.into_iter().enumerate() {
+                    for x in 0..8 {
+                        if bits & (1 << x) != 0 {
+                            pixels[cell.ink].push(FRect::new(
+                                left + (column * 8 + x) as f32 * scale,
+                                top + (row * 9 + y) as f32 * scale,
+                                scale,
+                                scale,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.clear();
+        for ((r, g, b), batch) in PALETTE.into_iter().zip(pixels) {
+            if !batch.is_empty() {
+                self.canvas.set_draw_color(Color::RGB(r, g, b));
+                self.canvas.fill_rects(&batch)?;
+            }
+        }
+        if !self.canvas.present() {
+            return Err(sdl3::get_error().into());
+        }
+        Ok(true)
+    }
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        self.capture(false);
+    }
+}
+
+fn symbol(key: Keycode) -> Option<char> {
+    Some(match key {
+        Keycode::W => 'w',
+        Keycode::S => 's',
+        Keycode::A => 'a',
+        Keycode::D => 'd',
+        Keycode::Q => 'q',
+        Keycode::E => 'e',
+        Keycode::F => 'f',
+        Keycode::R => 'r',
+        Keycode::O => 'o',
+        Keycode::_1 => '1',
+        Keycode::_2 => '2',
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+struct Samples {
+    times: VecDeque<u128>,
+    max: u128,
+}
+
+impl Samples {
+    fn push(&mut self, time: Duration) {
+        let ns = time.as_nanos();
+        self.max = self.max.max(ns);
+        if self.times.len() == 4096 {
+            self.times.pop_front();
+        }
+        self.times.push_back(ns);
+    }
+    fn report(self, label: &str) {
+        let mut data = Vec::from(self.times);
+        data.sort_unstable();
+        if !data.is_empty() {
+            eprintln!(
+                "{label}_samples={} {label}_median_ns={} {label}_p95_ns={} {label}_max_ns={}",
+                data.len(),
+                data[data.len() / 2],
+                data[(data.len() * 95).div_ceil(100) - 1],
+                self.max
+            );
+        }
+    }
+}
+
+fn run(args: Args) -> Result<()> {
+    let source = args.source.ok_or("specify realtime.bf (see --help)")?;
+    let program = compile(&fs::read(source)?)?;
+    let mut vm = Vm::new(30_000)?;
+    let sdl = sdl3::init()?;
+    let video = sdl.video()?;
+    let mut window = video
+        .window("BFEngine", 1000, 580)
+        .resizable()
+        .position_centered()
+        .build()?;
+    if args.fullscreen {
+        window.set_fullscreen(true)?;
+    }
+    let mut input = Controls::default();
+    let mut pipe = Pipe::default();
+    let mut packets = vec![135, u8::from(!args.monochrome)];
+    input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
+    let mut display = Display {
+        canvas: create_renderer(window, None)?,
+        mouse: sdl.mouse(),
+        captured: false,
+    };
+    display.capture(!args.mouse_off && input.focused);
+    let mut events = sdl.event_pump()?;
+    let mut clock = Clock::default();
+    let start = Instant::now();
+    let mut last = start;
+    let mut window_ticks = 2;
+    let mut ticks = 0u64;
+    let mut frames = 0u64;
+    let mut finished = false;
+    let mut finished_at = None;
+    let mut fullscreen = args.fullscreen;
+    let mut latency_start = None;
+    let (mut update, mut render, mut present, mut latency) = (
+        Samples::default(),
+        Samples::default(),
+        Samples::default(),
+        Samples::default(),
+    );
+    'session: loop {
+        let now = Instant::now();
+        if args
+            .seconds
+            .is_some_and(|seconds| now.duration_since(start) >= Duration::from_secs(seconds))
+        {
+            break;
+        }
+        for event in events.poll_iter().take(256) {
+            let before = packets.len();
+            let paused = input.paused;
+            let focused = input.focused;
+            match event {
+                Event::Quit { .. }
+                | Event::Window {
+                    win_event: WindowEvent::CloseRequested,
+                    ..
+                }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::X),
+                    ..
+                } => break 'session,
+                Event::KeyDown {
+                    keycode: Some(Keycode::F11),
+                    repeat: false,
+                    ..
+                } => {
+                    fullscreen = !fullscreen;
+                    display.canvas.window_mut().set_fullscreen(fullscreen)?;
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusGained,
+                    ..
+                } => input.focus(true, &mut packets),
+                Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } => input.focus(false, &mut packets),
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    repeat: false,
+                    ..
+                } if input.focused => input.pause(&mut packets),
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat: false,
+                    ..
+                } => {
+                    if let Some(key) = symbol(key) {
+                        input.key(key, true, &mut packets);
+                    }
+                }
+                Event::KeyUp {
+                    keycode: Some(key), ..
+                } => {
+                    if let Some(key) = symbol(key) {
+                        input.key(key, false, &mut packets);
+                    }
+                }
+                Event::MouseMotion { xrel, .. } if display.captured => {
+                    input.relative(xrel, &mut packets)
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    ..
+                } if display.captured => input.mouse(true, &mut packets),
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    ..
+                } => input.mouse(false, &mut packets),
+                _ => {}
+            }
+            if paused != input.paused || focused != input.focused {
+                display.capture(!finished && !args.mouse_off && input.focused && !input.paused);
+            }
+            if packets.len() != before {
+                latency_start.get_or_insert_with(Instant::now);
+            }
+        }
+        if !finished {
+            let due = clock.add(now.duration_since(last));
+            last = now;
+            if due != 0 {
+                packets.extend([128, due]);
+            }
+            if !packets.is_empty() {
+                pipe.bytes.extend(packets.drain(..));
+                let started = Instant::now();
+                finished = vm.run(&program, &mut pipe)? == Stop::Finished;
+                if due != 0 {
+                    update.push(started.elapsed());
+                }
+                ticks += u64::from(due);
+                window_ticks += due;
+                if finished {
+                    finished_at = Some(Instant::now());
+                    display.capture(false);
+                    display.draw(&frame::decode(&pipe.output))?;
+                }
+            }
+            if !finished && window_ticks >= 2 {
+                window_ticks %= 2;
+                pipe.bytes.push_back(133);
+                let started = Instant::now();
+                vm.run(&program, &mut pipe)?;
+                render.push(started.elapsed());
+                if let Some(end) = pipe.output.iter().rposition(|byte| *byte == frame::END) {
+                    let started = Instant::now();
+                    let visible = display
+                        .draw(&frame::decode(&frame::terminal_order(&pipe.output[..end])))?;
+                    pipe.output.drain(..=end);
+                    if visible {
+                        frames += 1;
+                        present.push(started.elapsed());
+                        if let Some(stamp) = latency_start.take() {
+                            latency.push(stamp.elapsed());
+                        }
+                    }
+                }
+            }
+        } else {
+            packets.clear();
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let active = finished_at
+        .unwrap_or_else(Instant::now)
+        .duration_since(start);
+    eprintln!("seconds={:.3} active_seconds={:.3} frames={frames} fps={:.2} ticks={ticks} dropped_wall_ticks={} retained_vm_bytes={} finished={finished}",
+        start.elapsed().as_secs_f64(), active.as_secs_f64(),
+        frames as f64 / active.as_secs_f64().max(f64::EPSILON),
+        clock.dropped(), program.retained_bytes() + vm.tape.bytes().len());
+    update.report("tick_batch");
+    render.report("brainfuck_render");
+    present.report("sdl_present");
+    latency.report("input_to_present");
+    if args.seconds.is_some() && frames == 0 {
+        return Err("no frames presented".into());
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    if let Some(args) = options()? {
+        run(args)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bfvm::io::Stream;
+    use std::io::Cursor;
+
+    #[test]
+    fn relative_replay_matches_terminal_bytes_and_state() {
+        let mut input = Controls::default();
+        let mut packets = vec![135, 1];
+        input.focus(true, &mut packets);
+        input.key('w', true, &mut packets);
+        for _ in 0..5 {
+            input.relative(257.0, &mut packets);
+        }
+        input.mouse(true, &mut packets);
+        input.mouse(false, &mut packets);
+        packets.extend([128, 12, 133, 0]);
+        let source = include_bytes!("../../realtime.bf");
+        let program = compile(source).unwrap();
+        let mut gui_vm = Vm::new(30_000).unwrap();
+        let mut gui = Pipe {
+            bytes: packets.clone().into(),
+            output: Vec::new(),
+        };
+        assert_eq!(gui_vm.run(&program, &mut gui).unwrap(), Stop::Finished);
+        let mut terminal_vm = Vm::new(30_000).unwrap();
+        let mut terminal = Stream {
+            input: Cursor::new(packets),
+            output: Vec::new(),
+        };
+        assert_eq!(
+            terminal_vm.run(&program, &mut terminal).unwrap(),
+            Stop::Finished
+        );
+        assert_eq!(gui.output, terminal.output);
+        assert_eq!(gui_vm.tape.pointer(), terminal_vm.tape.pointer());
+        assert_eq!(gui_vm.tape.bytes(), terminal_vm.tape.bytes());
+        let end = gui
+            .output
+            .iter()
+            .position(|&byte| byte == frame::END)
+            .unwrap();
+        let cells = frame::decode(&frame::terminal_order(&gui.output[..end]));
+        let text = cells
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| char::from(cell.byte))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("ANGLE 5"), "{text}");
+        assert!(text.contains("MAG 5"), "{text}");
+        assert_eq!(cells[0][0].ink, 6);
+    }
+}

@@ -6,20 +6,41 @@ import json
 from math import ceil
 from pathlib import Path
 import platform
+import tracemalloc
 from statistics import median
 from time import perf_counter
 
+from bfdoom.build import generate
+from bfdoom.routes import VICTORY, DEFEAT
+from bfdoom.source_trace import trace_source
 from bfdoom.vm import compile_source, run
 
-WORKLOADS = {
+CLASSIC = {
     "first": (b"x", 1, b"X quit\n"),
-    "victory": (b"ffddffwwwww", 12, b"VICTORY\n"),
-    "defeat": (b"ddwwww" + b"." * 12, 10, b"DEFEAT\n"),
+    "victory": (b"ffddffrwwwww", 13, b"VICTORY\n"),
+    "defeat": (b"fddwwwwr............", 11, b"DEFEAT\n"),
 }
 
 
-def trial(source, optimize, workload):
-    commands, expected_frames, ending = WORKLOADS[workload]
+INTRO = b"ffddffrwwwww"
+MIDDLE = b"awdo2ff1wwaffwaw"
+CARDINAL = {
+    "first": (b"x", 1, b"X quit\n"),
+    "victory": (INTRO + MIDDLE + b"aadd2rffrffwwwwaaw", 49, b"VICTORY\n"),
+    "defeat": (INTRO + MIDDLE + b"wwww.............", 40, b"DEFEAT\n"),
+}
+
+
+CAMPAIGN = {
+    "first": (b"x", 1, b"X quit\n"),
+    "victory": (VICTORY, 75, b"VICTORY\n"),
+    "defeat": (DEFEAT, 60, b"DEFEAT\n"),
+    "oblique": (b"eee....x", 8, b"X quit\n"),
+}
+
+
+def trial(source, optimize, workload, scenarios):
+    commands, expected_frames, ending = scenarios[workload]
     inputs = iter(commands)
     started = perf_counter()
     program = compile_source(source, optimize=optimize)
@@ -28,17 +49,15 @@ def trial(source, optimize, workload):
     frames = []
     previous = compiled
 
-    def read():
+    def write(byte):
         nonlocal previous
-        now = perf_counter()
-        frames.append(now - previous)
-        previous = now
-        return next(inputs, None)
+        output.append(byte)
+        if byte == 10 and output.endswith(b"X quit\n"):
+            now = perf_counter()
+            frames.append(now - previous)
+            previous = now
 
-    run(program, read, output.append)
-    finished = perf_counter()
-    if workload != "first":
-        frames.append(finished - previous)
+    run(program, lambda: next(inputs, None), write)
     if (len(frames) != expected_frames or output.count(b"\x0c") != expected_frames
             or not output.endswith(ending)):
         raise RuntimeError(f"unexpected output for {workload}")
@@ -54,14 +73,14 @@ def milliseconds(samples):
     }
 
 
-def measure(source, *, optimize, workload, rounds, warmup):
+def measure(source, *, optimize, workload, rounds, warmup, scenarios=CAMPAIGN):
     for _ in range(warmup):
-        trial(source, optimize, workload)
+        trial(source, optimize, workload, scenarios)
     compilation = []
     frames = []
     fingerprints = set()
     for _ in range(rounds):
-        elapsed, samples, count, digest = trial(source, optimize, workload)
+        elapsed, samples, count, digest = trial(source, optimize, workload, scenarios)
         compilation.append(elapsed)
         frames.extend(samples)
         fingerprints.add((count, digest))
@@ -89,15 +108,46 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--plain", action="store_true", help="disable VM optimization")
-    parser.add_argument("--workload", choices=WORKLOADS,
+    parser.add_argument("--workload", choices=CAMPAIGN,
                         help="defaults to victory, or first with --plain")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--classic", action="store_true", help="benchmark the v0.2.0 base map")
+    mode.add_argument("--cardinal", action="store_true", help="benchmark the v0.3.0 campaign")
+    parser.add_argument("--profile", action="store_true",
+                        help="also count source operations and measure Python allocation peaks")
     args = parser.parse_args()
     if args.rounds < 1 or args.warmup < 0:
         parser.error("--rounds must be positive and --warmup must be nonnegative")
-    source = (Path(__file__).resolve().parent / "doom.bf").read_bytes()
+    map_name = "base" if args.classic else "cardinal" if args.cardinal else "campaign"
+    started = perf_counter()
+    generated = generate(map_name)
+    generation_ms = (perf_counter() - started) * 1000
+    source = generated if map_name != "campaign" else (Path(__file__).resolve().parent / "doom.bf").read_bytes()
+    if source != generated:
+        raise RuntimeError("checked-in source differs from regenerated source")
+    scenarios = CLASSIC if args.classic else CARDINAL if args.cardinal else CAMPAIGN
     workload = args.workload or ("first" if args.plain else "victory")
+    if workload not in scenarios:
+        parser.error(f"{workload} is unavailable in {map_name} mode")
     report = measure(source, optimize=not args.plain, workload=workload,
-                     rounds=args.rounds, warmup=args.warmup)
+                     rounds=args.rounds, warmup=args.warmup, scenarios=scenarios)
+    report["generation_ms"] = round(generation_ms, 3)
+    if args.profile:
+        commands = scenarios[workload][0]
+        executed, cells, intervals, output = trace_source(source, commands)
+        if sha256(output).hexdigest() != report["output_sha256"]:
+            raise RuntimeError("source trace output differs from VM output")
+        tracemalloc.start()
+        try:
+            program = compile_source(source, optimize=not args.plain)
+            inputs = iter(commands)
+            sink = bytearray()
+            run(program, lambda: next(inputs, None), sink.append)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        report.update(source_steps_total=executed, cells_touched=cells,
+                      source_steps_per_frame=intervals, python_peak_bytes=peak)
     print(json.dumps(report, indent=2))
 
 

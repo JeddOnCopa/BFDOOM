@@ -8,6 +8,7 @@ class Emitter:
         self.code = []
         self.pointer = 0
         self.next_cell = 0
+        self.scratch_limit = None
 
     def cells(self, count=1):
         start = self.next_cell
@@ -38,6 +39,8 @@ class Emitter:
     @contextmanager
     def scratch(self, count=1):
         start = self.cells(count)
+        if self.scratch_limit is not None and self.next_cell > self.scratch_limit:
+            raise ValueError("engine scratch region exhausted")
         try:
             yield start
         finally:
@@ -139,6 +142,30 @@ class IndexedBytes:
         for index, value in enumerate(values):
             if value:
                 bf.set(self.base + 4 * index, value)
+
+    def load(self, values):
+        for index, value in enumerate(values):
+            self.bf.set(self.base + 4 * index, value)
+
+    def set_at(self, index, value):
+        bf = self.bf
+        bf.copy(index, self.base + 1)
+        bf.go(self.base + 1)
+        bf.emit("[->+<[->>>>+<<<<]>>>>]")
+        bf.emit("<[-]" + "+" * value + "<<[-<<<<]>>")
+        bf.pointer = self.base
+
+    def clear_at(self, index):
+        self.set_at(index, 0)
+
+    def write(self, index, value):
+        bf = self.bf
+        bf.copy(index, self.base + 1)
+        bf.copy(value, self.base + 3)
+        bf.go(self.base + 1)
+        # Carry both index and payload right. Restore the trail after the write.
+        bf.emit("[->+<[->>>>+<<<<]>>[->>>>+<<<<]>>]<[-]>>>[-<<<+>>>]<<<<<[-<<<<]>>")
+        bf.pointer = self.base
 
     def read(self, index, result):
         bf = self.bf
