@@ -40,6 +40,7 @@ struct Args {
     sensitivity_y: Option<f32>,
     invert_y: bool,
     reduced_effects: bool,
+    capture_frame: Option<PathBuf>,
 }
 
 fn options() -> Result<Option<Args>> {
@@ -76,6 +77,13 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--invert-y") => args.invert_y = true,
             Some("--reduced-effects") => args.reduced_effects = true,
+            Some("--capture-frame") => {
+                args.capture_frame = Some(
+                    raw.next()
+                        .ok_or("--capture-frame requires a BMP path")?
+                        .into(),
+                );
+            }
             Some("--mono") => args.monochrome = true,
             Some("--fullscreen") => args.fullscreen = true,
             Some("--seconds") => {
@@ -134,18 +142,25 @@ impl Display {
         texture: &mut Texture<'_>,
         pixels: &[u8],
         size: (usize, usize),
-    ) -> Result<bool> {
+        capture: Option<&std::path::Path>,
+    ) -> Result<Option<(Duration, Duration)>> {
         let Some((x, y, w, h)) = hybrid::fit(size, self.canvas.output_size()?) else {
-            return Ok(false);
+            return Ok(None);
         };
+        let started = Instant::now();
         texture.update(None, pixels, size.0 * 3)?;
+        let upload = started.elapsed();
         self.canvas.set_draw_color(Color::BLACK);
         self.canvas.clear();
         self.canvas.copy(texture, None, FRect::new(x, y, w, h))?;
+        if let Some(path) = capture {
+            self.canvas.read_pixels(None)?.save_bmp(path)?;
+        }
+        let started = Instant::now();
         if !self.canvas.present() {
             return Err(sdl3::get_error().into());
         }
-        Ok(true)
+        Ok(Some((upload, started.elapsed())))
     }
     fn capture(&mut self, desired: bool) {
         if desired != self.captured {
@@ -316,6 +331,8 @@ fn run(args: Args) -> Result<()> {
     let mut compose = Samples::default();
     let mut projection = Samples::default();
     let mut protocol = Samples::default();
+    let mut upload = Samples::default();
+    let mut frame_total = Samples::default();
     let mut payload_bytes = 0;
     let mut events = sdl.event_pump()?;
     let mut clock = Clock::default();
@@ -472,6 +489,7 @@ fn run(args: Args) -> Result<()> {
                 }
             }
             if !finished && window_ticks >= 2 {
+                let frame_started = Instant::now();
                 window_ticks %= 2;
                 pipe.bytes.push_back(133);
                 let started = Instant::now();
@@ -494,10 +512,16 @@ fn run(args: Args) -> Result<()> {
                     });
                     compose.push(started.elapsed());
                     pipe.output.clear();
-                    let started = Instant::now();
-                    if display.draw_pixels(texture, &pixels, size)? {
+                    let capture = (frames == 0)
+                        .then_some(args.capture_frame.as_deref())
+                        .flatten();
+                    if let Some((uploaded, presented)) =
+                        display.draw_pixels(texture, &pixels, size, capture)?
+                    {
                         frames += 1;
-                        present.push(started.elapsed());
+                        upload.push(uploaded);
+                        present.push(presented);
+                        frame_total.push(frame_started.elapsed());
                         if let Some(stamp) = latency_start.take() {
                             latency.push(stamp.elapsed());
                         }
@@ -533,6 +557,8 @@ fn run(args: Args) -> Result<()> {
     present.report("sdl_present");
     latency.report("input_to_present");
     if args.hybrid {
+        upload.report("texture_upload");
+        frame_total.report("frame_total");
         projection.report("brainfuck_projection");
         protocol.report("brainfuck_protocol");
         decode.report("hybrid_decode");
@@ -557,6 +583,59 @@ mod tests {
     use super::*;
     use bfvm::io::Stream;
     use std::io::Cursor;
+
+    #[test]
+    fn visual_campaign_native_replays() {
+        let Some(directory) = std::env::var_os("BFENGINE_VISUAL_FIXTURES").map(PathBuf::from)
+        else {
+            eprintln!("CI fixture directory unavailable");
+            return;
+        };
+        let code = fs::read(directory.join("visual-evolution-hybrid-campaign.bf")).unwrap();
+        let program = compile(&code).unwrap();
+        for (file, ending) in [("victory.input", "VICTORY\n"), ("defeat.input", "DEFEAT\n")] {
+            let mut recording = vec![133];
+            recording.extend(fs::read(directory.join(file)).unwrap());
+            let mut pipe = Pipe {
+                bytes: recording.into(),
+                ..Pipe::default()
+            };
+            let mut vm = Vm::new(30_000).unwrap();
+            assert_eq!(vm.run(&program, &mut pipe).unwrap(), Stop::Finished);
+            let first = hybrid::decode(&pipe.output[..1679]).unwrap();
+            assert_eq!(first.hud[7], 1);
+            assert!(pipe.output.ends_with(ending.as_bytes()), "{file}");
+        }
+    }
+
+    #[test]
+    fn visual_sdl_resize_fullscreen_and_focus() {
+        if std::env::var_os("BFENGINE_VISUAL_FIXTURES").is_none() {
+            return;
+        }
+        let sdl = sdl3::init().unwrap();
+        let video = sdl.video().unwrap();
+        let mut window = video
+            .window("Validation", 640, 400)
+            .resizable()
+            .build()
+            .unwrap();
+        window.set_size(800, 500).unwrap();
+        assert_eq!(window.size(), (800, 500));
+        window.set_fullscreen(true).unwrap();
+        window.set_fullscreen(false).unwrap();
+        let mut input = Controls::new(true);
+        let mut packets = Vec::new();
+        input.focus(true, &mut packets);
+        input.key('w', true, &mut packets);
+        input.key('a', true, &mut packets);
+        input.relative(3.0, &mut packets);
+        input.vertical(-2.0, &mut packets);
+        input.mouse(true, &mut packets);
+        input.focus(false, &mut packets);
+        assert!(packets.starts_with(&[129, 1, 129, 5, 130, 3, 0, 138, 10, 132, 1]));
+        assert!(packets.ends_with(&[129, 0, 131, 0, 134]));
+    }
 
     #[test]
     fn relative_replay_matches_terminal_bytes_and_state() {

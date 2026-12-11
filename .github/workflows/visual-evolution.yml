@@ -15,6 +15,8 @@ jobs:
     env:
       SDL_VIDEODRIVER: dummy
       SDL_RENDER_DRIVER: software
+      RUSTFLAGS: -C target-feature=+crt-static
+      BFENGINE_VISUAL_FIXTURES: ${{ github.workspace }}/build
     steps:
       - uses: actions/checkout@v6
         with:
@@ -22,28 +24,74 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
+      - name: Generate verified artifacts and replay fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m bfdoom.build --map visual-evolution
+          python -m bfdoom.build --map visual-evolution --visual-mode classic
+          python -m bfdoom.build --map visual-evolution --scenario campaign
+          python -m bfdoom.build --map visual-evolution --scenario benchmark
+          python -c 'from pathlib import Path; from bfdoom.combat_routes import MISS_VICTORY; from bfdoom.expansion_routes import DEFEAT; Path("build/victory.input").write_bytes(MISS_VICTORY); Path("build/defeat.input").write_bytes(DEFEAT)'
       - name: Build and test SDL3
         shell: bash
         run: |
           set -euo pipefail
+          printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/visual-crt.cmake"
+          export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/visual-crt.cmake")"
           rustup toolchain install stable --profile minimal --component rustfmt
           cargo +stable fmt --manifest-path bfsdl/Cargo.toml --check
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | tee visual-rust-tests.txt
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc -- --nocapture 2>&1 | tee visual-rust-tests.txt
           cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Inspect Windows runtime imports
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'MSVC dumpbin not found' }
+          & $dumpbin /DEPENDENTS bfsdl/target/x86_64-pc-windows-msvc/release/bfsdl.exe | Tee-Object -FilePath visual-linkage.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the extracted Windows package
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-pc-windows-msvc
+          cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
+          cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
+          python tools/package_bfsdl.py --visual --artifact build --binary "bfsdl/target/$target/release/bfsdl.exe" --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage visual-linkage.txt
+          name="BFEngine-v0.10.1-$target"
+          (cd dist && sha256sum -c "$name.zip.sha256")
+          python -m zipfile -e "dist/$name.zip" unpacked
+          (cd "unpacked/$name" && sha256sum -c SHA256SUMS)
+          cd "unpacked/$name"
+          ./bfsdl.exe --combat-input --no-mouse --seconds 2 visual-evolution-classic.bf 2>&1 | tee ../../visual-classic.txt
+          ./bfsdl.exe --hybrid --no-mouse --capture-frame ../../visual-SDL-sandbox.bmp --seconds 2 visual-evolution-hybrid.bf 2>&1 | tee ../../visual-hybrid.txt
+          ./bfsdl.exe --hybrid --no-mouse --capture-frame ../../visual-SDL-campaign.bmp --seconds 2 visual-evolution-hybrid-campaign.bf 2>&1 | tee ../../visual-campaign.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BFEngine-v0.10.1-x86_64-pc-windows-msvc
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
       - name: Run identical scenes at each presentation resolution
         shell: bash
         run: |
           set -euo pipefail
-          python -m bfdoom.build --map visual-evolution --scenario benchmark
-          python -m bfdoom.build --map visual-evolution --visual-mode classic --scenario benchmark
           exe=bfsdl/target/x86_64-pc-windows-msvc/release/bfsdl.exe
-          "$exe" --combat-input --no-mouse --seconds 5 build/visual-evolution-classic-benchmark.bf 2>&1 | tee visual-classic.txt
-          for size in 160x100 240x150 320x200; do
-            "$exe" --hybrid --no-mouse --resolution "$size" --seconds 5 build/visual-evolution-hybrid-benchmark.bf 2>&1 | tee "visual-$size.txt"
+          sizes=(160x100 240x150 320x200)
+          for round in 0 1 2 3 4; do
+            for offset in 0 1 2; do
+              size="${sizes[$(((round + offset) % 3))]}"
+              "$exe" --hybrid --no-mouse --resolution "$size" --seconds 5 build/visual-evolution-hybrid-benchmark.bf 2>&1 | tee "visual-$size-$round.txt"
+            done
           done
+          "$exe" --hybrid --no-mouse --resolution 240x150 --seconds 60 build/visual-evolution-hybrid.bf 2>&1 | tee visual-sustained.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: visual-evolution-native-evidence
-          path: visual-*.txt
+          path: |
+            visual-*.txt
+            visual-SDL-*.bmp
           if-no-files-found: warn

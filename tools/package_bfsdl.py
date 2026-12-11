@@ -62,25 +62,42 @@ def dependency_notices(metadata, tree, destination):
     (destination / "DEPENDENCIES.txt").write_text("\n".join(sorted(inventory)) + "\n", encoding="utf-8")
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf"):
+VISUAL_FILES = {
+    "visual-evolution-classic.bf": (32_922_497, "40affb6bcf7cc0ee70722253157b732465642b9b077c97e45c4ff281f5bae96b"),
+    "visual-evolution-hybrid.bf": (35_041_931, "b7c46af5a7a16bcd45352c0f3d122bf9a3fea45d542f64e121dc6aae648e66bd"),
+    "visual-evolution-hybrid-campaign.bf": (35_044_980, "ebc731d21ef5c6873371a68386eff45be71f0a79af7bc9182547cf51cfdea9a4"),
+}
+
+
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False):
     name, signature, extension = TARGETS[target]
     with binary.open("rb") as stream:
         if binary.name != name or stream.read(len(signature)) != signature:
             raise ValueError(f"expected the linked {target} executable named {name}")
-    if digest(artifact) != ARTIFACT_SHA256:
-        raise ValueError("realtime.bf SHA-256 does not match the release baseline")
+    artifacts = VISUAL_FILES if visual else {"realtime.bf": (None, ARTIFACT_SHA256)}
+    for filename, (size, checksum) in artifacts.items():
+        source = artifact / filename if visual else artifact
+        if (size is not None and source.stat().st_size != size) or digest(source) != checksum:
+            raise ValueError(f"{filename} size or SHA-256 does not match its checkpoint")
     if not linkage.strip() or "sdl3.dll" in linkage.lower() or "libsdl3.so" in linkage.lower():
         raise ValueError("expected linkage evidence for an executable with bundled static SDL")
     if "not found" in linkage.lower():
         raise ValueError("the native dependency inventory reported a missing library")
 
-    release = f"BFEngine-v{VERSION}-{target}"
+    if visual and any(f"{name}.dll" in linkage.lower() for name in
+                      ("vcruntime140", "vcruntime140_1", "msvcp140", "ucrtbase")):
+        raise ValueError("Visual Evolution requires static MSVC runtime linkage")
+    version = "0.10.1" if visual else VERSION
+    release = f"BFEngine-v{version}-{target}"
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
-    shutil.copyfile(artifact, stage / "realtime.bf")
+    for filename in artifacts:
+        shutil.copyfile(artifact / filename if visual else artifact, stage / filename)
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-    shutil.copyfile(ROOT / "docs" / "bfsdl-release-run.md", stage / "RUN.md")
+    shutil.copyfile(ROOT / "docs" / ("bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"), stage / "RUN.md")
+    if visual:
+        shutil.copyfile(ROOT / "bfsdl" / "ASSETS.md", stage / "ASSETS.md")
     (stage / "NATIVE-LINKAGE.txt").write_text(linkage, encoding="utf-8")
     licenses = stage / "licenses"
     licenses.mkdir()
@@ -114,11 +131,14 @@ def main():
     parser.add_argument("--dependencies", type=Path, required=True)
     parser.add_argument("--linkage", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("dist"))
+    parser.add_argument("--visual", action="store_true")
+    parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
-                          args.linkage.read_text(encoding="utf-8-sig"), args.output))
+                          args.linkage.read_text(encoding="utf-8-sig"), args.output,
+                          args.artifact, args.visual))
 
 
 if __name__ == "__main__":
