@@ -14,18 +14,25 @@ jobs:
     timeout-minutes: 15
     env:
       RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
       - name: Run the BFVM Rust suite
         shell: bash
         run: |
           set -euo pipefail
           rustup toolchain install stable --profile minimal
           cargo +stable test --release --locked --manifest-path bfvm/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | tee visual-bfvm-tests.txt
+          cargo +stable test --release --locked --manifest-path bfvm/Cargo.toml --lib paced_realtime_session -- --ignored --nocapture 2>&1 | tee visual-bfvm-paced.txt
+          python tools/bfvm_compare.py --library --report visual-bfvm-differential.json 2>&1 | tee visual-bfvm-differential.txt
+          python tools/profile_bfvm.py --library 2>&1 | tee visual-bfvm-profile.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: visual-bfvm-evidence
-          path: visual-bfvm-tests.txt
+          path: visual-bfvm-*
