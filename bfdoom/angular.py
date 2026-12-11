@@ -32,6 +32,7 @@ class AngularGrid:
     fov = 60
     compact_residue = False
     depth_boundaries = 6
+    project_aim = True
 
     def allocate_grid(self):
         bf = self.bf
@@ -358,7 +359,8 @@ class AngularGrid:
             else:
                 if layer is None:
                     self.ray_hit(distance, speed)
-                self.projection_band(distance, speed, correction, band)
+                if layer is not None or self.project_aim:
+                    self.projection_band(distance, speed, correction, band)
             if layer is not None:
                 with bf.nonzero(marker):
                     self.projection_band(layer[3], layer[4], correction, layer[2])
