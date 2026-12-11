@@ -69,6 +69,14 @@ The final P0-B Lab yielded a headless P95 of 0.450 ms over 150 frames at 320 × 
 
 Every artifact reproduced byte for byte and contains only standard Brainfuck. The six historical hashes, Beyond 256 medium and the Visual Evolution hybrid campaign also matched.
 
+Each BFN artifact contains the core and one initialized scenario. A separate `core.bf` would duplicate the program without making the lab executable on its own. The P0-A binaries used for the sustained and comparison measurements remain in `build/native-evolution-p0a/`.
+
 Captures in `build/native-evolution-captures/` contain raw output of the Rust renderer at matching Lab conditions, Game Feel Lab, a near door, jump and crouch. They are headless captures. The launcher remains at 30 FPS scheduling until SDL and input latency can be assessed. The benchmark's synthetic 60 Hz run does not establish desktop 60 FPS.
 
-The 11 isolated BFSDL tests passed, including invalid descriptors, solid depth occlusion and FOV switching. The standalone Rust harness passed 10 tests, with overlap in renderer tests. Its campaign differential rendered every first or seventh input packet. Victory and defeat matched byte for byte, including final tape and pointer. Three Native-specific Python tests passed. The complete Python regression is recorded at closure.
+The 11 isolated BFSDL tests passed, including invalid descriptors, solid depth occlusion and FOV switching. The standalone Rust harness passed 10 tests, with overlap in renderer tests. Its campaign differential rendered every first or seventh input packet. Victory and defeat matched byte for byte, including final tape and pointer. All 105 Python tests passed, comprising 102 historical and three Native-specific cases. The complete Cargo suites on this revision remain pending because local SDL dependency builds failed before link.
+
+For headless reproduction, build `tools/visual_benchmark.rs` with the same toolchain as the cached `font8x8` rlib. The root-level `build/native-evolution-benchmark.exe` is the local headless harness. It accepts artifact, mode, frames and optional PPM destination. Modes `320` and `native320` compare the two renderers at equivalent resolution. Set `BFENGINE_BENCH_PACED=1` and use 3602 frames on the safe Sandbox to reproduce the synthetic 60 Hz run.
+
+## Recovery
+
+The local checkpoints are `9a6323c` for architecture, `597e524` for the bridge, `be26c29` for the raycaster, `76a3fc7` for Native rendering and `dd059b4` for Game Feel. The final checkpoint is `restore/bfengine-v0.10.3-native-evolution`. The verified bundle is `build/bfengine-v0.10.3-native-evolution.bundle`. No branch was published or merged.

@@ -65,11 +65,14 @@ pub struct Hit {
 pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hit> {
     let (ox, oy) = origin;
     let (dx, dy) = ray;
+    let (width, height) = world.dimensions();
     if !ox.is_finite()
         || !oy.is_finite()
         || !dx.is_finite()
         || !dy.is_finite()
         || (dx == 0.0 && dy == 0.0)
+        || !(0.0..width as f64).contains(&ox)
+        || !(0.0..height as f64).contains(&oy)
     {
         return None;
     }
@@ -86,10 +89,6 @@ pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hi
         }
     };
     let (mut tx, mut ty) = (first(ox, x, sx, step_x), first(oy, y, sy, step_y));
-    let (width, height) = world.dimensions();
-    if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
-        return None;
-    }
     for _ in 0..width + height + 2 {
         let x_face = tx <= ty;
         let depth = if x_face {
@@ -427,6 +426,7 @@ mod tests {
         assert_eq!(cast(&world, (2.5, 2.5), (1.0, 0.0)).unwrap().material, b'D');
         assert_eq!(cast(&world, (3.0, 2.5), (-1.0, 0.0)).unwrap().depth, 2.0);
         assert!(cast(&world, (2.5, 2.5), (0.0, 0.0)).is_none());
+        assert!(cast(&world, (f64::MAX, 2.5), (1.0, 0.0)).is_none());
     }
 
     #[test]
