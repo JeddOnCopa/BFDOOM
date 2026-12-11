@@ -689,8 +689,7 @@ fn run(args: Args) -> Result<()> {
         decode.report("hybrid_decode");
         compose.report("hybrid_composition");
         eprintln!("hybrid_payload_bytes={payload_bytes}");
-    }
-    if args.native {
+    } else if args.native {
         native_snapshot.report("native_snapshot");
         native_dda.report("native_dda");
         native_raster.report("native_raster");
