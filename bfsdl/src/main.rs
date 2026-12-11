@@ -303,10 +303,11 @@ impl Samples {
         data.sort_unstable();
         if !data.is_empty() {
             eprintln!(
-                "{label}_samples={} {label}_median_ns={} {label}_p95_ns={} {label}_max_ns={}",
+                "{label}_samples={} {label}_median_ns={} {label}_p95_ns={} {label}_p99_ns={} {label}_max_ns={}",
                 data.len(),
                 data[data.len() / 2],
                 data[(data.len() * 95).div_ceil(100) - 1],
+                data[(data.len() * 99).div_ceil(100) - 1],
                 self.max
             );
         }
@@ -387,10 +388,18 @@ fn run(args: Args) -> Result<()> {
     let mut events = sdl.event_pump()?;
     let mut clock = Clock::default();
     let start = Instant::now();
-    let frame_period = Duration::from_nanos(33_333_333);
+    // Opt-in runner measurement. Normal interactive scheduling is unchanged.
+    let benchmark_60 = args.native
+        && args.seconds.is_some()
+        && std::env::var_os("BFENGINE_SDL_BENCH_60").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let frame_period = Duration::from_nanos(if benchmark_60 { 16_666_667 } else { 33_333_333 });
     let mut next_frame = start;
     let mut dropped_frames = 0;
     let mut native_snapshot = Samples::default();
+    let mut native_dda = Samples::default();
+    let mut native_raster = Samples::default();
+    let mut frame_interval = Samples::default();
+    let mut last_presented: Option<Instant> = None;
     let mut last = start;
     let mut window_ticks = 2;
     let mut ticks = 0u64;
@@ -578,10 +587,14 @@ fn run(args: Args) -> Result<()> {
                 let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
                 native_snapshot.push(started.elapsed());
                 let started = Instant::now();
-                native_renderer.draw(&world, lens.unwrap(), graphical, &mut pixels, |ch| {
-                    BASIC_FONTS.get(ch)
-                });
-                compose.push(started.elapsed());
+                let dda =
+                    native_renderer.draw(&world, lens.unwrap(), graphical, &mut pixels, |ch| {
+                        BASIC_FONTS.get(ch)
+                    });
+                let elapsed = started.elapsed();
+                native_dda.push(dda);
+                native_raster.push(elapsed.saturating_sub(dda));
+                compose.push(elapsed);
                 let capture = (frames == 0)
                     .then_some(args.capture_frame.as_deref())
                     .flatten();
@@ -589,6 +602,10 @@ fn run(args: Args) -> Result<()> {
                     display.draw_pixels(texture.as_mut().unwrap(), &pixels, size, capture)?
                 {
                     frames += 1;
+                    let stamp = Instant::now();
+                    if let Some(previous) = last_presented.replace(stamp) {
+                        frame_interval.push(stamp.duration_since(previous));
+                    }
                     upload.push(uploaded);
                     present.push(presented);
                     frame_total.push(frame_started.elapsed());
@@ -675,10 +692,16 @@ fn run(args: Args) -> Result<()> {
     }
     if args.native {
         native_snapshot.report("native_snapshot");
+        native_dda.report("native_dda");
+        native_raster.report("native_raster");
+        frame_interval.report("frame_interval");
         compose.report("native_render");
         frame_total.report("frame_total");
         upload.report("texture_upload");
-        eprintln!("native_fov={fov} native_rays={rays} dropped_frames={dropped_frames}");
+        eprintln!(
+            "native_fov={fov} native_rays={rays} dropped_frames={dropped_frames} target_fps={}",
+            if benchmark_60 { 60 } else { 30 }
+        );
     }
     if args.seconds.is_some() && frames == 0 {
         return Err("no frames presented".into());

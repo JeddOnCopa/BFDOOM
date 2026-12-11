@@ -67,16 +67,25 @@ VISUAL_FILES = {
     "visual-evolution-hybrid.bf": (35_041_931, "b7c46af5a7a16bcd45352c0f3d122bf9a3fea45d542f64e121dc6aae648e66bd"),
     "visual-evolution-hybrid-campaign.bf": (35_044_980, "ebc731d21ef5c6873371a68386eff45be71f0a79af7bc9182547cf51cfdea9a4"),
 }
+NATIVE_FILES = {
+    "native-evolution-game-feel.bf": (10_378_469, "234faf8ca363f3d65fa26a9eac687d40370892a9bd37b2ceeaddf1473a0a1319"),
+    "native-evolution-lab.bf": (10_509_223, "68dc52e6f061fd106645cd1b60f6bdd138ec61f011147575736cff0cea4e7921"),
+    "native-evolution-sandbox.bf": (10_440_468, "3564300ec7375e0623d70319d519c0158c422334ed2656c7360b690454fbc9ff"),
+    "native-evolution-campaign.bf": (10_499_827, "47003ace8570fadaa76cfcc435cb726ac0465176ee7727bf06472235d357e18b"),
+    "perspective-scale-classic.bf": (32_922_497, "40affb6bcf7cc0ee70722253157b732465642b9b077c97e45c4ff281f5bae96b"),
+    "perspective-scale-hybrid-campaign.bf": (65_257_248, "60ebb62192799bf7b09c4da60c6dabf34947753f1f362834ba3dca4514ec8b74"),
+}
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False):
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False):
     name, signature, extension = TARGETS[target]
     with binary.open("rb") as stream:
         if binary.name != name or stream.read(len(signature)) != signature:
             raise ValueError(f"expected the linked {target} executable named {name}")
-    artifacts = VISUAL_FILES if visual else {"realtime.bf": (None, ARTIFACT_SHA256)}
+    multiple = visual or native
+    artifacts = NATIVE_FILES if native else VISUAL_FILES if visual else {"realtime.bf": (None, ARTIFACT_SHA256)}
     for filename, (size, checksum) in artifacts.items():
-        source = artifact / filename if visual else artifact
+        source = artifact / filename if multiple else artifact
         if (size is not None and source.stat().st_size != size) or digest(source) != checksum:
             raise ValueError(f"{filename} size or SHA-256 does not match its checkpoint")
     if not linkage.strip() or "sdl3.dll" in linkage.lower() or "libsdl3.so" in linkage.lower():
@@ -84,19 +93,20 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     if "not found" in linkage.lower():
         raise ValueError("the native dependency inventory reported a missing library")
 
-    if visual and any(f"{name}.dll" in linkage.lower() for name in
+    if multiple and any(f"{name}.dll" in linkage.lower() for name in
                       ("vcruntime140", "vcruntime140_1", "msvcp140", "ucrtbase")):
-        raise ValueError("Visual Evolution requires static MSVC runtime linkage")
-    version = "0.10.1" if visual else VERSION
+        raise ValueError("expected static MSVC runtime linkage")
+    version = "0.10.3" if native else "0.10.1" if visual else VERSION
     release = f"BFEngine-v{version}-{target}"
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
     for filename in artifacts:
-        shutil.copyfile(artifact / filename if visual else artifact, stage / filename)
+        shutil.copyfile(artifact / filename if multiple else artifact, stage / filename)
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-    shutil.copyfile(ROOT / "docs" / ("bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"), stage / "RUN.md")
-    if visual:
+    instructions = "bfsdl-native-run.md" if native else "bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"
+    shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
+    if multiple:
         shutil.copyfile(ROOT / "bfsdl" / "ASSETS.md", stage / "ASSETS.md")
     (stage / "NATIVE-LINKAGE.txt").write_text(linkage, encoding="utf-8")
     licenses = stage / "licenses"
@@ -131,14 +141,16 @@ def main():
     parser.add_argument("--dependencies", type=Path, required=True)
     parser.add_argument("--linkage", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("dist"))
-    parser.add_argument("--visual", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--visual", action="store_true")
+    mode.add_argument("--native", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual))
+                          args.artifact, args.visual, args.native))
 
 
 if __name__ == "__main__":
