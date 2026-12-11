@@ -247,8 +247,7 @@ class RealTimeCampaign(AngularCampaign):
                             with bf.nonzero(bit):
                                 bf.set(self.edges[index], 1)
                 with bf.equal(self.command, 133):
-                    self.render()
-                    bf.literal(b"\x1e")
+                    self.render_packet()
                 with bf.equal(self.command, 134):
                     bf.set(payload, 1)
                     with bf.nonzero(self.paused):
@@ -266,6 +265,10 @@ class RealTimeCampaign(AngularCampaign):
 
     def extra_packets(self, payload):
         """Optional protocol extension for newer artifacts."""
+
+    def render_packet(self):
+        self.render()
+        self.bf.literal(b"\x1e")
 
 
 def generate_realtime(levels, fov):
