@@ -65,6 +65,11 @@ class ExpansionCampaign(ImmersionCampaign):
         else:
             self.paint(row, "." if distance else " ", 0 if distance in (2, 5, 9) else 1)
 
+    def minimap_cells(self, index):
+        marker = self.static_table_cell(self.map_enemies, index)
+        terrain = self.static_table_cell(self.visible_terrain, index)
+        return marker, terrain, marker + 1, terrain + 1, terrain + 2, terrain + 3, marker + 2
+
     def write_minimap(self):
         bf = self.bf
         with bf.scratch() as facing:
@@ -72,11 +77,8 @@ class ExpansionCampaign(ImmersionCampaign):
                 with bf.equal(self.facing, index):
                     bf.set(facing, glyph)
             self.map_enemies.write(self.player, facing)
-        for index in range(self.world_width ** 2):
-            marker = self.map_enemies.base + 4 * index
-            terrain = self.visible_terrain.base + 4 * index
-            show_terrain = marker + 1
-            blank, saved, output = terrain + 1, terrain + 2, terrain + 3
+        for index in range(self.world_size):
+            marker, terrain, show_terrain, blank, saved, output, newline = self.minimap_cells(index)
             bf.set(show_terrain, 1)
             with bf.loop(marker):
                 bf.output(marker)
@@ -94,9 +96,9 @@ class ExpansionCampaign(ImmersionCampaign):
                     bf.output(output)
                     bf.clear(output)
             if index % self.world_width == self.world_width - 1:
-                bf.set(marker + 2, 10)
-                bf.output(marker + 2)
-                bf.clear(marker + 2)
+                bf.set(newline, 10)
+                bf.output(newline)
+                bf.clear(newline)
 
     def control_note(self):
         super().control_note()

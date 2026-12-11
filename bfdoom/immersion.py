@@ -49,8 +49,9 @@ class ImmersionCampaign(GlyphCampaign):
 
     def allocate_grid(self):
         bf = self.bf
-        (self.flash, self.damage_flash, self.bob, self.opening, self.opened_tile,
-         self.column_face, self.corpse_visible) = (bf.cells() for _ in range(7))
+        self.flash, self.damage_flash, self.bob, self.opening = (bf.cells() for _ in range(4))
+        self.opened_tile = self.position_cell()
+        self.column_face, self.corpse_visible = bf.cells(), bf.cells()
         self.actor_fx = tuple((bf.cells(), bf.cells()) for _ in self.enemies)
         scratch = super().allocate_grid()
         self.ray_faces = IndexedBytes(bf, [0] * self.view_width)
@@ -117,8 +118,9 @@ class ImmersionCampaign(GlyphCampaign):
     def enemy_step(self, enemy, direction, positive, negative):
         bf = self.bf
         index = next(index for index, entry in enumerate(self.enemies) if entry[0] == enemy)
-        with bf.scratch(2) as previous:
-            moved = previous + 1
+        with bf.scratch(2 + self.extra_tile_cell) as base:
+            previous = self.position_cell(base, base + 2)
+            moved = base + 1
             bf.copy(enemy, previous)
             super().enemy_step(enemy, direction, positive, negative)
             bf.set(moved, 1)

@@ -276,17 +276,46 @@ class AngularGrid:
                 bf.add(lower, 16)
                 bf.add(upper, -1)
 
+    extra_ray_cells = 0
+
+    def ray_distance(self, first, extra):
+        return first
+
+    def advance_distance(self, gap, distance):
+        self.bf.copy(gap, distance)
+        self.bf.add(gap, UNIT)
+
+    def step_ray(self, position, direction, step, stride):
+        bf = self.bf
+        bf.set(step, stride)
+        with bf.nonzero(direction):
+            bf.set(step, -stride)
+        bf.add_from(step, position)
+
+    def melee_range(self, distance, speed):
+        bf = self.bf
+        with bf.scratch(3) as limit:
+            fraction, outside = limit + 1, limit + 2
+            self.math.split(speed, 2, limit, fraction)
+            self.math.less(limit, distance, outside)
+            with bf.nonzero(outside):
+                bf.clear(self.target)
+
     def angular_ray(self, angle, correction, surface, marker, band, *, layer=None, melee=False):
         bf = self.bf
         math = self.math
-        with bf.scratch(19) as vx:
+        with bf.scratch(19 + self.extra_ray_cells) as vx:
             vy, nx, ny, dx, dy = range(vx + 1, vx + 6)
             error, temp = vx + 6, vx + 8
             upper, lower, sign_limit, position, active, x_first, speed, distance, step = range(vx + 10, vx + 19)
+            position = self.position_cell(position, vx + 19)
             self.lookup(angle, (vx, vy, nx, ny))
             self.gap(self.x, nx, dx)
             self.gap(self.y, ny, dy)
             self.initial_residue(dx, dy, vx, vy, error, temp, upper, lower)
+            dx = self.ray_distance(dx, vx + 20)
+            dy = self.ray_distance(dy, vx + 21)
+            distance = self.ray_distance(distance, vx + 22)
             bf.add(upper, 128)
             bf.set(sign_limit, 128)
             bf.copy(self.player, position)
@@ -305,37 +334,24 @@ class AngularGrid:
                     bf.clear(x_first)
                 with bf.zero(x_first):
                     bf.copy(vy, speed)
-                    bf.copy(dy, distance)
-                    bf.add(dy, UNIT)
+                    self.advance_distance(dy, distance)
                     with bf.scratch() as remove:
                         bf.copy(vx, remove)
                         with bf.loop(remove):
                             bf.add(remove, -1)
                             bf.add(upper, -1)
-                    bf.set(step, self.world_width)
-                    with bf.nonzero(ny):
-                        bf.set(step, -self.world_width)
-                    bf.add_from(step, position)
+                    self.step_ray(position, ny, step, self.world_width)
                 with bf.nonzero(x_first):
                     bf.copy(vx, speed)
-                    bf.copy(dx, distance)
-                    bf.add(dx, UNIT)
+                    self.advance_distance(dx, distance)
                     bf.add_from(vy, upper)
-                    bf.set(step, 1)
-                    with bf.nonzero(nx):
-                        bf.set(step, -1)
-                    bf.add_from(step, position)
+                    self.step_ray(position, nx, step, 1)
                 if layer is None:
                     self.sample(position, active, surface, marker, center=True)
                 else:
                     self.sample_layers(position, active, surface, marker, layer, distance, speed, x_first)
             if melee:
-                with bf.scratch(3) as limit:
-                    fraction, outside = limit + 1, limit + 2
-                    math.split(speed, 2, limit, fraction)
-                    math.less(limit, distance, outside)
-                    with bf.nonzero(outside):
-                        bf.clear(self.target)
+                self.melee_range(distance, speed)
             else:
                 self.projection_band(distance, speed, correction, band)
             if layer is not None:

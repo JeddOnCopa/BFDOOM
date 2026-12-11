@@ -6,15 +6,16 @@ from .engine import WIDTH
 from .levels import ENEMY_HEALTH
 
 
-def validate_levels(levels, *, width=WIDTH, enemy_slots=2):
+def validate_levels(levels, *, width=WIDTH, height=None, enemy_slots=2):
+    height = width if height is None else height
     if not 1 <= len(levels) <= 255:
         raise ValueError("expected 1 to 255 levels")
     for number, (rows, spawn, enemies) in enumerate(levels, 1):
         def reject(message):
             raise ValueError(f"level {number}: {message}")
 
-        if len(rows) != width or any(not isinstance(row, str) or len(row) != width for row in rows):
-            reject(f"each level must be {width} by {width}")
+        if len(rows) != height or any(not isinstance(row, str) or len(row) != width for row in rows):
+            reject(f"each level must be {width} by {height}")
         if any(char not in "#.DXACGHK" for row in rows for char in row):
             reject("unknown terrain symbol")
         if (rows[0] != "#" * width or rows[-1] != "#" * width
@@ -28,7 +29,8 @@ def validate_levels(levels, *, width=WIDTH, enemy_slots=2):
 
         def floor(position, allowed):
             return (len(position) == 2 and
-                    all(type(n) is int and 0 < n < width - 1 for n in position)
+                    all(type(n) is int and 0 < n < limit - 1
+                        for n, limit in zip(position, (width, height)))
                     and rows[position[1]][position[0]] in allowed)
 
         if not floor(spawn, ".ACGHK"):

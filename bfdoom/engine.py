@@ -18,29 +18,49 @@ class GridEngine:
     view_width = len(SLOPES)
     view_height = HEIGHT
     world_width = WIDTH
+    extra_tile_cell = 0
+    extra_layer_cells = 0
+    scratch_capacity = 64
+
+    def new_emitter(self):
+        return Emitter()
+
+    def position_cell(self, first=None, second=None):
+        return self.bf.cells() if first is None else first
+
+    @property
+    def world_size(self):
+        return self.world_width ** 2
+
+    def world_table(self):
+        return IndexedBytes(self.bf, [0] * self.world_size)
+
+    def static_table_cell(self, table, index):
+        return table.base + 4 * index
 
     def cardinal_steps(self):
         return (-self.world_width, 1, self.world_width, -1)
 
     def __init__(self, enemy_slots=2):
-        self.bf = bf = Emitter()
-        self.player, self.facing, self.target = (bf.cells() for _ in range(3))
+        self.bf = bf = self.new_emitter()
+        self.player = self.position_cell()
+        self.facing, self.target = bf.cells(), bf.cells()
         self.forward, self.right, self.leftward = (bf.cells() for _ in range(3))
         self.running, self.command, self.acted = (bf.cells() for _ in range(3))
-        self.enemies = [tuple(bf.cells() for _ in range(3)) for _ in range(enemy_slots)]
+        self.enemies = [(self.position_cell(), bf.cells(), bf.cells()) for _ in range(enemy_slots)]
         self.kinds = tuple(bf.cells() for _ in self.enemies)
         bf.set(self.running, 1)
 
     def allocate_grid(self):
         bf = self.bf
-        scratch_start = bf.cells(64)
+        scratch_start = bf.cells(self.scratch_capacity)
         self.screen = bf.cells(self.view_height * self.view_width)
-        self.maze = IndexedBytes(bf, [0] * (self.world_width ** 2))
+        self.maze = self.world_table()
         return scratch_start
 
     def finish_layout(self, scratch_start):
         self.bf.next_cell = scratch_start
-        self.bf.scratch_limit = scratch_start + 64
+        self.bf.scratch_limit = scratch_start + self.scratch_capacity
 
     def enemy_at(self, position, result):
         bf = self.bf
@@ -174,8 +194,9 @@ class GridEngine:
 
     def enemy_step(self, enemy, direction, positive, negative):
         bf = self.bf
-        with bf.scratch(3) as candidate:
-            terrain, blocked = candidate + 1, candidate + 2
+        with bf.scratch(3 + self.extra_tile_cell) as base:
+            candidate = self.position_cell(base, base + 3)
+            terrain, blocked = base + 1, base + 2
             self.offset_position(enemy, direction, candidate)
             self.maze.read(candidate, terrain)
             self.blocked(terrain, blocked, enemy=True)
@@ -342,8 +363,9 @@ class GridEngine:
     def deal_adjacent_damage(self, attacker, requested, health, actual):
         bf = self.bf
         bf.clear(actual)
-        with bf.scratch(2) as nearby:
-            remaining = nearby + 1
+        with bf.scratch(2 + self.extra_tile_cell) as base:
+            nearby = self.position_cell(base, base + 2)
+            remaining = base + 1
             for step in self.cardinal_steps():
                 bf.copy(attacker, nearby)
                 bf.add(nearby, step)

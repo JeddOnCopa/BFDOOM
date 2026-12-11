@@ -1,6 +1,5 @@
 """Generate the campaign. All state mutations below emit Brainfuck."""
 
-from .emitter import IndexedBytes
 from .engine import GridEngine
 from .events import EventLog
 from .levels import ENEMY_HEALTH, LEVELS
@@ -41,12 +40,12 @@ class Campaign(GridEngine):
         self.health, self.magazine, self.reserve, self.left = (bf.cells() for _ in range(4))
         self.patrol_clock = bf.cells()
         self.events = EventLog(bf)
-        self.last_seen = tuple((bf.cells(), bf.cells(), bf.cells()) for _ in self.enemies)
+        self.last_seen = tuple((bf.cells(), self.position_cell(), bf.cells()) for _ in self.enemies)
         self.slow_clock, self.fast_clock = bf.cells(), bf.cells()
         self.color, self.turns, self.shots, self.kills = (bf.cells() for _ in range(4))
         scratch_start = self.allocate_grid()
-        self.visible_terrain = IndexedBytes(bf, [0] * (self.world_width ** 2))
-        self.map_enemies = IndexedBytes(bf, [0] * (self.world_width ** 2))
+        self.visible_terrain = self.world_table()
+        self.map_enemies = self.world_table()
         self.finish_layout(scratch_start)
         for cell, value in ((self.health, MAX_HEALTH), (self.magazine, 6), (self.reserve, 12)):
             bf.set(cell, value)
@@ -130,8 +129,9 @@ class Campaign(GridEngine):
 
     def open_door(self):
         bf = self.bf
-        with bf.scratch(2) as position:
-            terrain = position + 1
+        with bf.scratch(2 + self.extra_tile_cell) as base:
+            position = self.position_cell(base, base + 2)
+            terrain = base + 1
             bf.copy(self.player, position)
             bf.add_from(self.forward, position)
             self.maze.read(position, terrain)

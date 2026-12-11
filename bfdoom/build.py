@@ -7,7 +7,11 @@ from .classic import Game, MAP, MAPS
 from .engine import HEIGHT, SLOPES, tile
 
 
-def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy"):
+def generate(map_name="campaign", *, levels=None, fov=60, profile="legacy", world_size="medium"):
+    if map_name == "beyond-256":
+        from .beyond import generate_beyond
+
+        return generate_beyond(world_size, levels=levels, fov=fov, profile=profile)
     if map_name == "combat-momentum":
         from .combat import COMBAT_LEVELS, generate_combat
 
@@ -58,15 +62,18 @@ def main():
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", "beyond-256", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, default=60, help="horizontal degrees for the angular renderer")
-    profiled = ("glyph", "immersion", "expansion", "combat-momentum")
+    profiled = ("glyph", "immersion", "expansion", "combat-momentum", "beyond-256")
     parser.add_argument("--profile", choices=PROFILES, help="resolution profile for angular presentation variants")
+    parser.add_argument("--world-size", choices=("small", "medium", "large"), help="Beyond 256 technical map")
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
     if args.profile and args.map not in profiled:
         parser.error("--profile requires a renderer with configurable dimensions")
+    if args.world_size and args.map != "beyond-256":
+        parser.error("--world-size requires --map beyond-256")
     profile = args.profile or ("medium" if args.map in profiled[1:] else "legacy")
     try:
         levels = None
@@ -75,13 +82,18 @@ def main():
 
             levels = read_config(args.config)
         artifact = generate(args.map or "campaign", levels=levels, fov=args.fov,
-                            profile=profile)
+                            profile=profile, world_size=args.world_size or "medium")
     except (ValueError, OSError) as error:
         parser.error(str(error))
     output = args.output
     if output is None:
         if args.map in profiled:
-            output = directory / "build" / f"{args.map}-{profile}.bf"
+            variant = profile
+            if args.map == "beyond-256":
+                variant = args.world_size or "medium"
+                if profile != "medium":
+                    variant += f"-{profile}"
+            output = directory / "build" / f"{args.map}-{variant}.bf"
             output.parent.mkdir(exist_ok=True)
         else:
             output = directory / "doom.bf"

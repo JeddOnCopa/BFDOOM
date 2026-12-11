@@ -48,7 +48,8 @@ class GlyphCampaign(RealTimeCampaign):
         self.column_pixels = bf.cells(self.view_height)
         self.column_inks = bf.cells(self.view_height)
         self.wall_tiles, self.layer_tiles, self.layer_depths, self.wall_slots, self.layer_slots = (
-            IndexedBytes(bf, [0] * self.view_width) for _ in range(5)
+            self.tile_columns() if index < 2 else IndexedBytes(bf, [0] * self.view_width)
+            for index in range(5)
         )
         self.right_span = bf.cells(self.view_width)
         self.pixels, self.inks = (
@@ -56,6 +57,21 @@ class GlyphCampaign(RealTimeCampaign):
             for _ in range(2)
         )
         return scratch
+
+    def tile_columns(self):
+        return IndexedBytes(self.bf, [0] * self.view_width)
+
+    def column_tile(self, tiles, column):
+        return tiles.base + 4 * column
+
+    def layer_addresses(self, col):
+        return tuple(range(col + 7, col + 12))
+
+    def copy_ray_distance(self, source, destination):
+        self.bf.copy(source, destination)
+
+    def clear_layer_address(self, address):
+        self.bf.clear(address)
 
     def pixel(self, row, column):
         return self.pixels[row].base + 4 * column
@@ -87,7 +103,7 @@ class GlyphCampaign(RealTimeCampaign):
                                 self.empty_glyph(position, sprite)
                     with bf.nonzero(sprite):
                         bf.copy(position, entity_tile)
-                        bf.copy(distance, sprite_distance)
+                        self.copy_ray_distance(distance, sprite_distance)
                         bf.copy(speed, sprite_speed)
 
     def visual_enemy_at(self, position, occupant):
@@ -105,9 +121,9 @@ class GlyphCampaign(RealTimeCampaign):
 
     def trace_view(self):
         bf = self.bf
-        with bf.scratch(14 if self.visual_effects else 13) as col:
+        with bf.scratch((14 if self.visual_effects else 13) + self.extra_layer_cells) as col:
             left, ray, correction, wall, sprite, depth = range(col + 1, col + 7)
-            layer = tuple(range(col + 7, col + 12))
+            layer = self.layer_addresses(col)
             center_target = col + 12
             if self.visual_effects:
                 layer += (col + 13,)
@@ -119,7 +135,7 @@ class GlyphCampaign(RealTimeCampaign):
                         bf.add(ray, offset)
                         bf.set(correction, round(SCALE * cos(offset * tau / 256)))
                 for address in layer:
-                    bf.clear(address)
+                    self.clear_layer_address(address)
                 self.angular_ray(ray, correction, wall, sprite, depth, layer=layer)
                 with bf.equal(col, self.view_width // 2):
                     bf.copy(self.target, center_target)
@@ -137,7 +153,7 @@ class GlyphCampaign(RealTimeCampaign):
     def spans(self, tiles, slots):
         """Emit a five-column mask coordinate for each run of one tile."""
         bf = self.bf
-        tile = lambda column: tiles.base + 4 * column
+        tile = lambda column: self.column_tile(tiles, column)
         for column in reversed(range(self.view_width)):
             right = self.right_span + column
             bf.set(right, 1)
