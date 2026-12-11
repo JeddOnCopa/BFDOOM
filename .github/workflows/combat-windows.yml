@@ -1,0 +1,78 @@
+name: Combat & Momentum Windows validation
+
+on:
+  push:
+    branches: [validation/bfengine-v0.9.1]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      SDL_VIDEODRIVER: dummy
+      SDL_RENDER_DRIVER: software
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Compile and test the SDL frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt --target "$TARGET"
+          cargo +stable fmt --manifest-path bfsdl/Cargo.toml --check
+          cargo +stable test --release --locked --manifest-path bfsdl/Cargo.toml --target "$TARGET" 2>&1 | tee rust-tests.txt
+          cargo +stable build --release --locked --manifest-path bfsdl/Cargo.toml --target "$TARGET"
+      - name: Record Windows dependencies
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'MSVC dumpbin not found' }
+          & $dumpbin /DEPENDENTS "bfsdl/target/$env:TARGET/release/bfsdl.exe" | Tee-Object -FilePath linkage.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and verify the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m bfdoom.build --map combat-momentum --profile medium
+          cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$TARGET" > metadata.json
+          cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$TARGET" --edges normal,build --prefix none --format '{p}' > dependencies.txt
+          python tools/package_bfsdl.py --profile combat --artifact build/combat-momentum-medium.bf --target "$TARGET" --binary "bfsdl/target/$TARGET/release/bfsdl.exe" --metadata metadata.json --dependencies dependencies.txt --linkage linkage.txt
+          package="BFEngine-v0.9.1-$TARGET"
+          (cd dist && sha256sum -c "$package.zip.sha256")
+          python -m zipfile -e "dist/$package.zip" unpacked
+          (cd "unpacked/$package" && sha256sum -c SHA256SUMS)
+      - name: Exercise Combat and Realtime with SDL dummy video
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="unpacked/BFEngine-v0.9.1-$TARGET/bfsdl.exe"
+          "$exe" --combat-input --no-mouse --seconds 5 "unpacked/BFEngine-v0.9.1-$TARGET/combat-momentum-medium.bf" 2>&1 | tee combat-smoke.txt
+          "$exe" --no-mouse --seconds 2 realtime.bf 2>&1 | tee realtime-smoke.txt
+          python tools/benchmark_glyph.py "$exe" --combat --seconds 5 --report combat-benchmark.json
+          python -c 'from pathlib import Path; from tools.benchmark_glyph import measurements; assert all(measurements(Path(name).read_text())["frames"] > 0 for name in ("combat-smoke.txt", "realtime-smoke.txt"))'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BFEngine-v0.9.1-x86_64-pc-windows-msvc
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: combat-windows-evidence
+          path: |
+            rust-tests.txt
+            *-smoke.txt
+            combat-benchmark.json
+            linkage.txt
+          if-no-files-found: warn

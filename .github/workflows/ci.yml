@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches-ignore:
+      - validation/bfengine-v0.9.1
   pull_request:
   workflow_dispatch:
     inputs:

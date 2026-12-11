@@ -62,25 +62,35 @@ def dependency_notices(metadata, tree, destination):
     (destination / "DEPENDENCIES.txt").write_text("\n".join(sorted(inventory)) + "\n", encoding="utf-8")
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf"):
+PROFILES = {
+    "realtime": (VERSION, "realtime.bf", None, ARTIFACT_SHA256, "bfsdl-release-run.md"),
+    "combat": ("0.9.1", "combat-momentum-medium.bf", 32_077_192,
+               "235bf6e6004b721133a08076c4d18508107a91bac214062cbe015a66635955bb",
+               "bfsdl-combat-run.md"),
+}
+
+
+def package_release(binary, target, metadata, tree, linkage, output,
+                    artifact=ROOT / "realtime.bf", profile="realtime"):
     name, signature, extension = TARGETS[target]
+    version, artifact_name, size, checksum, instructions = PROFILES[profile]
     with binary.open("rb") as stream:
         if binary.name != name or stream.read(len(signature)) != signature:
             raise ValueError(f"expected the linked {target} executable named {name}")
-    if digest(artifact) != ARTIFACT_SHA256:
-        raise ValueError("realtime.bf SHA-256 does not match the release baseline")
+    if (size is not None and artifact.stat().st_size != size) or digest(artifact) != checksum:
+        raise ValueError(f"{artifact_name} size or SHA-256 does not match the release baseline")
     if not linkage.strip() or "sdl3.dll" in linkage.lower() or "libsdl3.so" in linkage.lower():
         raise ValueError("expected linkage evidence for an executable with bundled static SDL")
     if "not found" in linkage.lower():
         raise ValueError("the native dependency inventory reported a missing library")
 
-    release = f"BFEngine-v{VERSION}-{target}"
+    release = f"BFEngine-v{version}-{target}"
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
-    shutil.copyfile(artifact, stage / "realtime.bf")
+    shutil.copyfile(artifact, stage / artifact_name)
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-    shutil.copyfile(ROOT / "docs" / "bfsdl-release-run.md", stage / "RUN.md")
+    shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     (stage / "NATIVE-LINKAGE.txt").write_text(linkage, encoding="utf-8")
     licenses = stage / "licenses"
     licenses.mkdir()
@@ -114,11 +124,14 @@ def main():
     parser.add_argument("--dependencies", type=Path, required=True)
     parser.add_argument("--linkage", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("dist"))
+    parser.add_argument("--profile", choices=PROFILES, default="realtime")
+    parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
-                          args.linkage.read_text(encoding="utf-8-sig"), args.output))
+                          args.linkage.read_text(encoding="utf-8-sig"), args.output,
+                          args.artifact, args.profile))
 
 
 if __name__ == "__main__":
