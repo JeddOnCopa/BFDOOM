@@ -100,6 +100,7 @@ fn options() -> Result<Option<Args>> {
 struct Pipe {
     bytes: VecDeque<u8>,
     output: Vec<u8>,
+    first_output: Option<Instant>,
 }
 
 impl Device for Pipe {
@@ -112,6 +113,9 @@ impl Device for Pipe {
                 io::ErrorKind::InvalidData,
                 "unframed output exceeds 64 KiB",
             ));
+        }
+        if self.output.is_empty() {
+            self.first_output = Some(Instant::now());
         }
         self.output.push(byte);
         Ok(())
@@ -310,6 +314,8 @@ fn run(args: Args) -> Result<()> {
     };
     let mut decode = Samples::default();
     let mut compose = Samples::default();
+    let mut projection = Samples::default();
+    let mut protocol = Samples::default();
     let mut payload_bytes = 0;
     let mut events = sdl.event_pump()?;
     let mut clock = Clock::default();
@@ -469,9 +475,15 @@ fn run(args: Args) -> Result<()> {
                 window_ticks %= 2;
                 pipe.bytes.push_back(133);
                 let started = Instant::now();
+                pipe.first_output = None;
                 vm.run(&program, &mut pipe)?;
-                render.push(started.elapsed());
+                let generated = Instant::now();
+                render.push(generated.duration_since(started));
                 if let Some(texture) = texture.as_mut() {
+                    if let Some(first) = pipe.first_output {
+                        projection.push(first.duration_since(started));
+                        protocol.push(generated.duration_since(first));
+                    }
                     let started = Instant::now();
                     let frame = hybrid::decode(&pipe.output)?;
                     decode.push(started.elapsed());
@@ -521,6 +533,8 @@ fn run(args: Args) -> Result<()> {
     present.report("sdl_present");
     latency.report("input_to_present");
     if args.hybrid {
+        projection.report("brainfuck_projection");
+        protocol.report("brainfuck_protocol");
         decode.report("hybrid_decode");
         compose.report("hybrid_composition");
         eprintln!("hybrid_payload_bytes={payload_bytes}");
@@ -561,7 +575,7 @@ mod tests {
         let mut gui_vm = Vm::new(30_000).unwrap();
         let mut gui = Pipe {
             bytes: packets.clone().into(),
-            output: Vec::new(),
+            ..Pipe::default()
         };
         assert_eq!(gui_vm.run(&program, &mut gui).unwrap(), Stop::Finished);
         let mut terminal_vm = Vm::new(30_000).unwrap();

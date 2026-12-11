@@ -4,8 +4,10 @@ from .beyond import BeyondCampaign, WORLDS
 from .combat import COMBAT_LEVELS
 
 
+BOSS_ARENA = (COMBAT_LEVELS[-1][0], (11, 8),
+              tuple(actor for actor in COMBAT_LEVELS[-1][2] if actor[0] == "Z"))
 SCENARIOS = {"sandbox": (WORLDS["small"],), "benchmark": (WORLDS["medium"],),
-             "campaign": COMBAT_LEVELS, "boss": (COMBAT_LEVELS[-1],)}
+             "campaign": COMBAT_LEVELS, "boss": (BOSS_ARENA,)}
 PITCH_CENTER = 8
 MAX_PITCH = 16
 FEEDBACK = (b"Door locked. Find its key.\n", b"Shotgun not acquired.\n",
