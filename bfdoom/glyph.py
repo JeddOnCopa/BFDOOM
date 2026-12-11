@@ -31,14 +31,15 @@ class GlyphCampaign(RealTimeCampaign):
     solid_mask_fill = " "
 
     def __init__(self, levels, fov, profile="legacy"):
-        angle_columns(fov)  # Apply the angular engine's field-of-view contract.
         self.view_width, self.view_height = PROFILES[profile]
-        self.glyph_offsets = tuple(
-            round((column - self.view_width // 2) * fov * 256 /
-                  ((self.view_width - 1) * 360))
-            for column in range(self.view_width)
-        )
+        self.glyph_offsets = self.camera_offsets(fov)
         super().__init__(levels, fov)
+
+    def camera_offsets(self, fov):
+        angle_columns(fov)  # Apply the angular engine's field-of-view contract.
+        return tuple(round((column - self.view_width // 2) * fov * 256 /
+                           ((self.view_width - 1) * 360))
+                     for column in range(self.view_width))
 
     def ray_offsets(self):
         return self.glyph_offsets
