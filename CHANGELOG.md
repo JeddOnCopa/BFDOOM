@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 — Combat & Momentum
+
+- Added ammunition caches and a standard Brainfuck melee weapon, frontal guard and integer vertical state.
+- Added opt-in SDL combat input and weapon and stance cues.
+- Preserved Expansion and deferred experimental sprint and slide.
+
 ## 0.9.0 — Expansion
 
 - Added an optional 16 × 16 campaign candidate with three larger layouts and four enemy slots.

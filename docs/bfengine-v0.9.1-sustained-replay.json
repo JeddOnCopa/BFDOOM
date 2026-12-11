@@ -1,0 +1,20 @@
+{
+  "vm": "optimized Python",
+  "presentation": "none",
+  "generation_ms": 329.8234,
+  "source_bytes": 31961250,
+  "source_sha256": "7273974aa8faaddcdb970414a7133d117a3850245b05d0b82b52a7607e0f5ab1",
+  "render": {
+    "samples": 6,
+    "median_ms": 1171.9563,
+    "p95_ms": 1371.7428,
+    "max_ms": 1371.7428
+  },
+  "simulation": {
+    "samples": 6,
+    "median_ms": 12477.2338,
+    "p95_ms": 12948.1769,
+    "max_ms": 12948.1769
+  },
+  "simulated_ticks": 3840
+}

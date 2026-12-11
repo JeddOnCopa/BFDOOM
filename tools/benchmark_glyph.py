@@ -39,6 +39,7 @@ def main():
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument("--immersion", action="store_true", help="compare Glyph medium and the Immersion profiles")
     suites.add_argument("--expansion", action="store_true", help="compare Immersion and Expansion at 33 × 21")
+    suites.add_argument("--combat", action="store_true", help="compare Expansion and Combat & Momentum at 33 × 21")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.seconds < 1:
@@ -62,6 +63,9 @@ def main():
         workloads.extend((f"immersion-{profile}", "immersion", profile) for profile in PROFILES)
     elif args.expansion:
         workloads = [("immersion", "immersion", "medium"), ("expansion-A", "expansion", "medium")]
+    elif args.combat:
+        workloads = [("expansion", "expansion", "medium"),
+                     ("combat-momentum", "combat-momentum", "medium")]
     else:
         workloads.extend((profile, "glyph", profile) for profile in PROFILES)
     for name, renderer, profile in workloads:

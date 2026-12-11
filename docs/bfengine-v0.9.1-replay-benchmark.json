@@ -1,0 +1,19 @@
+{
+  "vm": "optimized Python",
+  "presentation": "none",
+  "generation_ms": 348.3529,
+  "source_bytes": 31961651,
+  "source_sha256": "3138818119c7a69958398406f91f3532acc3d07c944e5cfce4a5dab50bd57059",
+  "render": {
+    "samples": 8,
+    "median_ms": 952.0908,
+    "p95_ms": 1283.2442,
+    "max_ms": 1283.2442
+  },
+  "simulation": {
+    "samples": 8,
+    "median_ms": 9.88195,
+    "p95_ms": 198.9703,
+    "max_ms": 198.9703
+  }
+}
