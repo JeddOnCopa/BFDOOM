@@ -1,0 +1,432 @@
+//! Native DDA and rasterization. No mutable access to the gameplay tape.
+
+use crate::{
+    bridge::World,
+    hybrid::{self, put, Options},
+    materials,
+};
+use std::time::{Duration, Instant};
+
+const NEAR: f64 = 0.125;
+
+#[derive(Clone, Copy)]
+pub struct Lens {
+    size: (usize, usize),
+    rays: usize,
+    focal: f64,
+}
+
+impl Lens {
+    pub fn new(size: (usize, usize), rays: usize, fov: f64) -> Result<Self, &'static str> {
+        if !(160..=640).contains(&size.0)
+            || !(100..=400).contains(&size.1)
+            || !(1..=size.0).contains(&rays)
+            || !(60.0..=110.0).contains(&fov)
+        {
+            return Err(
+                "Native requires a 60–110 degree horizontal FOV and valid viewport/ray count",
+            );
+        }
+        Ok(Self {
+            size,
+            rays,
+            focal: size.0 as f64 / (2.0 * (fov.to_radians() / 2.0).tan()),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub depth: f64,
+    pub material: u8,
+    pub u: f64,
+    pub x_face: bool,
+}
+
+/// The direction's forward component is 1, so traversal t is perpendicular depth.
+pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hit> {
+    let (ox, oy) = origin;
+    let (dx, dy) = ray;
+    if !ox.is_finite()
+        || !oy.is_finite()
+        || !dx.is_finite()
+        || !dy.is_finite()
+        || (dx == 0.0 && dy == 0.0)
+    {
+        return None;
+    }
+    let (mut x, mut y) = (ox.floor() as i32, oy.floor() as i32);
+    let (sx, sy) = (if dx < 0.0 { -1 } else { 1 }, if dy < 0.0 { -1 } else { 1 });
+    let (step_x, step_y) = (dx.abs().recip(), dy.abs().recip());
+    let first = |pos: f64, cell: i32, sign: i32, delta: f64| {
+        if !delta.is_finite() {
+            f64::INFINITY
+        } else if sign < 0 {
+            (pos - f64::from(cell)) * delta
+        } else {
+            (f64::from(cell + 1) - pos) * delta
+        }
+    };
+    let (mut tx, mut ty) = (first(ox, x, sx, step_x), first(oy, y, sy, step_y));
+    let (width, height) = world.dimensions();
+    if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+        return None;
+    }
+    for _ in 0..width + height + 2 {
+        let x_face = tx <= ty;
+        let depth = if x_face {
+            x += sx;
+            let hit = tx;
+            tx += step_x;
+            hit
+        } else {
+            y += sy;
+            let hit = ty;
+            ty += step_y;
+            hit
+        };
+        let material = world.tile(x, y);
+        if matches!(material, b'#' | b'D' | b'X') {
+            let cross = if x_face {
+                oy + depth * dy
+            } else {
+                ox + depth * dx
+            };
+            return Some(Hit {
+                depth,
+                material,
+                u: cross - cross.floor(),
+                x_face,
+            });
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy)]
+struct Sprite {
+    depth: f64,
+    side: f64,
+    material: u8,
+    phase: u8,
+}
+
+#[derive(Default)]
+pub struct Renderer {
+    depths: Vec<f64>,
+    hits: Vec<Option<Hit>>,
+    sprites: Vec<Sprite>,
+    map: Vec<u8>,
+}
+
+fn camera(yaw: u8) -> (f64, f64) {
+    let angle = f64::from(yaw) * std::f64::consts::TAU / 256.0;
+    let x = (64.0 * angle.cos()).round();
+    let y = (64.0 * angle.sin()).round();
+    let norm = x.hypot(y);
+    (x / norm, y / norm)
+}
+
+fn span(start: f64, end: f64, limit: usize) -> std::ops::Range<usize> {
+    start.floor().clamp(0.0, limit as f64) as usize..end.ceil().clamp(0.0, limit as f64) as usize
+}
+
+fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
+    let light = (1.0 / (1.0 + depth.max(0.0) * 0.10)).max(0.28);
+    color.map(|value| (f64::from(value) * light) as u8)
+}
+
+impl Renderer {
+    pub fn draw(
+        &mut self,
+        world: &World<'_>,
+        lens: Lens,
+        options: Options,
+        rgb: &mut Vec<u8>,
+        font: impl Fn(char) -> Option<[u8; 8]>,
+    ) -> Duration {
+        let (width, height) = lens.size;
+        let view = height - 12;
+        rgb.resize(width * height * 3, 0);
+        self.depths.resize(lens.rays, f64::INFINITY);
+        let origin = (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0);
+        let eye = f64::from(world.eye) / 16.0;
+        let (fx, fy) = camera(world.yaw);
+        let horizon = view as f64 / 2.0 + (f64::from(world.pitch) - 8.0) * lens.focal / 8.0;
+        let started = Instant::now();
+        self.hits.clear();
+        for ray in 0..lens.rays {
+            let plane = ((ray as f64 + 0.5) * width as f64 / lens.rays as f64 - width as f64 / 2.0)
+                / lens.focal;
+            self.hits
+                .push(cast(world, origin, (fx - fy * plane, fy + fx * plane)));
+        }
+        let raycasting = started.elapsed();
+        for y in 0..view {
+            let offset = y as f64 + 0.5 - horizon;
+            let base = if offset > 0.0 {
+                [39, 47, 55]
+            } else {
+                [18, 29, 39]
+            };
+            let distance = eye * lens.focal / offset.abs().max(0.1);
+            let (wx, wy) = (origin.0 + fx * distance, origin.1 + fy * distance);
+            let across = distance / lens.focal;
+            let perspective = offset > 0.0 && distance < 40.0;
+            let floor_line = perspective && (wy.fract().abs() < 0.05 || wx.fract().abs() < 0.05);
+            for x in 0..width {
+                let cross = (x as f64 + 0.5 - width as f64 / 2.0) * across;
+                let line = floor_line
+                    || (perspective
+                        && ((wx - fy * cross).fract().abs() < 0.035
+                            || (wy + fx * cross).fract().abs() < 0.035));
+                let color = if line { [54, 67, 74] } else { base };
+                put(rgb, width, x, y, color);
+            }
+        }
+        for (ray, hit) in self.hits.iter().copied().enumerate() {
+            let Some(hit) = hit else {
+                self.depths[ray] = f64::INFINITY;
+                continue;
+            };
+            self.depths[ray] = hit.depth;
+            let depth = hit.depth.max(NEAR);
+            let top_height = if hit.material == b'#' { 1.5 } else { 1.2 };
+            let top = horizon + (eye - top_height) * lens.focal / depth;
+            let bottom = horizon + eye * lens.focal / depth;
+            let cols =
+                ((ray * width).div_ceil(lens.rays))..(((ray + 1) * width).div_ceil(lens.rays));
+            for y in span(top, bottom, view) {
+                let u = (hit.u * 16.0) as usize;
+                let v =
+                    (((y as f64 + 0.5 - top) / (bottom - top)).clamp(0.0, 0.999) * 16.0) as usize;
+                let material = match hit.material {
+                    b'#' => {
+                        if hit.x_face {
+                            b'W'
+                        } else {
+                            b'V'
+                        }
+                    }
+                    b'D' if (2..14).contains(&u) && (2..15).contains(&v) => b'd',
+                    other => other,
+                };
+                let color = shade(materials::pixel(material, 2, u, v, options.effects), depth);
+                for x in cols.clone() {
+                    put(rgb, width, x, y, color);
+                }
+            }
+        }
+        self.sprites.clear();
+        let sprites = &mut self.sprites;
+        let mut register = |x, y, material, phase| {
+            let (dx, dy) = (x - origin.0, y - origin.1);
+            let depth = dx * fx + dy * fy;
+            if depth >= NEAR {
+                let side = dy * fx - dx * fy;
+                sprites.push(Sprite {
+                    depth,
+                    side,
+                    material,
+                    phase,
+                });
+            }
+        };
+        for actor in world.actors {
+            if actor.hp != 0 || actor.timer != 0 {
+                register(
+                    f64::from(actor.x) + 0.5,
+                    f64::from(actor.y) + 0.5,
+                    actor.kind,
+                    if actor.timer == 0 { 0 } else { actor.phase },
+                );
+            }
+        }
+        let (map_w, map_h) = world.dimensions();
+        for y in 0..map_h {
+            for x in 0..map_w {
+                let tile = world.tile(x as i32, y as i32);
+                if b"ACGHK".contains(&tile) {
+                    register(x as f64 + 0.5, y as f64 + 0.5, tile, 0);
+                }
+            }
+        }
+        self.sprites
+            .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth));
+        for sprite in &self.sprites {
+            self.sprite(*sprite, lens, horizon, eye, view, rgb, options.effects);
+        }
+        weapon(world, width, view, rgb, options.effects);
+        self.map.clear();
+        let (px, py) = (usize::from(world.x / 16), usize::from(world.y / 16));
+        let arrow = b">v<^"[usize::from(world.yaw.wrapping_add(32) / 64)];
+        for y in 0..map_h {
+            for x in 0..map_w {
+                self.map.push(if x == px && y == py {
+                    arrow
+                } else {
+                    world.explored(x, y)
+                });
+            }
+            self.map.push(b'\n');
+        }
+        let frame = hybrid::overlay_frame(&world.hud, (map_w, map_h), &self.map);
+        hybrid::overlay(&frame, lens.size, options, rgb, font);
+        raycasting
+    }
+
+    fn sprite(
+        &self,
+        sprite: Sprite,
+        lens: Lens,
+        horizon: f64,
+        eye: f64,
+        view: usize,
+        rgb: &mut [u8],
+        effects: bool,
+    ) {
+        let width = lens.size.0;
+        let (height, wide, material) = match sprite.material {
+            b'Z' => (1.50, 0.8, b'C'),
+            b'E' | b'S' | b'T' => (0.95, 0.55, b'S'),
+            b'C' => (0.3, 0.34, b'A'),
+            material => (0.3, 0.34, material),
+        };
+        let scale = lens.focal / sprite.depth;
+        let center = width as f64 / 2.0 + sprite.side * scale;
+        let left = center - wide * scale / 2.0;
+        let bottom = horizon + eye * scale;
+        let top = bottom - height * scale;
+        for x in span(left, left + wide * scale, width) {
+            if sprite.depth >= self.depths[x * lens.rays / width] {
+                continue;
+            }
+            let u = ((x as f64 + 0.5 - left) / (wide * scale)).clamp(0.0, 0.999);
+            for y in span(top, bottom, view) {
+                let v = ((y as f64 + 0.5 - top) / (height * scale)).clamp(0.0, 0.999);
+                let visible = match sprite.material {
+                    b'Z' | b'E' | b'S' | b'T' if sprite.phase == 4 => v > 0.80,
+                    b'Z' | b'E' | b'S' | b'T' => {
+                        (v < 0.26 && (0.27..0.73).contains(&u))
+                            || ((0.26..0.68).contains(&v) && (0.08..0.92).contains(&u))
+                            || (v >= 0.68
+                                && ((0.15..0.42).contains(&u) || (0.58..0.85).contains(&u)))
+                    }
+                    b'K' => {
+                        ((u - 0.33).abs() + (v - 0.40).abs() < 0.30)
+                            || ((0.38..0.90).contains(&u) && (0.38..0.58).contains(&v))
+                    }
+                    _ => (0.06..0.94).contains(&u) && v > 0.18,
+                };
+                if visible {
+                    let light = if sprite.phase == 3 { 4 } else { 2 };
+                    let mut color = materials::pixel(
+                        material,
+                        light,
+                        (u * 16.0) as usize,
+                        (v * 16.0) as usize,
+                        effects,
+                    );
+                    if v < 0.19
+                        && matches!(sprite.material, b'Z' | b'E' | b'S' | b'T')
+                        && ((0.32..0.43).contains(&u) || (0.57..0.68).contains(&u))
+                    {
+                        color = [242, 116, 73];
+                    }
+                    put(rgb, width, x, y, shade(color, sprite.depth));
+                }
+            }
+        }
+    }
+}
+
+fn weapon(world: &World<'_>, width: usize, view: usize, rgb: &mut [u8], effects: bool) {
+    let weapon = world.hud[1];
+    let base = match weapon {
+        0 => b'p',
+        1 => b'g',
+        _ => b'm',
+    };
+    let w = width / if weapon == 1 { 6 } else { 8 };
+    let h = view / 4;
+    let offset = if world.hud[5] != 0 || world.switching != 0 {
+        h / 3
+    } else if world.flash != 0 || world.swing != 0 {
+        h / 8
+    } else {
+        usize::from(world.bob / 8)
+    };
+    let x0 = (width - w) / 2;
+    let y0 = view - h + offset;
+    for y in y0..view {
+        for x in 0..w {
+            let u = 16 * x / w;
+            let v = 16 * (y - y0) / h;
+            let silhouette = if weapon == 2 {
+                (3..13).contains(&u) && (v >= 3 || u > 5)
+            } else {
+                (6..10).contains(&u) || (v >= 5 && (3..13).contains(&u))
+            };
+            if silhouette {
+                put(
+                    rgb,
+                    width,
+                    x0 + x,
+                    y,
+                    materials::pixel(base, 8, u, v, effects),
+                );
+            }
+        }
+    }
+    if effects && world.flash >= 5 {
+        let y = y0.saturating_sub(2);
+        for dx in 0..5 {
+            put(rgb, width, width / 2 + dx - 2, y, [251, 178, 63]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::{tests::fixture, Layout};
+
+    #[test]
+    fn frontal_wall_has_constant_perpendicular_depth_and_door_occludes() {
+        let (descriptor, mut tape) = fixture();
+        let layout = Layout::decode(&descriptor, &tape).unwrap();
+        for slope in [-0.5, 0.0, 0.5] {
+            let world = layout.snapshot(&tape).unwrap();
+            let hit = cast(&world, (2.5, 2.5), (1.0, slope)).unwrap();
+            assert!((hit.depth - 2.5).abs() < 1e-12);
+        }
+        tape[100 + 6 * (2 * 7 + 3)] = b'D';
+        let world = layout.snapshot(&tape).unwrap();
+        assert_eq!(cast(&world, (2.5, 2.5), (1.0, 0.0)).unwrap().material, b'D');
+        assert_eq!(cast(&world, (3.0, 2.5), (-1.0, 0.0)).unwrap().depth, 2.0);
+        assert!(cast(&world, (2.5, 2.5), (0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn raster_is_deterministic_and_keeps_world_immutable() {
+        let (descriptor, tape) = fixture();
+        let original = tape.clone();
+        let layout = Layout::decode(&descriptor, &tape).unwrap();
+        let world = layout.snapshot(&tape).unwrap();
+        let mut pixels = Vec::new();
+        let mut renderer = Renderer::default();
+        let lens = Lens::new((320, 200), 160, 90.0).unwrap();
+        let options = Options {
+            minimap: true,
+            effects: true,
+            monochrome: false,
+        };
+        renderer.draw(&world, lens, options, &mut pixels, |_| None);
+        assert_eq!(pixels.len(), 320 * 200 * 3);
+        let first = pixels.clone();
+        renderer.draw(&world, lens, options, &mut pixels, |_| None);
+        assert_eq!(pixels, first);
+        assert_eq!(tape, original);
+        assert!(Lens::new((320, 200), 321, 90.0).is_err());
+    }
+}

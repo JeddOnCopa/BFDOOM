@@ -112,6 +112,33 @@ pub fn compose(
             put(rgb, width, x, y, color);
         }
     }
+    overlay(frame, (width, height), options, rgb, font);
+}
+
+pub(crate) fn overlay_frame<'a>(
+    hud: &'a [u8],
+    (map_width, map_height): (usize, usize),
+    map: &'a [u8],
+) -> Frame<'a> {
+    Frame {
+        width: 0,
+        height: 0,
+        map_width,
+        map_height,
+        hud,
+        cells: &[],
+        map,
+    }
+}
+
+pub(crate) fn overlay(
+    frame: &Frame<'_>,
+    (width, height): (usize, usize),
+    options: Options,
+    rgb: &mut [u8],
+    font: impl Fn(char) -> Option<[u8; 8]>,
+) {
+    let view = height - 12;
     rgb[view * width * 3..].fill(15);
     let h = frame.hud;
     let weapon = ["P", "SG", "M"][usize::from(h[1])];
@@ -221,7 +248,7 @@ pub fn compose(
     }
 }
 
-fn put(rgb: &mut [u8], width: usize, x: usize, y: usize, color: [u8; 3]) {
+pub(crate) fn put(rgb: &mut [u8], width: usize, x: usize, y: usize, color: [u8; 3]) {
     let at = 3 * (y * width + x);
     rgb[at..at + 3].copy_from_slice(&color);
 }
