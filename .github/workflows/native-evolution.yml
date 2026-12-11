@@ -47,18 +47,15 @@ jobs:
           cargo +stable test --locked --release --manifest-path bfvm/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | tee native-bfvm-tests.txt
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc -- --nocapture 2>&1 | tee native-bfsdl-tests.txt
           cargo +stable build --locked --release --manifest-path bfvm/Cargo.toml --target x86_64-pc-windows-msvc
-          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc
-          font="$(find bfsdl/target/x86_64-pc-windows-msvc/release/deps -name 'libfont8x8-*.rlib' -print -quit)"
-          test -n "$font"
-          rustc +stable --target x86_64-pc-windows-msvc -C target-feature=+crt-static --edition 2021 -O --test --extern "font8x8=$font" tools/visual_benchmark.rs -o build/native-integration.exe
-          ./build/native-integration.exe | tee native-integration-tests.txt
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc --bin bfsdl --message-format=json-render-diagnostics > native-build.jsonl
+          python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("native-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "bfsdl" and "bin" in row["target"]["kind"]); shutil.copy2(source, "build/bfsdl.exe")'
       - name: Inspect Windows runtime imports
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
           if (!$dumpbin) { throw 'MSVC dumpbin not found' }
-          & $dumpbin /DEPENDENTS bfsdl/target/x86_64-pc-windows-msvc/release/bfsdl.exe | Tee-Object -FilePath native-linkage.txt
+          & $dumpbin /DEPENDENTS build/bfsdl.exe | Tee-Object -FilePath native-linkage.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package and verify all entry points from the extracted ZIP
         shell: bash
@@ -68,7 +65,7 @@ jobs:
           name="BFEngine-v0.10.3-$target"
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
-          python tools/package_bfsdl.py --native --artifact build --binary "bfsdl/target/$target/release/bfsdl.exe" --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage native-linkage.txt
+          python tools/package_bfsdl.py --native --artifact build --binary build/bfsdl.exe --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage native-linkage.txt
           (cd dist && sha256sum -c "$name.zip.sha256")
           python -m zipfile -e "dist/$name.zip" unpacked
           cd "unpacked/$name"

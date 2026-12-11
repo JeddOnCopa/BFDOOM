@@ -13,3 +13,7 @@ sdl3 = { version = "0.22.1", default-features = false, features = ["build-from-s
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[[test]]
+name = "native_replay"
+path = "../tools/visual_benchmark.rs"
