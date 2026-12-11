@@ -301,6 +301,9 @@ class AngularGrid:
             with bf.nonzero(outside):
                 bf.clear(self.target)
 
+    def ray_hit(self, distance, speed):
+        """Optional narrow-phase test on the first center-ray candidate."""
+
     def angular_ray(self, angle, correction, surface, marker, band, *, layer=None, melee=False):
         bf = self.bf
         math = self.math
@@ -353,6 +356,8 @@ class AngularGrid:
             if melee:
                 self.melee_range(distance, speed)
             else:
+                if layer is None:
+                    self.ray_hit(distance, speed)
                 self.projection_band(distance, speed, correction, band)
             if layer is not None:
                 with bf.nonzero(marker):

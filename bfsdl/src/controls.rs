@@ -10,6 +10,7 @@ pub struct Controls {
     stance: u8,
     mouse_down: bool,
     fraction: f64,
+    vertical_fraction: f64,
 }
 
 impl Controls {
@@ -81,6 +82,21 @@ impl Controls {
         }
     }
 
+    /// Send quantized motion, leaving pitch state and limits on the BF tape.
+    pub fn vertical(&mut self, dy: f32, bytes: &mut Vec<u8>) {
+        if !self.focused || self.paused || !dy.is_finite() {
+            return;
+        }
+        let distance = self.vertical_fraction + f64::from(dy);
+        self.vertical_fraction = distance.fract();
+        let mut magnitude = distance.abs().trunc().min(16.0) as u8;
+        while magnitude != 0 {
+            let step = magnitude.min(8);
+            bytes.extend([138, if distance < 0.0 { 8 + step } else { step }]);
+            magnitude -= step;
+        }
+    }
+
     pub fn mouse(&mut self, down: bool, bytes: &mut Vec<u8>) {
         if !self.focused || self.paused || self.mouse_down == down {
             return;
@@ -96,6 +112,7 @@ impl Controls {
         self.motion = 0;
         self.actions = 0;
         self.fraction = 0.0;
+        self.vertical_fraction = 0.0;
         self.mouse_down = false;
         bytes.extend([129, 0, 131, 0]);
         if self.stance != 0 {
@@ -121,6 +138,25 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertical_accumulates_and_focus_discards_fraction() {
+        let mut controls = Controls::new(true);
+        let mut packets = Vec::new();
+        controls.focus(true, &mut packets);
+        controls.vertical(-0.5, &mut packets);
+        controls.relative(1.0, &mut packets);
+        controls.vertical(-0.5, &mut packets);
+        controls.vertical(11.0, &mut packets);
+        controls.vertical(0.7, &mut packets);
+        assert_eq!(packets, [130, 1, 0, 138, 9, 138, 8, 138, 3]);
+        controls.focus(false, &mut packets);
+        controls.focus(true, &mut packets);
+        controls.pause(&mut packets);
+        packets.clear();
+        controls.vertical(0.5, &mut packets);
+        assert!(packets.is_empty());
+    }
 
     #[test]
     fn combat_edges_and_stances_clear_on_focus_loss() {

@@ -28,6 +28,7 @@ SPRITES = {
 class GlyphCampaign(RealTimeCampaign):
     sprite_catalog = SPRITES
     visual_effects = False
+    solid_mask_fill = " "
 
     def __init__(self, levels, fov, profile="legacy"):
         angle_columns(fov)  # Apply the angular engine's field-of-view contract.
@@ -196,7 +197,7 @@ class GlyphCampaign(RealTimeCampaign):
                     row = top + y
                     filled = mask[(2 * y + 1) * len(mask) // (2 * height)][x] == "#"
                     if filled or solid:
-                        self.paint(row, glyph if filled else " ", color)
+                        self.paint(row, glyph if filled else self.solid_mask_fill, color)
 
     def paint(self, row, glyph, color):
         self.bf.set(self.column_pixels + row, ord(glyph))

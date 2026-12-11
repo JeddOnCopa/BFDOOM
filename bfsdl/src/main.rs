@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use bfsdl::{controls::Controls, frame};
+use bfsdl::{controls::Controls, frame, hybrid};
 use bfvm::{
     compiler::compile,
     io::{Device, Input},
@@ -12,8 +12,8 @@ use sdl3::{
     event::{Event, WindowEvent},
     keyboard::Keycode,
     mouse::MouseButton,
-    pixels::Color,
-    render::{create_renderer, FRect, WindowCanvas},
+    pixels::{Color, PixelFormat},
+    render::{create_renderer, FRect, ScaleMode, Texture, WindowCanvas},
 };
 use std::{
     collections::VecDeque,
@@ -34,6 +34,12 @@ struct Args {
     monochrome: bool,
     fullscreen: bool,
     seconds: Option<u64>,
+    hybrid: bool,
+    size: Option<(usize, usize)>,
+    sensitivity_x: Option<f32>,
+    sensitivity_y: Option<f32>,
+    invert_y: bool,
+    reduced_effects: bool,
 }
 
 fn options() -> Result<Option<Args>> {
@@ -42,11 +48,34 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--combat-input] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: bfsdl [--combat-input] [--hybrid] [--resolution 160x100|240x150|320x200] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
             Some("--combat-input") => args.combat_input = true,
+            Some("--hybrid") => args.hybrid = true,
+            Some("--resolution") => {
+                args.size = Some(match raw.next().as_deref().and_then(|v| v.to_str()) {
+                    Some("160x100") => (160, 100),
+                    Some("240x150") => (240, 150),
+                    Some("320x200") => (320, 200),
+                    _ => return Err("unsupported hybrid resolution".into()),
+                });
+            }
+            Some(axis @ ("--sensitivity-x" | "--sensitivity-y")) => {
+                let value = raw
+                    .next()
+                    .and_then(|n| n.to_str()?.parse::<f32>().ok())
+                    .filter(|n| n.is_finite() && (0.001..=10.0).contains(n))
+                    .ok_or("mouse sensitivity must be between 0.001 and 10")?;
+                if axis == "--sensitivity-x" {
+                    args.sensitivity_x = Some(value);
+                } else {
+                    args.sensitivity_y = Some(value);
+                }
+            }
+            Some("--invert-y") => args.invert_y = true,
+            Some("--reduced-effects") => args.reduced_effects = true,
             Some("--mono") => args.monochrome = true,
             Some("--fullscreen") => args.fullscreen = true,
             Some("--seconds") => {
@@ -96,6 +125,24 @@ struct Display {
 }
 
 impl Display {
+    fn draw_pixels(
+        &mut self,
+        texture: &mut Texture<'_>,
+        pixels: &[u8],
+        size: (usize, usize),
+    ) -> Result<bool> {
+        let Some((x, y, w, h)) = hybrid::fit(size, self.canvas.output_size()?) else {
+            return Ok(false);
+        };
+        texture.update(None, pixels, size.0 * 3)?;
+        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.clear();
+        self.canvas.copy(texture, None, FRect::new(x, y, w, h))?;
+        if !self.canvas.present() {
+            return Err(sdl3::get_error().into());
+        }
+        Ok(true)
+    }
     fn capture(&mut self, desired: bool) {
         if desired != self.captured {
             self.mouse
@@ -235,7 +282,7 @@ fn run(args: Args) -> Result<()> {
     if args.fullscreen {
         window.set_fullscreen(true)?;
     }
-    let mut input = Controls::new(args.combat_input);
+    let mut input = Controls::new(args.combat_input || args.hybrid);
     let mut pipe = Pipe::default();
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
@@ -245,6 +292,25 @@ fn run(args: Args) -> Result<()> {
         captured: false,
     };
     display.capture(!args.mouse_off && input.focused);
+    let size = args.size.unwrap_or((240, 150));
+    let creator = display.canvas.texture_creator();
+    let mut texture = if args.hybrid {
+        let mut texture =
+            creator.create_texture_streaming(PixelFormat::RGB24, size.0 as u32, size.1 as u32)?;
+        texture.set_scale_mode(ScaleMode::Nearest);
+        Some(texture)
+    } else {
+        None
+    };
+    let mut pixels = Vec::new();
+    let mut graphical = hybrid::Options {
+        minimap: true,
+        effects: !args.reduced_effects,
+        monochrome: args.monochrome,
+    };
+    let mut decode = Samples::default();
+    let mut compose = Samples::default();
+    let mut payload_bytes = 0;
     let mut events = sdl.event_pump()?;
     let mut clock = Clock::default();
     let start = Instant::now();
@@ -284,6 +350,11 @@ fn run(args: Args) -> Result<()> {
                     keycode: Some(Keycode::X),
                     ..
                 } => break 'session,
+                Event::KeyDown {
+                    keycode: Some(Keycode::M),
+                    repeat: false,
+                    ..
+                } if args.hybrid => graphical.minimap = !graphical.minimap,
                 Event::KeyDown {
                     keycode: Some(Keycode::F11),
                     repeat: false,
@@ -338,8 +409,15 @@ fn run(args: Args) -> Result<()> {
                         input.key(key, false, &mut packets);
                     }
                 }
-                Event::MouseMotion { xrel, .. } if display.captured => {
-                    input.relative(xrel, &mut packets)
+                Event::MouseMotion { xrel, yrel, .. } if display.captured => {
+                    input.relative(xrel * args.sensitivity_x.unwrap_or(1.0), &mut packets);
+                    if args.hybrid {
+                        let sign = if args.invert_y { -1.0 } else { 1.0 };
+                        input.vertical(
+                            yrel * args.sensitivity_y.unwrap_or(0.12) * sign,
+                            &mut packets,
+                        );
+                    }
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
@@ -393,7 +471,26 @@ fn run(args: Args) -> Result<()> {
                 let started = Instant::now();
                 vm.run(&program, &mut pipe)?;
                 render.push(started.elapsed());
-                if let Some(end) = pipe.output.iter().rposition(|byte| *byte == frame::END) {
+                if let Some(texture) = texture.as_mut() {
+                    let started = Instant::now();
+                    let frame = hybrid::decode(&pipe.output)?;
+                    decode.push(started.elapsed());
+                    payload_bytes = pipe.output.len();
+                    let started = Instant::now();
+                    hybrid::compose(&frame, size, graphical, &mut pixels, |ch| {
+                        BASIC_FONTS.get(ch)
+                    });
+                    compose.push(started.elapsed());
+                    pipe.output.clear();
+                    let started = Instant::now();
+                    if display.draw_pixels(texture, &pixels, size)? {
+                        frames += 1;
+                        present.push(started.elapsed());
+                        if let Some(stamp) = latency_start.take() {
+                            latency.push(stamp.elapsed());
+                        }
+                    }
+                } else if let Some(end) = pipe.output.iter().rposition(|byte| *byte == frame::END) {
                     let started = Instant::now();
                     let visible = display
                         .draw(&frame::decode(&frame::terminal_order(&pipe.output[..end])))?;
@@ -423,6 +520,11 @@ fn run(args: Args) -> Result<()> {
     render.report("brainfuck_render");
     present.report("sdl_present");
     latency.report("input_to_present");
+    if args.hybrid {
+        decode.report("hybrid_decode");
+        compose.report("hybrid_composition");
+        eprintln!("hybrid_payload_bytes={payload_bytes}");
+    }
     if args.seconds.is_some() && frames == 0 {
         return Err("no frames presented".into());
     }

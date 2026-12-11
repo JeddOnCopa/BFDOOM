@@ -62,18 +62,22 @@ def main():
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", "beyond-256", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", "beyond-256", "visual-evolution", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, default=60, help="horizontal degrees for the angular renderer")
     profiled = ("glyph", "immersion", "expansion", "combat-momentum", "beyond-256")
     parser.add_argument("--profile", choices=PROFILES, help="resolution profile for angular presentation variants")
     parser.add_argument("--world-size", choices=("small", "medium", "large"), help="Beyond 256 technical map")
+    parser.add_argument("--visual-mode", choices=("classic", "hybrid"))
+    parser.add_argument("--scenario", choices=("sandbox", "benchmark", "campaign", "boss"))
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
     if args.profile and args.map not in profiled:
         parser.error("--profile requires a renderer with configurable dimensions")
     if args.world_size and args.map != "beyond-256":
         parser.error("--world-size requires --map beyond-256")
+    if (args.visual_mode or args.scenario) and args.map != "visual-evolution":
+        parser.error("--visual-mode and --scenario require --map visual-evolution")
     profile = args.profile or ("medium" if args.map in profiled[1:] else "legacy")
     try:
         levels = None
@@ -81,13 +85,23 @@ def main():
             from .config import read_config
 
             levels = read_config(args.config)
-        artifact = generate(args.map or "campaign", levels=levels, fov=args.fov,
-                            profile=profile, world_size=args.world_size or "medium")
+        if args.map == "visual-evolution":
+            from .visual import generate_visual
+            mode = args.visual_mode or "hybrid"
+            scenario = args.scenario or "sandbox"
+            artifact = generate_visual(mode, scenario)
+        else:
+            artifact = generate(args.map or "campaign", levels=levels, fov=args.fov,
+                                profile=profile, world_size=args.world_size or "medium")
     except (ValueError, OSError) as error:
         parser.error(str(error))
     output = args.output
     if output is None:
-        if args.map in profiled:
+        if args.map == "visual-evolution":
+            suffix = "" if scenario == "sandbox" else f"-{scenario}"
+            output = directory / "build" / f"visual-evolution-{mode}{suffix}.bf"
+            output.parent.mkdir(exist_ok=True)
+        elif args.map in profiled:
             variant = profile
             if args.map == "beyond-256":
                 variant = args.world_size or "medium"

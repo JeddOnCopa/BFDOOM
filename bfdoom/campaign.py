@@ -83,6 +83,9 @@ class Campaign(GridEngine):
     def notice(self, name):
         self.events.append(MESSAGES[name])
 
+    def feedback(self, text):
+        self.bf.literal(text)
+
     def bounded_add(self, cell, maximum, count):
         bf = self.bf
         with bf.scratch() as blocked:
@@ -137,7 +140,7 @@ class Campaign(GridEngine):
             self.maze.read(position, terrain)
             with bf.equal(terrain, DOOR):
                 with bf.zero(self.key):
-                    bf.literal(b"Door locked. Find its key.\n")
+                    self.feedback(b"Door locked. Find its key.\n")
                 with bf.nonzero(self.key):
                     self.maze.clear_at(position)
                     self.visible_terrain.clear_at(position)
@@ -156,7 +159,7 @@ class Campaign(GridEngine):
             with bf.nonzero(changing):
                 if weapon:
                     with bf.zero(self.owned):
-                        bf.literal(b"Shotgun not acquired.\n")
+                        self.feedback(b"Shotgun not acquired.\n")
                     with bf.nonzero(self.owned):
                         self.switch_to(weapon)
                 else:
@@ -172,7 +175,7 @@ class Campaign(GridEngine):
         for weapon, magazine, damage in ((0, self.magazine, 1), (1, self.shell_mag, 3)):
             with bf.equal(self.weapon, weapon):
                 with bf.zero(magazine):
-                    bf.literal(b"Magazine empty. Press R to reload.\n")
+                        self.feedback(b"Magazine empty. Press R to reload.\n")
                 with bf.nonzero(magazine):
                     bf.add(magazine, -1)
                     self.notice("shot")
@@ -216,7 +219,7 @@ class Campaign(GridEngine):
                         bf.add(space, -1)
                     with bf.nonzero(space):
                         with bf.zero(reserve):
-                            bf.literal(b"Reserve empty.\n")
+                            self.feedback(b"Reserve empty.\n")
                         with bf.nonzero(reserve):
                             bf.set(self.acted, 1)
                             self.notice("reload")

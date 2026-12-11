@@ -76,10 +76,10 @@ class RealTimeCampaign(AngularCampaign):
                     bf.add(missing, -capacity)
                     with bf.nonzero(missing):
                         with bf.zero(reserve):
-                            bf.literal(b"Reserve empty.\n")
+                            self.feedback(b"Reserve empty.\n")
                         with bf.nonzero(reserve):
                             bf.set(self.reloading, delay)
-                            bf.literal(b"Reloading.\n")
+                            self.feedback(b"Reloading.\n")
 
     def start_switch(self, weapon):
         bf = self.bf
