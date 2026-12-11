@@ -4,6 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [validation/bfengine-v0.10.1]
+    paths-ignore:
+      - .github/workflows/visual-evolution.yml
+      - .github/workflows/visual-bfvm.yml
 
 permissions:
   contents: read

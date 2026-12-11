@@ -1,0 +1,31 @@
+name: Visual Evolution BFVM regression
+
+on:
+  push:
+    branches: [validation/bfengine-v0.10.1]
+    paths: [.github/workflows/visual-bfvm.yml, 'bfvm/**']
+
+permissions:
+  contents: read
+
+jobs:
+  bfvm:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run the BFVM Rust suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --release --locked --manifest-path bfvm/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | tee visual-bfvm-tests.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visual-bfvm-evidence
+          path: visual-bfvm-tests.txt
