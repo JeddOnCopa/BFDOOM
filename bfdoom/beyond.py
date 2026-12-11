@@ -176,14 +176,26 @@ class BeyondCampaign(CombatCampaign):
             self.bf.copy(a, b)
 
     def advance_distance(self, gap, distance):
-        bf = self.bf
         self.copy_ray_distance(gap, distance)
-        bf.add(gap[0], UNIT)
+        self.bf.add(gap[1], 1)
+
+    def depth_distance(self, distance, near, byte):
+        """Convert gap + 16 * crossings when the result fits a byte."""
+        bf = self.bf
+        gap, crossings = distance
         with bf.scratch(2) as limit:
-            bf.set(limit, UNIT)
-            self.math.less(gap[0], limit, limit + 1)
-            with bf.nonzero(limit + 1):
-                bf.add(gap[1], 1)
+            count = limit + 1
+            bf.set(limit, 16)
+            self.math.less(crossings, limit, near)
+            with bf.equal(crossings, 15):
+                with bf.equal(gap, 16):
+                    bf.clear(near)
+            with bf.nonzero(near):
+                bf.copy(gap, byte)
+                bf.copy(crossings, count)
+                with bf.loop(count):
+                    bf.add(count, -1)
+                    bf.add(byte, UNIT)
 
     def step_ray(self, position, direction, step, stride):
         bf = self.bf
@@ -194,17 +206,24 @@ class BeyondCampaign(CombatCampaign):
 
     def projection_band(self, distance, speed, correction, result):
         bf = self.bf
-        # At FOV <= 110°, the smallest correction is >= 36. All eight
-        # thresholds are <= floor(8 * 16 * 64 / 36) < 256.
-        with bf.zero(distance[1]):
-            super().projection_band(distance[0], speed, correction, result)
-        with bf.nonzero(distance[1]):
-            bf.set(result, self.depth_boundaries)
+        # All eight thresholds are below 256 at the supported FOV.
+        with bf.scratch(2) as near:
+            byte = near + 1
+            self.depth_distance(distance, near, byte)
+            with bf.nonzero(near):
+                super().projection_band(byte, speed, correction, result)
+            with bf.zero(near):
+                bf.set(result, self.depth_boundaries)
 
     def melee_range(self, distance, speed):
-        super().melee_range(distance[0], speed)
-        with self.bf.nonzero(distance[1]):
-            self.bf.clear(self.target)
+        bf = self.bf
+        with bf.scratch(2) as near:
+            byte = near + 1
+            self.depth_distance(distance, near, byte)
+            with bf.nonzero(near):
+                super().melee_range(byte, speed)
+            with bf.zero(near):
+                bf.clear(self.target)
 
     def control_note(self):
         super().control_note()

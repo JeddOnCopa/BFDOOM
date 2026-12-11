@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 — Beyond 256 preview
+
+- Added rectangular, segmented map addressing and wider subcell coordinates and DDA distances.
+- Added Boundary Lab, Extended Arena and an experimental 48 × 48 stress map.
+- Preserved the v0.9.1 input protocol, combat rules and reproducible historical Brainfuck artifacts.
+
 ## 0.9.1 — Combat & Momentum
 
 - Added ammunition caches and a standard Brainfuck melee weapon, frontal guard and integer vertical state.

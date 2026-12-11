@@ -14,6 +14,8 @@ BFDOOM is an independent first-person ASCII game inspired by DOOM (1993). It is 
 
 ## SDL3 real-time play
 
+The [Beyond 256 preview](docs/bfengine-v0.10.0-beyond-256.md) adds technical maps with segmented coordinates. Generate the 32 × 32 Extended Arena with `python -m bfdoom.build --map beyond-256 --world-size medium`. Run `bfsdl.exe --combat-input build/beyond-256-medium.bf` with the Combat & Momentum frontend. The raycasting view is 33 × 21.
+
 The [Combat & Momentum candidate](docs/bfengine-v0.9.1-combat-momentum.md) adds ammunition caches, melee, frontal guard, jump and crouch. Generate it with `python -m bfdoom.build --map combat-momentum`. Use a rebuilt SDL launcher with `--combat-input` for the new controls.
 
 The [Expansion preview](docs/bfengine-v0.9-expansion.md) adds a 16 × 16 campaign candidate with four enemies per level. Generate `build/expansion-medium.bf` with `python -m bfdoom.build --map expansion` and pass that file to BFSDL.
