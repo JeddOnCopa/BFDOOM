@@ -38,7 +38,7 @@ python -m bfdoom.build --map perspective-scale --scenario lab --fov 90
 
 `--fov` acepta 60, 75, 90, 100 y 110. `--visual-mode classic` genera Classic para `bfsdl.exe --combat-input`. Las variantes de FOV incluyen el ángulo en el nombre cuando difiere del predeterminado.
 
-Se aprobaron las seis pruebas nuevas, incluidas victoria y derrota de la campaña con 90°. La primera ejecución nativa del Lab mantuvo 150 fotogramas durante 5,024 segundos con cero pulsos descartados y un P95 de fotograma de 35,43 ms. Este resultado inicial usó SDL dummy. La aceptación física y artística sigue pendiente.
+La regresión Python completa aprobó las 102 pruebas, incluidas las 96 históricas y seis nuevas con victoria y derrota de la campaña a 90°. Se reutilizó el mismo binario del runner de Visual Evolution, que aprobó 10 pruebas BFSDL y 24 BFVM. No se modificó código Rust ni se inició una nueva compilación o ejecución CI para esta revisión. La aceptación física y artística sigue pendiente.
 
 `tools/measure_perspective.py` compara la misma posición, orientación y mapa con Visual Evolution y los cinco FOV, usando el frontend MSVC existente a 320 × 200. `.github/workflows/perspective-scale.yml` deja preparada la validación en un runner autorizado. No se publicó la rama ni se fusionó con main.
 
@@ -57,6 +57,8 @@ Se usó el binario Windows x64 MSVC de `7205696`, SHA-256 `f34f1a37702083e9afb3d
 Todas las tomas cortas terminaron con cero pulsos descartados. FOV 90 produjo entre 33,17 y 43,97 ms de P95 total. La escena de 32 × 32 usa 2463 bytes por fotograma y conserva 223728000 bytes en la VM en FOV 90. Los tiempos de simulación, serialización y decodificación fueron inferiores a 0,053, 0,467 y 0,015 ms P95 respectivamente, como medianas de las cinco tomas. La CLI separa el tiempo hasta el primer byte de la serialización. DDA y proyección siguen medidos juntos.
 
 La proyección domina el coste. Los perfiles mantienen aproximadamente 30 FPS de media en las tomas cortas, con variación por encima de 33,33 ms y por encima del objetivo de 25 ms P95. FOV 90 se conserva para revisión física y 75 sirve como alternativa inicial. La toma ociosa del Lab finalizó por derrota tras 33,007 s activos. Esta duración se registra separadamente de la sesión sostenida en Sandbox.
+
+Sandbox a 90° completó 60,018 s activos con 1780 fotogramas, 29,66 FPS y un pulso descartado. El tiempo por fotograma registró 27,46 ms de mediana, 38,47 ms P95 y 77,77 ms máximo. La proyección BF registró 35,36 ms P95, la subida 0,49 ms y la presentación 2,63 ms. La toma sostenida confirma que el presupuesto sigue pendiente. [Datos completos](bfengine-v0.10.2-sdl-benchmark.json)
 
 Las comparativas de ambos renderizadores y los cinco FOV se guardaron como BMP de SDL y PNG en `build/perspective-scale-captures/`. En el mismo encuadre, el pickup que ocupaba el centro del campo visual en Visual Evolution queda anclado cerca del suelo en Perspective & Scale. El arma y el HUD conservan sus dimensiones.
 
