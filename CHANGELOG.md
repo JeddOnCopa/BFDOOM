@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.2 — Perspective & Scale preview
+
+- Added five rectilinear FOV profiles and a technical Perspective Lab.
+- Projected walls and sprites from perpendicular depth, with near clipping and floor-anchored sprite heights.
+- Preserved BFG v1, Classic, the three-level campaign and the existing physical and combat rules.
+
 ## 0.10.1 — Visual Evolution preview
 
 - Added the BFG v1 display protocol, pixel materials, compact HUD and toggleable fixed-size minimap.

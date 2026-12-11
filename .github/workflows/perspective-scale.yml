@@ -1,0 +1,53 @@
+name: Perspective and Scale native validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [validation/bfengine-v0.10.2]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_RENDER_DRIVER: software
+      RUSTFLAGS: -C target-feature=+crt-static
+      BFENGINE_VISUAL_FIXTURES: ${{ github.workspace }}/build
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Run P0 tests and generate Windows fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -q
+          python -m bfdoom.build --map perspective-scale --scenario campaign --output build/visual-evolution-hybrid-campaign.bf
+          python -c 'from pathlib import Path; from bfdoom.combat_routes import MISS_VICTORY; from bfdoom.expansion_routes import DEFEAT; Path("build/victory.input").write_bytes(MISS_VICTORY); Path("build/defeat.input").write_bytes(DEFEAT)'
+      - name: Build and verify Windows SDL3
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/perspective-crt.cmake"
+          export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/perspective-crt.cmake")"
+          rustup toolchain install stable --profile minimal --component rustfmt
+          cargo +stable fmt --manifest-path bfsdl/Cargo.toml --check
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | tee perspective-rust-tests.txt
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc
+          python tools/measure_perspective.py bfsdl/target/x86_64-pc-windows-msvc/release/bfsdl.exe --output build/validation --sustained
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: perspective-scale-native-evidence
+          path: |
+            perspective-rust-tests.txt
+            build/validation/perspective-scale-sdl.json
+            build/validation/perspective-scale-captures/
+          if-no-files-found: warn
