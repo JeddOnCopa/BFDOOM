@@ -14,6 +14,8 @@ BFDOOM is an independent first-person ASCII game inspired by DOOM (1993). It is 
 
 ## SDL3 real-time play
 
+The [Native Evolution preview](docs/bfengine-v0.10.3-native-evolution.md) runs a Brainfuck gameplay core with Rust raycasting and pixel composition. Use `--native` with a BFN artifact. Classic and Hybrid Legacy remain available.
+
 The [Perspective & Scale preview](docs/bfengine-v0.10.2-perspective-scale.md) adds rectilinear FOV profiles, perpendicular-depth scaling and near clipping. Generate it with `python -m bfdoom.build --map perspective-scale --fov 90`. It uses the existing BFG v1 decoder.
 
 The [Visual Evolution preview](docs/bfengine-v0.10.1-visual-evolution.md) adds a hybrid pixel renderer and vertical aim. Brainfuck owns simulation, raycasting, projection, visibility and hit testing. The new SDL3 frontend decodes the projected frame and composes its pixel materials. Classic ASCII remains available. The preview requires a frontend rebuilt from this revision.

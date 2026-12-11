@@ -1,6 +1,8 @@
 //! Headless native benchmark and captures from the production rasterizer.
 #![forbid(unsafe_code)]
 
+#[path = "../bfsdl/src/bridge.rs"]
+mod bridge;
 #[path = "../bfvm/src/compiler.rs"]
 mod compiler;
 #[path = "../bfvm/src/diagnostics.rs"]
@@ -15,6 +17,8 @@ mod ir;
 mod materials;
 #[path = "../bfvm/src/memory.rs"]
 mod memory;
+#[path = "../bfsdl/src/native.rs"]
+mod native;
 #[path = "../bfvm/src/optimizer.rs"]
 mod optimizer;
 #[path = "../bfvm/src/parser.rs"]
@@ -23,7 +27,14 @@ mod parser;
 mod vm;
 
 use font8x8::{UnicodeFonts, BASIC_FONTS};
-use std::{collections::VecDeque, error::Error, fs, path::Path, time::Instant};
+use std::{
+    collections::VecDeque,
+    error::Error,
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 struct Pipe {
@@ -68,18 +79,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
     if !(5..=6).contains(&args.len()) {
         return Err(
-            "usage: visual_benchmark SOURCE classic|160|240|320 FRAMES CAPTURE.ppm|- [REPLAY]"
+            "usage: visual_benchmark SOURCE classic|160|240|320|native160|native320|native640 FRAMES CAPTURE.ppm|- [REPLAY]"
                 .into(),
         );
     }
     let classic = args[2] == "classic";
+    let native_rays = match args[2].as_str() {
+        "native160" => Some(160),
+        "native320" => Some(320),
+        "native640" => Some(640),
+        _ => None,
+    };
     let width = match args[2].as_str() {
         "classic" | "160" => 160,
         "240" => 240,
-        "320" => 320,
+        "320" | "native160" | "native320" => 320,
+        "native640" => 640,
         _ => return Err("unsupported resolution".into()),
     };
-    let size = (width, width * 5 / 8);
+    let size = (width, if width == 640 { 360 } else { width * 5 / 8 });
+    let paced = std::env::var_os("BFENGINE_BENCH_PACED").is_some();
+    if paced && native_rays.is_none() {
+        return Err("paced mode requires Native and renders one frame per tick".into());
+    }
     let count: usize = args[3].parse()?;
     if count == 0 {
         return Err("FRAMES must be positive".into());
@@ -90,6 +112,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let compile_ns = start.elapsed().as_nanos();
     let mut vm = vm::Vm::new(30_000)?;
     let mut pipe = Pipe::default();
+    let mut renderer = native::Renderer::default();
+    let native = if let Some(rays) = native_rays {
+        if vm.resume(&program, &mut pipe, 5_000_000, &mut ())? != vm::Stop::WaitingForInput {
+            return Err("Native core failed to initialize".into());
+        }
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes())?;
+        let bytes = pipe.output.len();
+        pipe.output.clear();
+        Some((layout, native::Lens::new(size, rays, 90.0)?, bytes))
+    } else {
+        None
+    };
     pipe.input.extend([135, 1]);
     if let Some(replay) = args.get(5) {
         pipe.input.extend(fs::read(replay)?);
@@ -105,11 +139,38 @@ fn main() -> Result<(), Box<dyn Error>> {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut payload = 0;
     let (mut projection, mut protocol) = (Vec::new(), Vec::new());
-    for _ in 0..count {
+    let (mut casting, mut snapshot) = (Vec::new(), Vec::new());
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_667);
+    let mut late = 0;
+    for frame in 0..count {
+        if paced {
+            let deadline = start + period * frame as u32;
+            if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+                thread::sleep(wait);
+            } else if Instant::now() - deadline >= period {
+                late += 1;
+            }
+        }
         let frame_started = Instant::now();
-        pipe.input.extend([128, 2]);
-        vm.run(&program, &mut pipe)?;
+        pipe.input.extend([128, if paced { 1 } else { 2 }]);
+        if vm.run(&program, &mut pipe)? != vm::Stop::WaitingForInput {
+            return Err("scenario ended before benchmark completed".into());
+        }
         update.push(frame_started.elapsed().as_nanos());
+        if let Some((layout, lens, _)) = native.as_ref() {
+            let started = Instant::now();
+            let world = layout.snapshot(vm.tape.bytes())?;
+            snapshot.push(started.elapsed().as_nanos());
+            let started = Instant::now();
+            let dda = renderer.draw(&world, *lens, options, &mut buffer, |ch| {
+                BASIC_FONTS.get(ch)
+            });
+            casting.push(dda.as_nanos());
+            raster.push(started.elapsed().saturating_sub(dda).as_nanos());
+            total.push(frame_started.elapsed().as_nanos());
+            continue;
+        }
         let started = Instant::now();
         pipe.first_output = None;
         pipe.input.push_back(133);
@@ -135,11 +196,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("frames={count} compile_ns={compile_ns} source_bytes={} retained_vm_bytes={} payload_bytes={payload}",
              code.len(), program.retained_bytes() + vm.tape.bytes().len());
     measure("simulation", &mut update);
-    measure("render_and_protocol", &mut render);
-    measure("brainfuck_projection", &mut projection);
-    measure("brainfuck_protocol", &mut protocol);
+    if let Some((_, _, bytes)) = native {
+        println!(
+            "descriptor_bytes={bytes} rays={} elapsed_ms={} late_deadlines={late}",
+            native_rays.unwrap(),
+            start.elapsed().as_millis()
+        );
+        measure("native_snapshot", &mut snapshot);
+        measure("native_dda", &mut casting);
+    } else {
+        measure("render_and_protocol", &mut render);
+        measure("brainfuck_projection", &mut projection);
+        measure("brainfuck_protocol", &mut protocol);
+    }
     if !classic {
-        measure("decode", &mut decode);
+        if native_rays.is_none() {
+            measure("decode", &mut decode);
+        }
         measure("raster", &mut raster);
         if args[4] != "-" {
             let mut ppm = format!("P6\n{} {}\n255\n", size.0, size.1).into_bytes();

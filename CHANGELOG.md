@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.3 — Native Evolution preview
+
+- Added a read-only BFN tape bridge and a native rectilinear DDA with depth-tested sprites.
+- Kept Brainfuck authoritative for movement, combat and campaign progression.
+
 ## 0.10.2 — Perspective & Scale preview
 
 - Added five rectilinear FOV profiles and a technical Perspective Lab.

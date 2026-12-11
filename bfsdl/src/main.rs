@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use bfsdl::{controls::Controls, frame, hybrid};
+use bfsdl::{bridge, controls::Controls, frame, hybrid, native};
 use bfvm::{
     compiler::compile,
     io::{Device, Input},
@@ -41,6 +41,9 @@ struct Args {
     invert_y: bool,
     reduced_effects: bool,
     capture_frame: Option<PathBuf>,
+    native: bool,
+    fov: Option<f64>,
+    rays: Option<usize>,
 }
 
 fn options() -> Result<Option<Args>> {
@@ -49,18 +52,34 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--combat-input] [--hybrid] [--resolution 160x100|240x150|320x200] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360] [--fov N] [--rays N] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
             Some("--combat-input") => args.combat_input = true,
             Some("--hybrid") => args.hybrid = true,
+            Some("--native") => args.native = true,
+            Some("--fov") => {
+                args.fov = Some(
+                    raw.next()
+                        .and_then(|v| v.to_str()?.parse().ok())
+                        .ok_or("--fov requires an angle in degrees")?,
+                );
+            }
+            Some("--rays") => {
+                args.rays = Some(
+                    raw.next()
+                        .and_then(|v| v.to_str()?.parse().ok())
+                        .ok_or("--rays requires a positive count")?,
+                );
+            }
             Some("--resolution") => {
                 args.size = Some(match raw.next().as_deref().and_then(|v| v.to_str()) {
                     Some("160x100") => (160, 100),
                     Some("240x150") => (240, 150),
                     Some("320x200") => (320, 200),
-                    _ => return Err("unsupported hybrid resolution".into()),
+                    Some("640x360") => (640, 360),
+                    _ => return Err("unsupported resolution".into()),
                 });
             }
             Some(axis @ ("--sensitivity-x" | "--sensitivity-y")) => {
@@ -100,6 +119,13 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.native && args.hybrid {
+        return Err("choose either --native or --hybrid".into());
+    }
+    if !args.native && (args.fov.is_some() || args.rays.is_some() || args.size == Some((640, 360)))
+    {
+        return Err("--fov, --rays and 640x360 require --native".into());
     }
     Ok(Some(args))
 }
@@ -288,9 +314,35 @@ impl Samples {
 }
 
 fn run(args: Args) -> Result<()> {
-    let source = args.source.ok_or("specify realtime.bf (see --help)")?;
+    let source = args
+        .source
+        .as_ref()
+        .ok_or("specify a Brainfuck artifact (see --help)")?;
     let program = compile(&fs::read(source)?)?;
     let mut vm = Vm::new(30_000)?;
+    let mut pipe = Pipe::default();
+    let layout = if args.native {
+        if vm.resume(&program, &mut pipe, 5_000_000, &mut ())? != Stop::WaitingForInput {
+            return Err("Native core must initialize and wait for input".into());
+        }
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes())?;
+        pipe.output.clear();
+        Some(layout)
+    } else {
+        None
+    };
+    let graphical_mode = args.native || args.hybrid;
+    let size = args
+        .size
+        .unwrap_or(if args.native { (320, 200) } else { (240, 150) });
+    let fov = args.fov.unwrap_or(90.0);
+    let rays = args.rays.unwrap_or(size.0);
+    let lens = if args.native {
+        Some(native::Lens::new(size, rays, fov)?)
+    } else {
+        None
+    };
+    let mut native_renderer = native::Renderer::default();
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let mut window = video
@@ -301,8 +353,7 @@ fn run(args: Args) -> Result<()> {
     if args.fullscreen {
         window.set_fullscreen(true)?;
     }
-    let mut input = Controls::new(args.combat_input || args.hybrid);
-    let mut pipe = Pipe::default();
+    let mut input = Controls::new(args.combat_input || graphical_mode);
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
     let mut display = Display {
@@ -311,9 +362,8 @@ fn run(args: Args) -> Result<()> {
         captured: false,
     };
     display.capture(!args.mouse_off && input.focused);
-    let size = args.size.unwrap_or((240, 150));
     let creator = display.canvas.texture_creator();
-    let mut texture = if args.hybrid {
+    let mut texture = if graphical_mode {
         let mut texture =
             creator.create_texture_streaming(PixelFormat::RGB24, size.0 as u32, size.1 as u32)?;
         texture.set_scale_mode(ScaleMode::Nearest);
@@ -337,6 +387,10 @@ fn run(args: Args) -> Result<()> {
     let mut events = sdl.event_pump()?;
     let mut clock = Clock::default();
     let start = Instant::now();
+    let frame_period = Duration::from_nanos(33_333_333);
+    let mut next_frame = start;
+    let mut dropped_frames = 0;
+    let mut native_snapshot = Samples::default();
     let mut last = start;
     let mut window_ticks = 2;
     let mut ticks = 0u64;
@@ -377,7 +431,7 @@ fn run(args: Args) -> Result<()> {
                     keycode: Some(Keycode::M),
                     repeat: false,
                     ..
-                } if args.hybrid => graphical.minimap = !graphical.minimap,
+                } if graphical_mode => graphical.minimap = !graphical.minimap,
                 Event::KeyDown {
                     keycode: Some(Keycode::F11),
                     repeat: false,
@@ -434,7 +488,7 @@ fn run(args: Args) -> Result<()> {
                 }
                 Event::MouseMotion { xrel, yrel, .. } if display.captured => {
                     input.relative(xrel * args.sensitivity_x.unwrap_or(1.0), &mut packets);
-                    if args.hybrid {
+                    if graphical_mode {
                         let sign = if args.invert_y { -1.0 } else { 1.0 };
                         input.vertical(
                             yrel * args.sensitivity_y.unwrap_or(0.12) * sign,
@@ -476,19 +530,65 @@ fn run(args: Args) -> Result<()> {
             if !packets.is_empty() {
                 pipe.bytes.extend(packets.drain(..));
                 let started = Instant::now();
-                finished = vm.run(&program, &mut pipe)? == Stop::Finished;
+                let stop = if args.native {
+                    vm.resume(&program, &mut pipe, 5_000_000, &mut ())?
+                } else {
+                    vm.run(&program, &mut pipe)?
+                };
+                if stop == Stop::QuantumExpired {
+                    return Err("Native core exceeded its per-batch dispatch limit".into());
+                }
+                if !args.native && pipe.output.starts_with(b"BFN\x01") {
+                    return Err("This artifact requires --native".into());
+                }
+                finished = stop == Stop::Finished;
+                if args.native && !finished && !pipe.output.is_empty() {
+                    return Err(
+                        "Native core emitted unexpected output outside startup or ending".into(),
+                    );
+                }
                 if due != 0 {
                     update.push(started.elapsed());
                 }
                 ticks += u64::from(due);
-                window_ticks += due;
+                if !args.native {
+                    window_ticks += due;
+                }
                 if finished {
                     finished_at = Some(Instant::now());
                     display.capture(false);
                     display.draw(&frame::decode(&pipe.output))?;
                 }
             }
-            if !finished && window_ticks >= 2 {
+            if !finished && args.native && now >= next_frame {
+                let frame_started = Instant::now();
+                let elapsed =
+                    (now.duration_since(next_frame).as_nanos() / frame_period.as_nanos()) as u64;
+                dropped_frames += elapsed;
+                next_frame += frame_period * (elapsed.min(u64::from(u32::MAX - 1)) as u32 + 1);
+                let started = Instant::now();
+                let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
+                native_snapshot.push(started.elapsed());
+                let started = Instant::now();
+                native_renderer.draw(&world, lens.unwrap(), graphical, &mut pixels, |ch| {
+                    BASIC_FONTS.get(ch)
+                });
+                compose.push(started.elapsed());
+                let capture = (frames == 0)
+                    .then_some(args.capture_frame.as_deref())
+                    .flatten();
+                if let Some((uploaded, presented)) =
+                    display.draw_pixels(texture.as_mut().unwrap(), &pixels, size, capture)?
+                {
+                    frames += 1;
+                    upload.push(uploaded);
+                    present.push(presented);
+                    frame_total.push(frame_started.elapsed());
+                    if let Some(stamp) = latency_start.take() {
+                        latency.push(stamp.elapsed());
+                    }
+                }
+            } else if !finished && !args.native && window_ticks >= 2 {
                 let frame_started = Instant::now();
                 window_ticks %= 2;
                 pipe.bytes.push_back(133);
@@ -564,6 +664,13 @@ fn run(args: Args) -> Result<()> {
         decode.report("hybrid_decode");
         compose.report("hybrid_composition");
         eprintln!("hybrid_payload_bytes={payload_bytes}");
+    }
+    if args.native {
+        native_snapshot.report("native_snapshot");
+        compose.report("native_render");
+        frame_total.report("frame_total");
+        upload.report("texture_upload");
+        eprintln!("native_fov={fov} native_rays={rays} dropped_frames={dropped_frames}");
     }
     if args.seconds.is_some() && frames == 0 {
         return Err("no frames presented".into());
