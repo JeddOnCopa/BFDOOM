@@ -223,3 +223,63 @@ fn main() -> Result<(), Box<dyn Error>> {
     measure("total", &mut total);
     Ok(())
 }
+
+#[cfg(test)]
+mod integration {
+    use super::*;
+
+    #[test]
+    fn campaign_endings_and_tape_agree_at_different_render_schedules() {
+        let directory =
+            std::env::var_os("BFENGINE_NATIVE_FIXTURES").expect("set BFENGINE_NATIVE_FIXTURES");
+        let directory = Path::new(&directory);
+        let source = fs::read(directory.join("native-evolution-campaign.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        for (name, ending) in [
+            ("victory.input", b"VICTORY\n".as_slice()),
+            ("defeat.input", b"DEFEAT\n".as_slice()),
+        ] {
+            let replay = fs::read(directory.join(name)).unwrap();
+            let run = |cadence| {
+                let mut vm = vm::Vm::new(30_000).unwrap();
+                let mut pipe = Pipe::default();
+                assert_eq!(
+                    vm.run(&program, &mut pipe).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+                let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+                pipe.output.clear();
+                let lens = native::Lens::new((160, 100), 160, 90.0).unwrap();
+                let mut renderer = native::Renderer::default();
+                let mut pixels = Vec::new();
+                let opts = hybrid::Options {
+                    minimap: false,
+                    effects: false,
+                    monochrome: false,
+                };
+                let mut cursor = 0;
+                let mut packets = 0;
+                while cursor < replay.len() {
+                    let length = match replay[cursor] {
+                        130 => 3,
+                        128 | 129 | 131 | 132 | 135 | 136 | 137 | 138 => 2,
+                        _ => 1,
+                    };
+                    pipe.input.extend(&replay[cursor..cursor + length]);
+                    cursor += length;
+                    if vm.run(&program, &mut pipe).unwrap() == vm::Stop::Finished {
+                        break;
+                    }
+                    if packets % cadence == 0 {
+                        let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                        renderer.draw(&world, lens, opts, &mut pixels, |_| None);
+                    }
+                    packets += 1;
+                }
+                assert!(pipe.output.ends_with(ending), "{name}");
+                (pipe.output, vm.tape.bytes().to_vec(), vm.tape.pointer())
+            };
+            assert_eq!(run(1), run(7));
+        }
+    }
+}

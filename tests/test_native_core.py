@@ -37,3 +37,23 @@ class NativeCoreTests(unittest.TestCase):
             output, _, _ = play(self.campaign, commands)
             self.assertTrue(output.startswith(b"BFN\x01"))
             self.assertTrue(output.endswith(marker))
+
+    def test_game_feel_jump_and_authoritative_door(self):
+        program = compile_source(generate_native("game-feel"))
+        header, _, _ = play(program, b"")
+        fields = struct.unpack_from("<26H", header, 8)
+        jump = action(64)
+        trajectory = []
+        for elapsed in range(1, 10):
+            _, state, _ = play(program, jump + ticks(1) + jump + ticks(elapsed - 1))
+            trajectory.append(state[fields[6]])
+        self.assertEqual(trajectory, [4, 7, 9, 10, 10, 9, 7, 4, 0])
+        approach = walk(1, 76)
+        _, held, _ = play(program, approach)
+        door = fields[0] + 6 * (7 * 17 + 7)
+        self.assertEqual(held[door], ord("D"))
+        self.assertEqual(held[fields[9]], 1)
+        self.assertEqual(held[fields[16]], 18)
+        _, opened, _ = play(program, approach + action(4) + ticks(1) + walk(1, 24))
+        self.assertEqual(opened[door], 0)
+        self.assertEqual(int.from_bytes(opened[fields[1]:fields[1] + 2], "little") // 16, 8)

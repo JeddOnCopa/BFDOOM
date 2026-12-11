@@ -4,6 +4,7 @@
 
 - Added a read-only BFN tape bridge and a native rectilinear DDA with depth-tested sprites.
 - Kept Brainfuck authoritative for movement, combat and campaign progression.
+- Added Game Feel Lab, a short Native jump and smaller pickups, enemies and door artwork.
 
 ## 0.10.2 — Perspective & Scale preview
 

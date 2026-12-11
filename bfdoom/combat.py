@@ -26,6 +26,7 @@ COMBAT_LEVELS = supply_levels()
 
 class CombatCampaign(ExpansionCampaign):
     action_slots = 7
+    jump_impulse = 7
     weapon_visuals = (*ExpansionCampaign.weapon_visuals, ("M", MELEE_MASK))
     weapon_poses = (*ExpansionCampaign.weapon_poses,
                     (-2, -1, False), (2, 1, False), (-2, -1, False), (0, -2, False))
@@ -58,7 +59,7 @@ class CombatCampaign(ExpansionCampaign):
             bf = self.bf
             with bf.zero(self.air):
                 bf.set(self.air, 1)
-                bf.set(self.velocity, 7)
+                bf.set(self.velocity, self.jump_impulse)
         else:
             super().action(index, fire)
 

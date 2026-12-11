@@ -335,9 +335,9 @@ fn run(args: Args) -> Result<()> {
     let size = args
         .size
         .unwrap_or(if args.native { (320, 200) } else { (240, 150) });
-    let fov = args.fov.unwrap_or(90.0);
+    let mut fov = args.fov.unwrap_or(90.0);
     let rays = args.rays.unwrap_or(size.0);
-    let lens = if args.native {
+    let mut lens = if args.native {
         Some(native::Lens::new(size, rays, fov)?)
     } else {
         None
@@ -427,6 +427,14 @@ fn run(args: Args) -> Result<()> {
                     keycode: Some(Keycode::X),
                     ..
                 } => break 'session,
+                Event::KeyDown {
+                    keycode: Some(key @ (Keycode::F6 | Keycode::F7)),
+                    repeat: false,
+                    ..
+                } if args.native => {
+                    fov = native::step_fov(fov, key == Keycode::F7);
+                    lens = Some(native::Lens::new(size, rays, fov)?);
+                }
                 Event::KeyDown {
                     keycode: Some(Keycode::M),
                     repeat: false,

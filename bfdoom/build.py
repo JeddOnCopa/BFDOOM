@@ -69,7 +69,7 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, help="resolution profile for angular presentation variants")
     parser.add_argument("--world-size", choices=("small", "medium", "large"), help="Beyond 256 technical map")
     parser.add_argument("--visual-mode", choices=("classic", "hybrid"))
-    parser.add_argument("--scenario", choices=("sandbox", "benchmark", "campaign", "boss", "lab"))
+    parser.add_argument("--scenario", choices=("sandbox", "benchmark", "campaign", "boss", "lab", "game-feel"))
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     args = parser.parse_args()
     if args.profile and args.map not in profiled:
@@ -80,6 +80,8 @@ def main():
         parser.error("--visual-mode and --scenario require a visual renderer")
     if args.scenario == "lab" and args.map not in ("perspective-scale", "native-evolution"):
         parser.error("lab is supported by Perspective & Scale and Native Evolution")
+    if args.scenario == "game-feel" and args.map != "native-evolution":
+        parser.error("game-feel requires --map native-evolution")
     if args.map == "native-evolution" and (args.fov is not None or args.visual_mode):
         parser.error("Native FOV and mode are selected by the frontend")
     profile = args.profile or ("medium" if args.map in profiled[1:] else "legacy")

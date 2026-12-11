@@ -16,6 +16,8 @@ jobs:
       SDL_VIDEODRIVER: dummy
       SDL_RENDER_DRIVER: software
       RUSTFLAGS: -C target-feature=+crt-static
+      BFENGINE_NATIVE_FIXTURES: ${{ github.workspace }}/build
+      BFENGINE_VISUAL_FIXTURES: ${{ github.workspace }}/build
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,10 +34,18 @@ jobs:
           python -m unittest discover -q
           python -m bfdoom.build --map native-evolution --scenario lab
           python -m bfdoom.build --map native-evolution --scenario sandbox
+          python -m bfdoom.build --map native-evolution --scenario campaign
+          python -m bfdoom.build --map native-evolution --scenario game-feel
           python -m bfdoom.build --map perspective-scale --scenario lab
+          python -m bfdoom.build --map visual-evolution --scenario campaign
+          python -c 'from pathlib import Path; from bfdoom.combat_routes import MISS_VICTORY; from bfdoom.expansion_routes import DEFEAT; Path("build/victory.input").write_bytes(MISS_VICTORY); Path("build/defeat.input").write_bytes(DEFEAT)'
           cargo +stable test --locked --release --manifest-path bfvm/Cargo.toml --target x86_64-pc-windows-msvc
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc
           cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc
+          font="$(find bfsdl/target/x86_64-pc-windows-msvc/release/deps -name 'libfont8x8-*.rlib' -print -quit)"
+          test -n "$font"
+          rustc +stable --target x86_64-pc-windows-msvc -C target-feature=+crt-static --edition 2021 -O --test --extern "font8x8=$font" tools/visual_benchmark.rs -o build/native-integration.exe
+          ./build/native-integration.exe
       - name: Exercise legacy and Native display paths
         shell: bash
         run: |
@@ -43,6 +53,7 @@ jobs:
           exe=bfsdl/target/x86_64-pc-windows-msvc/release/bfsdl.exe
           "$exe" --hybrid --resolution 320x200 --no-mouse --seconds 5 build/perspective-scale-lab.bf 2>&1 | tee legacy-sdl.txt
           "$exe" --native --resolution 320x200 --fov 90 --no-mouse --capture-frame native-lab.bmp --seconds 5 build/native-evolution-lab.bf 2>&1 | tee native-sdl.txt
+          "$exe" --native --resolution 320x200 --fov 90 --no-mouse --capture-frame game-feel.bmp --seconds 5 build/native-evolution-game-feel.bf 2>&1 | tee game-feel-sdl.txt
           "$exe" --native --resolution 320x200 --fov 90 --no-mouse --seconds 60 build/native-evolution-sandbox.bf 2>&1 | tee native-sdl-60s.txt
       - uses: actions/upload-artifact@v7
         if: always()
@@ -51,4 +62,5 @@ jobs:
           path: |
             *-sdl*.txt
             native-lab.bmp
+            game-feel.bmp
           if-no-files-found: warn

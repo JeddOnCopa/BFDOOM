@@ -1,12 +1,21 @@
 """Emit the authoritative gameplay core and its read-only BFN descriptor."""
 
-from .beyond import BeyondCampaign
+from .beyond import layout
 from .perspective import LAB
 from .visual import SCENARIOS, VisualCampaign
 
 
+GAME_FEEL_LAB = layout(
+    16, 16, (2, 7), ((4, 7, "A"), (5, 7, "K"), (7, 7, "D"), (13, 7, "X"),
+                     (3, 9, "H"), (12, 10, "C")),
+    (("E", 10, 7),),
+    ((7, 1, 7, 6), (7, 8, 7, 10), (3, 4, 5, 4), (9, 5, 10, 5), (7, 12, 7, 14)),
+)
+
+
 class NativeCampaign(VisualCampaign):
     project_aim = False
+    jump_impulse = 4
 
     def allocate_grid(self):
         self.tick_stamp = self.bf.cells(2)
@@ -40,7 +49,8 @@ class NativeCampaign(VisualCampaign):
 
 
 def generate_native(scenario="lab"):
-    game = NativeCampaign((LAB,) if scenario == "lab" else SCENARIOS[scenario])
+    levels = (LAB,) if scenario == "lab" else (GAME_FEEL_LAB,) if scenario == "game-feel" else SCENARIOS[scenario]
+    game = NativeCampaign(levels)
     game.bf.literal(game.descriptor())
     game.packet_loop()
     return game.bf.source()

@@ -256,5 +256,75 @@
     "total_median_ns": 1042150,
     "total_p95_ns": 1319600,
     "total_max_ns": 6559500
+  },
+  "p0b_artifacts": {
+    "native-evolution-lab.bf": {
+      "bytes": 10509223,
+      "sha256": "68dc52e6f061fd106645cd1b60f6bdd138ec61f011147575736cff0cea4e7921"
+    },
+    "native-evolution-sandbox.bf": {
+      "bytes": 10440468,
+      "sha256": "3564300ec7375e0623d70319d519c0158c422334ed2656c7360b690454fbc9ff"
+    },
+    "native-evolution-campaign.bf": {
+      "bytes": 10499827,
+      "sha256": "47003ace8570fadaa76cfcc435cb726ac0465176ee7727bf06472235d357e18b"
+    },
+    "native-evolution-game-feel.bf": {
+      "bytes": 10378469,
+      "sha256": "234faf8ca363f3d65fa26a9eac687d40370892a9bd37b2ceeaddf1473a0a1319"
+    }
+  },
+  "p0b_native_lab_320": {
+    "frames": 150,
+    "compile_ns": 52010200,
+    "source_bytes": 10509223,
+    "retained_vm_bytes": 36732896,
+    "payload_bytes": 0,
+    "simulation_median_ns": 10200,
+    "simulation_p95_ns": 30800,
+    "simulation_max_ns": 49200,
+    "descriptor_bytes": 108,
+    "rays": 320,
+    "elapsed_ms": 60,
+    "late_deadlines": 0,
+    "native_snapshot_median_ns": 2600,
+    "native_snapshot_p95_ns": 3300,
+    "native_snapshot_max_ns": 7300,
+    "native_dda_median_ns": 13500,
+    "native_dda_p95_ns": 18000,
+    "native_dda_max_ns": 33700,
+    "raster_median_ns": 348250,
+    "raster_p95_ns": 412000,
+    "raster_max_ns": 926900,
+    "total_median_ns": 377150,
+    "total_p95_ns": 450100,
+    "total_max_ns": 953500
+  },
+  "p0b_game_feel_320": {
+    "frames": 120,
+    "compile_ns": 50430000,
+    "source_bytes": 10378469,
+    "retained_vm_bytes": 36730160,
+    "payload_bytes": 0,
+    "simulation_median_ns": 9400,
+    "simulation_p95_ns": 19100,
+    "simulation_max_ns": 34900,
+    "descriptor_bytes": 108,
+    "rays": 320,
+    "elapsed_ms": 63,
+    "late_deadlines": 0,
+    "native_snapshot_median_ns": 800,
+    "native_snapshot_p95_ns": 1100,
+    "native_snapshot_max_ns": 1900,
+    "native_dda_median_ns": 9900,
+    "native_dda_p95_ns": 11400,
+    "native_dda_max_ns": 16600,
+    "raster_median_ns": 487400,
+    "raster_p95_ns": 550700,
+    "raster_max_ns": 841200,
+    "total_median_ns": 507750,
+    "total_p95_ns": 573700,
+    "total_max_ns": 883100
   }
 }

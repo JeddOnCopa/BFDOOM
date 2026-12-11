@@ -8,6 +8,24 @@ use crate::{
 use std::time::{Duration, Instant};
 
 const NEAR: f64 = 0.125;
+const WALL_HEIGHT: f64 = 1.23;
+const DOOR_HEIGHT: f64 = 0.94;
+
+pub fn step_fov(current: f64, wider: bool) -> f64 {
+    const PRESETS: [f64; 4] = [75.0, 90.0, 100.0, 110.0];
+    if wider {
+        PRESETS
+            .into_iter()
+            .find(|value| *value > current)
+            .unwrap_or(current)
+    } else {
+        PRESETS
+            .into_iter()
+            .rev()
+            .find(|value| *value < current)
+            .unwrap_or(current)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Lens {
@@ -191,7 +209,11 @@ impl Renderer {
             };
             self.depths[ray] = hit.depth;
             let depth = hit.depth.max(NEAR);
-            let top_height = if hit.material == b'#' { 1.5 } else { 1.2 };
+            let top_height = match hit.material {
+                b'#' => WALL_HEIGHT,
+                b'D' => DOOR_HEIGHT,
+                _ => 1.2,
+            };
             let top = horizon + (eye - top_height) * lens.focal / depth;
             let bottom = horizon + eye * lens.focal / depth;
             let cols =
@@ -287,10 +309,10 @@ impl Renderer {
     ) {
         let width = lens.size.0;
         let (height, wide, material) = match sprite.material {
-            b'Z' => (1.50, 0.8, b'C'),
-            b'E' | b'S' | b'T' => (0.95, 0.55, b'S'),
-            b'C' => (0.3, 0.34, b'A'),
-            material => (0.3, 0.34, material),
+            b'Z' => (1.24, 0.68, b'C'),
+            b'E' | b'S' | b'T' => (0.78, 0.42, b'S'),
+            b'C' => (0.135, 0.19, b'A'),
+            material => (0.135, 0.19, material),
         };
         let scale = lens.focal / sprite.depth;
         let center = width as f64 / 2.0 + sprite.side * scale;
@@ -428,5 +450,29 @@ mod tests {
         assert_eq!(pixels, first);
         assert_eq!(tape, original);
         assert!(Lens::new((320, 200), 321, 90.0).is_err());
+        assert_eq!(step_fov(90.0, true), 100.0);
+        assert_eq!(step_fov(90.0, false), 75.0);
+        assert_eq!(step_fov(110.0, true), 110.0);
+    }
+
+    #[test]
+    fn solid_depth_occludes_a_farther_sprite() {
+        let lens = Lens::new((320, 200), 160, 90.0).unwrap();
+        let mut renderer = Renderer {
+            depths: vec![2.0; 160],
+            ..Renderer::default()
+        };
+        let mut pixels = vec![0; 320 * 200 * 3];
+        let enemy = Sprite {
+            depth: 3.0,
+            side: 0.0,
+            material: b'E',
+            phase: 0,
+        };
+        renderer.sprite(enemy, lens, 94.0, 0.75, 188, &mut pixels, false);
+        assert!(pixels.iter().all(|&value| value == 0));
+        renderer.depths.fill(4.0);
+        renderer.sprite(enemy, lens, 94.0, 0.75, 188, &mut pixels, false);
+        assert!(pixels.iter().any(|&value| value != 0));
     }
 }
