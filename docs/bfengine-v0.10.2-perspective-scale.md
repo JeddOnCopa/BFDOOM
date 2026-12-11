@@ -43,3 +43,28 @@ Se aprobaron las seis pruebas nuevas, incluidas victoria y derrota de la campañ
 `tools/measure_perspective.py` compara la misma posición, orientación y mapa con Visual Evolution y los cinco FOV, usando el frontend MSVC existente a 320 × 200. `.github/workflows/perspective-scale.yml` deja preparada la validación en un runner autorizado. No se publicó la rama ni se fusionó con main.
 
 Checkpoints de auditoría `f89c4f9`, FOV `f196268` y escala `c932ba3`. El perfil de densidad permanece en 33 rayos por prioridad P0.
+
+## Resultados comparables a 320 × 200
+
+Se usó el binario Windows x64 MSVC de `7205696`, SHA-256 `f34f1a37702083e9afb3d15589568c51c7bf7a750618af16c7374279b1baf713`. Capturas y mediciones se hicieron con SDL dummy/software. Todos los perfiles usan Perspective Lab, la misma posición y orientación iniciales, la misma carga ociosa y ventanas de cinco segundos. En FOV 90 la tabla usa la mediana de cinco ejecuciones.
+
+| FOV | Tomas | FPS | P95 fotograma | P95 DDA y proyección BF | P95 composición | P95 subida | P95 presentación |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 75° | 1 | 29,99 | 32,39 ms | 27,48 ms | 1,04 ms | 0,50 ms | 2,73 ms |
+| 90° | 5 | 29,98 | 33,68 ms | 28,78 ms | 1,07 ms | 0,51 ms | 2,80 ms |
+| 100° | 1 | 29,98 | 34,65 ms | 30,08 ms | 1,06 ms | 0,51 ms | 2,74 ms |
+
+Todas las tomas cortas terminaron con cero pulsos descartados. FOV 90 produjo entre 33,17 y 43,97 ms de P95 total. La escena de 32 × 32 usa 2463 bytes por fotograma y conserva 223728000 bytes en la VM en FOV 90. Los tiempos de simulación, serialización y decodificación fueron inferiores a 0,053, 0,467 y 0,015 ms P95 respectivamente, como medianas de las cinco tomas. La CLI separa el tiempo hasta el primer byte de la serialización. DDA y proyección siguen medidos juntos.
+
+La proyección domina el coste. Los perfiles mantienen aproximadamente 30 FPS de media en las tomas cortas, con variación por encima de 33,33 ms y por encima del objetivo de 25 ms P95. FOV 90 se conserva para revisión física y 75 sirve como alternativa inicial. La toma ociosa del Lab finalizó por derrota tras 33,007 s activos. Esta duración se registra separadamente de la sesión sostenida en Sandbox.
+
+Las comparativas de ambos renderizadores y los cinco FOV se guardaron como BMP de SDL y PNG en `build/perspective-scale-captures/`. En el mismo encuadre, el pickup que ocupaba el centro del campo visual en Visual Evolution queda anclado cerca del suelo en Perspective & Scale. El arma y el HUD conservan sus dimensiones.
+
+| Artefacto reproducible | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `perspective-scale-classic.bf` | 32922497 | `40affb6bcf7cc0ee70722253157b732465642b9b077c97e45c4ff281f5bae96b` |
+| `perspective-scale-hybrid.bf` | 65252807 | `42ae5ad29b0dc57faf9c6ed5c19932932b1dee3ef7aefd73ef8070016cd10314` |
+| `perspective-scale-hybrid-campaign.bf` | 65257248 | `60ebb62192799bf7b09c4da60c6dabf34947753f1f362834ba3dca4514ec8b74` |
+| `perspective-scale-lab.bf` | 65395692 | `dfc43ff2b7840d8ace6688d885e2e7fe1d794cd39130e5fcc7fec62722972b97` |
+
+Los cuatro se regeneraron byte por byte y contienen solo las ocho instrucciones estándar. Se verificaron también los seis hashes históricos, Beyond 256 medium y la campaña de Visual Evolution.

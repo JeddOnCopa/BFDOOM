@@ -85,7 +85,10 @@ def main():
                 result["profiles"][str(fov)]["runs"].append(run(exe, path, 5))
         print(f"FOV {fov}: capture and requested samples complete", flush=True)
     if args.sustained:
-        result["sustained_90"] = run(exe, output / "perspective-scale-lab.bf", 60)
+        # The Lab's active enemies can end an unattended run early.
+        sandbox = output / "perspective-scale-hybrid.bf"
+        result["sustained_artifact"] = build(sandbox, generate_perspective)
+        result["sustained_90_sandbox"] = run(exe, sandbox, 60)
     (output / "perspective-scale-sdl.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
