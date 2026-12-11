@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 — Visual Evolution preview
+
+- Added the BFG v1 display protocol, pixel materials, compact HUD and toggleable fixed-size minimap.
+- Added bounded vertical mouse look and firearm elevation checks in Brainfuck, using the original horizontal DDA.
+- Added independent Classic and Hybrid launch modes, technical scenarios, and the original three-level campaign in Hybrid.
+
 ## 0.10.0 — Beyond 256 preview
 
 - Added rectangular, segmented map addressing and wider subcell coordinates and DDA distances.

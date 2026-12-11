@@ -1,0 +1,139 @@
+{
+  "environment": "Windows-11-10.0.26300-SP0",
+  "host": "native Rust VM and production CPU rasterizer, no SDL presentation",
+  "ray_count": 33,
+  "samples": {
+    "classic": {
+      "frames": 150,
+      "compile_ns": 271608600,
+      "source_bytes": 33065833,
+      "retained_vm_bytes": 111353024,
+      "payload_bytes": 2312,
+      "simulation_median_ns": 23800,
+      "simulation_p95_ns": 46200,
+      "simulation_max_ns": 99600,
+      "render_and_protocol_median_ns": 16468900,
+      "render_and_protocol_p95_ns": 33286300,
+      "render_and_protocol_max_ns": 39815100,
+      "brainfuck_projection_median_ns": 15156400,
+      "brainfuck_projection_p95_ns": 31204300,
+      "brainfuck_projection_max_ns": 37563100,
+      "brainfuck_protocol_median_ns": 1245700,
+      "brainfuck_protocol_p95_ns": 2304100,
+      "brainfuck_protocol_max_ns": 3999600,
+      "total_median_ns": 16494250,
+      "total_p95_ns": 33326500,
+      "total_max_ns": 39855300
+    },
+    "160": {
+      "frames": 150,
+      "compile_ns": 147524300,
+      "source_bytes": 35183931,
+      "retained_vm_bytes": 107079648,
+      "payload_bytes": 2463,
+      "simulation_median_ns": 20700,
+      "simulation_p95_ns": 38300,
+      "simulation_max_ns": 50500,
+      "render_and_protocol_median_ns": 15179750,
+      "render_and_protocol_p95_ns": 16951000,
+      "render_and_protocol_max_ns": 49441200,
+      "brainfuck_projection_median_ns": 14922100,
+      "brainfuck_projection_p95_ns": 16684100,
+      "brainfuck_projection_max_ns": 49081700,
+      "brainfuck_protocol_median_ns": 213950,
+      "brainfuck_protocol_p95_ns": 324400,
+      "brainfuck_protocol_max_ns": 387300,
+      "decode_median_ns": 7100,
+      "decode_p95_ns": 8800,
+      "decode_max_ns": 15300,
+      "raster_median_ns": 115500,
+      "raster_p95_ns": 153000,
+      "raster_max_ns": 221300,
+      "total_median_ns": 15326800,
+      "total_p95_ns": 17128800,
+      "total_max_ns": 49694200
+    },
+    "240": {
+      "frames": 150,
+      "compile_ns": 155621400,
+      "source_bytes": 35183931,
+      "retained_vm_bytes": 107079648,
+      "payload_bytes": 2463,
+      "simulation_median_ns": 23650,
+      "simulation_p95_ns": 44000,
+      "simulation_max_ns": 88900,
+      "render_and_protocol_median_ns": 17054050,
+      "render_and_protocol_p95_ns": 25464700,
+      "render_and_protocol_max_ns": 37520200,
+      "brainfuck_projection_median_ns": 16779550,
+      "brainfuck_projection_p95_ns": 25203100,
+      "brainfuck_projection_max_ns": 37158100,
+      "brainfuck_protocol_median_ns": 261450,
+      "brainfuck_protocol_p95_ns": 410600,
+      "brainfuck_protocol_max_ns": 1115600,
+      "decode_median_ns": 8000,
+      "decode_p95_ns": 13700,
+      "decode_max_ns": 279500,
+      "raster_median_ns": 283450,
+      "raster_p95_ns": 477300,
+      "raster_max_ns": 780200,
+      "total_median_ns": 17377850,
+      "total_p95_ns": 25780200,
+      "total_max_ns": 38353700
+    },
+    "320": {
+      "frames": 150,
+      "compile_ns": 171136800,
+      "source_bytes": 35183931,
+      "retained_vm_bytes": 107079648,
+      "payload_bytes": 2463,
+      "simulation_median_ns": 20800,
+      "simulation_p95_ns": 37200,
+      "simulation_max_ns": 80300,
+      "render_and_protocol_median_ns": 15090450,
+      "render_and_protocol_p95_ns": 17400900,
+      "render_and_protocol_max_ns": 23257100,
+      "brainfuck_projection_median_ns": 14850900,
+      "brainfuck_projection_p95_ns": 17175800,
+      "brainfuck_projection_max_ns": 22922800,
+      "brainfuck_protocol_median_ns": 213350,
+      "brainfuck_protocol_p95_ns": 330300,
+      "brainfuck_protocol_max_ns": 388400,
+      "decode_median_ns": 7000,
+      "decode_p95_ns": 10100,
+      "decode_max_ns": 19600,
+      "raster_median_ns": 452650,
+      "raster_p95_ns": 574200,
+      "raster_max_ns": 855200,
+      "total_median_ns": 15581400,
+      "total_p95_ns": 18013600,
+      "total_max_ns": 24152500
+    }
+  },
+  "artifacts": {
+    "visual-evolution-classic.bf": {
+      "bytes": 32922497,
+      "sha256": "40affb6bcf7cc0ee70722253157b732465642b9b077c97e45c4ff281f5bae96b"
+    },
+    "visual-evolution-classic-benchmark.bf": {
+      "bytes": 33065833,
+      "sha256": "94b27e3d9fd712b96b109da9fd26959b9e34282ec6d86c59e17e3ba92d9294b4"
+    },
+    "visual-evolution-hybrid.bf": {
+      "bytes": 35041931,
+      "sha256": "b7c46af5a7a16bcd45352c0f3d122bf9a3fea45d542f64e121dc6aae648e66bd"
+    },
+    "visual-evolution-hybrid-benchmark.bf": {
+      "bytes": 35183931,
+      "sha256": "1d07b38c02246feaf4d41380dae8a3fc19c8d5e2aa9619174853de717b086758"
+    },
+    "visual-evolution-hybrid-boss.bf": {
+      "bytes": 34925352,
+      "sha256": "6fb3623fff9dcc868a96a62b41f81183e92c4eeb578fd44a3e1f538ffb2c68c8"
+    },
+    "visual-evolution-hybrid-campaign.bf": {
+      "bytes": 35044980,
+      "sha256": "ebc731d21ef5c6873371a68386eff45be71f0a79af7bc9182547cf51cfdea9a4"
+    }
+  }
+}

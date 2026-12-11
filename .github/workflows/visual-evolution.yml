@@ -1,0 +1,49 @@
+name: Visual Evolution native validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [validation/bfengine-v0.10.1]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_RENDER_DRIVER: software
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Build and test SDL3
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt
+          cargo +stable fmt --manifest-path bfsdl/Cargo.toml --check
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc 2>&1 | tee visual-rust-tests.txt
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Run identical scenes at each presentation resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m bfdoom.build --map visual-evolution --scenario benchmark
+          python -m bfdoom.build --map visual-evolution --visual-mode classic --scenario benchmark
+          exe=bfsdl/target/x86_64-pc-windows-msvc/release/bfsdl.exe
+          "$exe" --combat-input --no-mouse --seconds 5 build/visual-evolution-classic-benchmark.bf 2>&1 | tee visual-classic.txt
+          for size in 160x100 240x150 320x200; do
+            "$exe" --hybrid --no-mouse --resolution "$size" --seconds 5 build/visual-evolution-hybrid-benchmark.bf 2>&1 | tee "visual-$size.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visual-evolution-native-evidence
+          path: visual-*.txt
+          if-no-files-found: warn

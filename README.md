@@ -1,6 +1,6 @@
 # BFDOOM
 
-[![Version v0.5.1](https://img.shields.io/badge/version-v0.5.1-blue)](CHANGELOG.md)
+[![Preview v0.10.1](https://img.shields.io/badge/preview-v0.10.1-blue)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](#play)
 
@@ -13,6 +13,8 @@
 BFDOOM is an independent first-person ASCII game inspired by DOOM (1993). It is not affiliated with id Software. The playable [doom.bf](doom.bf) program contains only the eight Brainfuck instructions. Movement, collisions, integer raycasting, enemy turns, combat, the HUD, and the win and loss conditions all run on the Brainfuck tape.
 
 ## SDL3 real-time play
+
+The [Visual Evolution preview](docs/bfengine-v0.10.1-visual-evolution.md) adds a hybrid pixel renderer and vertical aim. Brainfuck owns simulation, raycasting, projection, visibility and hit testing. The new SDL3 frontend decodes the projected frame and composes its pixel materials. Classic ASCII remains available. The preview requires a frontend rebuilt from this revision.
 
 The [Beyond 256 preview](docs/bfengine-v0.10.0-beyond-256.md) adds technical maps with segmented coordinates. Generate the 32 × 32 Extended Arena with `python -m bfdoom.build --map beyond-256 --world-size medium`. Run `bfsdl.exe --combat-input build/beyond-256-medium.bf` with the Combat & Momentum frontend. The raycasting view is 33 × 21.
 
