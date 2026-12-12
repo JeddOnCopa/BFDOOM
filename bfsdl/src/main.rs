@@ -33,6 +33,7 @@ struct Args {
     source: Option<PathBuf>,
     bindings: Option<PathBuf>,
     extended_knife: bool,
+    layered_viewmodel: bool,
     mouse_off: bool,
     combat_input: bool,
     monochrome: bool,
@@ -58,12 +59,13 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--layered-viewmodel] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--bindings") => {
                 args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
             }
+            Some("--layered-viewmodel") => args.layered_viewmodel = true,
             Some("--extended-knife") => args.extended_knife = true,
             Some("--no-mouse") => args.mouse_off = true,
             Some("--combat-input") => args.combat_input = true,
@@ -756,6 +758,7 @@ fn run(args: Args) -> Result<()> {
                             vibration: args.weapon_vibration.unwrap_or(0.40),
                             ads: spatial_actors.ads_visual,
                             rifle_recoil: spatial_actors.rifle_recoil(),
+                            layered_viewmodel: args.layered_viewmodel,
                         }),
                         enemies: if spatial_actors.active() {
                             spatial_actors.positions(&world)

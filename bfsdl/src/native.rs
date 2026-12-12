@@ -175,6 +175,7 @@ impl EnemyPose {
 #[derive(Default)]
 pub struct Renderer {
     viewmodel_time: Duration,
+    weapon_depth: Vec<f32>,
     actor_raster_time: Duration,
     depths: Vec<f64>,
     hits: Vec<Option<Hit>>,
@@ -434,6 +435,7 @@ pub struct WeaponPose {
     pub vibration: f64,
     pub ads: f64,
     pub rifle_recoil: f64,
+    pub layered_viewmodel: bool,
 }
 
 pub struct RenderPose {
@@ -466,12 +468,13 @@ impl Renderer {
         self.actor_raster_time
     }
 
-    pub fn buffer_capacities(&self) -> [usize; 4] {
+    pub fn buffer_capacities(&self) -> [usize; 5] {
         [
             self.depths.capacity(),
             self.hits.capacity(),
             self.sprites.capacity(),
             self.map.capacity(),
+            self.weapon_depth.capacity(),
         ]
     }
 
@@ -656,7 +659,15 @@ impl Renderer {
         }
         let viewmodel_started = Instant::now();
         if let Some(pose) = kinetic_weapon {
-            kinetic_viewmodel(world, width, view, rgb, pose, options.effects);
+            kinetic_viewmodel(
+                world,
+                width,
+                view,
+                rgb,
+                &mut self.weapon_depth,
+                pose,
+                options.effects,
+            );
         } else {
             weapon(world, width, view, rgb, options.effects);
         }
@@ -804,6 +815,7 @@ fn kinetic_viewmodel(
     width: usize,
     view: usize,
     rgb: &mut [u8],
+    weapon_depth: &mut Vec<f32>,
     WeaponPose {
         sprint,
         sliding,
@@ -811,6 +823,7 @@ fn kinetic_viewmodel(
         vibration,
         ads,
         rifle_recoil,
+        layered_viewmodel,
     }: WeaponPose,
     effects: bool,
 ) {
@@ -840,8 +853,37 @@ fn kinetic_viewmodel(
     };
     let (sway_x, sway_y) = if effects { sway } else { (0.0, 0.0) };
     let ring = weapon_vibration(world.tick, shot, vibration);
+    if world.precise_vertical && slot == 0 && !layered_viewmodel {
+        let vertical = f64::from(world.vertical_velocity) / 24.0;
+        let stance = (192.0 - f64::from(world.spatial_eye() - world.vertical_position)) / 192.0;
+        crate::viewmodel::volume::draw(
+            rgb,
+            width,
+            view,
+            weapon_depth,
+            crate::viewmodel::volume::Pose {
+                ads: ads as f32,
+                sprint: sprint as f32,
+                sliding,
+                recoil: shot as f32,
+                shake: (ring * 0.012) as f32,
+                reload: world.hud[5],
+                switching: world.switching,
+                motion: [
+                    (sway_x * 0.009 + bob * 0.012) as f32,
+                    (sway_y * 0.009 + vertical * 0.02 + stance * 0.08) as f32,
+                ],
+            },
+        );
+        return;
+    }
+    let knife_guard = world.precise_vertical && slot == 2 && world.hud[3] != 0;
     let tilt = if slot == 2 {
-        -0.35
+        if knife_guard {
+            -0.12
+        } else {
+            -0.35
+        }
     } else if sliding {
         0.63
     } else {
@@ -878,7 +920,13 @@ fn kinetic_viewmodel(
     let center = width as f64 * (0.50 + sprint * 0.20 + swing * 0.14)
         + grip * f64::from(scale)
         + lateral_motion;
-    let lift = if slot == 1 { 5.0 } else { 3.0 };
+    let lift = if knife_guard {
+        7.0
+    } else if slot == 1 {
+        5.0
+    } else {
+        3.0
+    };
     let reload_ticks = match slot {
         1 => 60.0,
         3 => 54.0,
@@ -901,7 +949,16 @@ fn kinetic_viewmodel(
         let (u, v) = perspective.map_or((f64::from(u), f64::from(v)), |projection| {
             projection.point(u, v)
         });
-        let (u, v) = (u * f64::from(scale), v * f64::from(scale));
+        let size = if world.precise_vertical && slot == 2 {
+            if knife_guard {
+                1.31
+            } else {
+                1.22
+            }
+        } else {
+            1.0
+        };
+        let (u, v) = (u * f64::from(scale) * size, v * f64::from(scale) * size);
         (
             (center + u * cos - v * sin).round() as i32,
             (bottom + u * sin + v * cos).round() as i32,

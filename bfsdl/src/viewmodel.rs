@@ -479,3 +479,282 @@ mod tests {
         }
     }
 }
+
+/// CPU rasterizador del viewmodel experimental. Coordenadas: X derecha,
+/// Y abajo, Z delante del ojo. La profundidad es independiente del mundo.
+pub mod volume {
+    type Point = [f32; 3];
+
+    #[derive(Clone, Copy)]
+    struct BoxPart {
+        center: Point,
+        half: Point,
+        color: [u8; 3],
+    }
+
+    const fn part(center: Point, half: Point, color: [u8; 3]) -> BoxPart {
+        BoxPart {
+            center,
+            half,
+            color,
+        }
+    }
+
+    const FRAME: [BoxPart; 6] = [
+        part([0.0, 0.125, 1.69], [0.125, 0.074, 0.52], [75, 89, 95]),
+        part([0.0, 0.063, 1.78], [0.112, 0.045, 0.54], [108, 128, 136]),
+        part([0.0, 0.092, 2.33], [0.09, 0.058, 0.025], [64, 76, 83]),
+        part([0.0, 0.252, 1.29], [0.098, 0.145, 0.131], [104, 69, 52]),
+        part([0.0, 0.010, 2.18], [0.018, 0.012, 0.045], [185, 214, 167]),
+        part([0.0, 0.010, 1.29], [0.10, 0.012, 0.036], [42, 54, 61]),
+    ];
+    const HANDS: [BoxPart; 4] = [
+        part([0.080, 0.298, 1.23], [0.111, 0.093, 0.17], [56, 60, 65]),
+        part([0.20, 0.449, 0.97], [0.138, 0.134, 0.22], [34, 79, 75]),
+        part([-0.100, 0.300, 1.48], [0.101, 0.092, 0.19], [46, 53, 59]),
+        part([-0.26, 0.467, 1.09], [0.128, 0.138, 0.29], [29, 62, 66]),
+    ];
+
+    pub struct Pose {
+        pub ads: f32,
+        pub sprint: f32,
+        pub sliding: bool,
+        pub recoil: f32,
+        pub shake: f32,
+        pub reload: u8,
+        pub switching: u8,
+        pub motion: [f32; 2],
+    }
+
+    #[derive(Clone, Copy)]
+    struct Transform {
+        shift: Point,
+        yaw: f32,
+        roll: f32,
+    }
+
+    impl Transform {
+        fn apply(self, [x, y, z]: Point) -> Point {
+            let (ys, yc) = self.yaw.sin_cos();
+            let (rs, rc) = self.roll.sin_cos();
+            let rx = x * rc - y * rs;
+            let ry = x * rs + y * rc;
+            let relative = z - 1.3;
+            [
+                rx * yc + relative * ys + self.shift[0],
+                ry + self.shift[1],
+                1.3 + relative * yc - rx * ys + self.shift[2],
+            ]
+        }
+    }
+
+    fn root(pose: &Pose) -> Transform {
+        let hip = 1.0 - pose.ads;
+        let reload = (std::f32::consts::PI * f32::from(pose.reload) / 45.0).sin();
+        let switching = (std::f32::consts::PI * f32::from(pose.switching) / 15.0).sin();
+        Transform {
+            shift: [
+                hip * (0.36 + 0.19 * pose.sprint + pose.motion[0]) + pose.shake,
+                hip * (0.16 + pose.motion[1]) + 0.21 * reload + 0.27 * switching
+                    - pose.recoil * 0.04,
+                -pose.recoil * 0.07,
+            ],
+            yaw: hip * (-0.18 - 0.19 * pose.sprint),
+            roll: if pose.sliding {
+                0.35
+            } else {
+                -0.42 * pose.sprint
+            } + reload * 0.20,
+        }
+    }
+
+    const FACES: [[usize; 4]; 6] = [
+        [0, 1, 3, 2],
+        [4, 6, 7, 5],
+        [0, 4, 5, 1],
+        [2, 3, 7, 6],
+        [0, 2, 6, 4],
+        [1, 5, 7, 3],
+    ];
+    const SHADE: [f32; 6] = [0.80, 0.63, 1.12, 0.58, 0.71, 0.94];
+
+    fn project(point: Point, size: (usize, usize), focal: f32) -> Point {
+        let inverse = point[2].recip();
+        [
+            size.0 as f32 * 0.5 + point[0] * focal * inverse,
+            size.1 as f32 * 0.5 + point[1] * focal * inverse,
+            inverse,
+        ]
+    }
+
+    fn edge(a: Point, b: Point, x: f32, y: f32) -> f32 {
+        (x - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0])
+    }
+
+    struct Raster<'a, F> {
+        size: (usize, usize),
+        depth: &'a mut [f32],
+        pixel: F,
+    }
+
+    impl<F: FnMut(usize, usize, [u8; 3])> Raster<'_, F> {
+        fn triangle(&mut self, [a, b, c]: [Point; 3], color: [u8; 3]) {
+            let area = edge(a, b, c[0], c[1]);
+            if area.abs() < 0.001 {
+                return;
+            }
+            let extent = |axis: usize, limit: usize| {
+                let low = a[axis]
+                    .min(b[axis])
+                    .min(c[axis])
+                    .floor()
+                    .clamp(0.0, limit as f32);
+                let high = a[axis]
+                    .max(b[axis])
+                    .max(c[axis])
+                    .ceil()
+                    .clamp(0.0, limit as f32);
+                low as usize..high as usize
+            };
+            let xs = extent(0, self.size.0);
+            for y in extent(1, self.size.1) {
+                for x in xs.clone() {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w = [
+                        edge(b, c, px, py) / area,
+                        edge(c, a, px, py) / area,
+                        edge(a, b, px, py) / area,
+                    ];
+                    if w.iter().any(|&value| value < 0.0) {
+                        continue;
+                    }
+                    let inverse = w[0] * a[2] + w[1] * b[2] + w[2] * c[2];
+                    let index = y * self.size.0 + x;
+                    if inverse > self.depth[index] {
+                        self.depth[index] = inverse;
+                        let texel = ((w[1] * 8.0) as u8 ^ (w[2] * 8.0) as u8) & 1;
+                        (self.pixel)(x, y, color.map(|channel| channel.saturating_sub(texel * 5)));
+                    }
+                }
+            }
+        }
+
+        fn mesh(&mut self, part: BoxPart, root: Transform, light: f32) {
+            let focal = self.size.1 as f32 * 0.84;
+            let vertices: [Point; 8] = std::array::from_fn(|index| {
+                root.apply(std::array::from_fn(|axis| {
+                    part.center[axis]
+                        + part.half[axis] * if index & (1 << axis) == 0 { -1.0 } else { 1.0 }
+                }))
+            });
+            if vertices.iter().any(|point| point[2] <= 0.15) {
+                return;
+            }
+            let vertices = vertices.map(|point| project(point, self.size, focal));
+            for (face, shade) in FACES.into_iter().zip(SHADE) {
+                let [a, b, c, d] = face.map(|index| vertices[index]);
+                let tint = part
+                    .color
+                    .map(|c| (f32::from(c) * shade + light).min(255.0) as u8);
+                self.triangle([a, b, c], tint);
+                self.triangle([a, c, d], tint);
+            }
+        }
+    }
+
+    pub fn draw(
+        rgb: &mut [u8],
+        width: usize,
+        view_height: usize,
+        depth: &mut Vec<f32>,
+        pose: Pose,
+    ) {
+        let step = (width / 160).max(1);
+        let size = (width.div_ceil(step), view_height.div_ceil(step));
+        depth.resize(size.0 * size.1, 0.0);
+        depth.fill(0.0);
+        let pixel = |x: usize, y: usize, color: [u8; 3]| {
+            for py in y * step..((y + 1) * step).min(view_height) {
+                for px in x * step..((x + 1) * step).min(width) {
+                    let offset = (py * width + px) * 3;
+                    rgb[offset..offset + 3].copy_from_slice(&color);
+                }
+            }
+        };
+        let mut raster = Raster { size, depth, pixel };
+        let transform = root(&pose);
+        let light = pose.recoil * 48.0;
+        for (index, mut hand) in HANDS.into_iter().enumerate() {
+            if index >= 2 && (pose.sprint > 0.65 || pose.sliding) {
+                continue;
+            }
+            if index >= 2 && pose.reload != 0 {
+                hand.center[1] += 0.1;
+            }
+            raster.mesh(hand, transform, light * 0.55);
+        }
+        for (index, mut gun) in FRAME.into_iter().enumerate() {
+            if index == 1 {
+                gun.center[2] -= pose.recoil * 0.10;
+            }
+            raster.mesh(gun, transform, light);
+        }
+        if (7..=36).contains(&pose.reload) {
+            let phase = f32::from(36 - pose.reload) / 29.0;
+            let magazine = part(
+                [0.24 - phase * 0.18, 0.49 - phase * 0.20, 1.34],
+                [0.057, 0.113, 0.064],
+                [64, 72, 78],
+            );
+            raster.mesh(magazine, transform, 0.0);
+        }
+        if pose.recoil > 0.50 {
+            let flash = part([0.0, 0.085, 2.43], [0.15, 0.105, 0.04], [253, 165, 56]);
+            raster.mesh(flash, transform, 45.0);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn ads_sight_axis_stays_centered_at_all_viewport_sizes() {
+            let transform = root(&Pose {
+                ads: 1.0,
+                sprint: 0.0,
+                sliding: false,
+                recoil: 0.0,
+                shake: 0.0,
+                reload: 0,
+                switching: 0,
+                motion: [0.1, 0.2],
+            });
+            let sight = transform.apply([0.0, 0.0, 2.18]);
+            for size in [(160, 94), (160, 87), (160, 88)] {
+                let [x, y, _] = project(sight, size, size.1 as f32 * 0.84);
+                assert_eq!((x, y), (size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+            }
+        }
+
+        #[test]
+        fn near_triangle_occludes_far_triangle() {
+            let mut depth = [0.0; 16];
+            let mut color = [[0; 3]; 16];
+            let mut raster = Raster {
+                size: (4, 4),
+                depth: &mut depth,
+                pixel: |x: usize, y: usize, value| color[y * 4 + x] = value,
+            };
+            raster.triangle(
+                [[0.0, 0.0, 0.8], [4.0, 0.0, 0.8], [0.0, 4.0, 0.8]],
+                [100, 0, 0],
+            );
+            raster.triangle(
+                [[0.0, 0.0, 0.3], [4.0, 0.0, 0.3], [0.0, 4.0, 0.3]],
+                [0, 100, 0],
+            );
+            assert!(color[5][0] > 0 && color[5][1] == 0);
+        }
+    }
+}

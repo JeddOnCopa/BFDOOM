@@ -223,6 +223,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut late = 0;
     let mut frame_start_delay = Vec::new();
     let show_hitboxes = std::env::var_os("BFENGINE_BENCH_HITBOXES").is_some();
+    let layered_viewmodel = std::env::var_os("BFENGINE_BENCH_LAYERED").is_some();
     for frame in 0..count {
         if paced {
             let deadline = start + period * frame as u32;
@@ -284,6 +285,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ads: spatial_actors.ads_visual,
                             rifle_recoil: spatial_actors.rifle_recoil(),
                             vibration: 0.40,
+                            layered_viewmodel,
                             ..native::WeaponPose::default()
                         }),
                         enemies: spatial_actors.positions(&world),
