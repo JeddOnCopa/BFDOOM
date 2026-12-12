@@ -109,9 +109,120 @@ impl Screen {
     }
 }
 
+/// The presentation adapter renders this ordered list and passes row hits back
+/// to Navigation. Disabled and hidden screens expose no selectable rows.
+pub fn entries(screen: Screen) -> &'static [(&'static str, Action)] {
+    use Action as A;
+    use Departure as D;
+    use Screen as S;
+    match screen {
+        S::Main => &[
+            ("Play", A::Play),
+            ("Settings", A::Settings),
+            ("Credits", A::Credits),
+            ("Exit", A::Depart(D::Exit)),
+        ],
+        S::Scenarios => &[
+            ("Nightfall campaign", A::Select(Scenario::Nightfall)),
+            (
+                "Genesis Lab 550 ms (experimental)",
+                A::Select(Scenario::Genesis550),
+            ),
+            (
+                "Genesis Lab 450 ms (experimental)",
+                A::Select(Scenario::Genesis450),
+            ),
+            (
+                "Genesis Lab 650 ms (experimental)",
+                A::Select(Scenario::Genesis650),
+            ),
+            ("Back", A::Back),
+        ],
+        S::Paused(_) => &[
+            ("Resume", A::Resume),
+            ("Settings", A::Settings),
+            ("Restart", A::Depart(D::Restart)),
+            ("Main Menu", A::Depart(D::Main)),
+            ("Exit", A::Depart(D::Exit)),
+        ],
+        S::Confirm(_, _) => &[("Cancel", A::Back), ("Confirm", A::Confirm)],
+        S::Ended(_, _) => &[
+            ("Main Menu", A::Depart(D::Main)),
+            ("Restart", A::Depart(D::Restart)),
+            ("Exit", A::Depart(D::Exit)),
+        ],
+        S::Settings(_) | S::Credits | S::LoadError(_) => &[("Back", A::Back)],
+        S::Playing(_) | S::Loading(_) => &[],
+    }
+}
+
+#[derive(Default)]
+pub struct Navigation {
+    screen: Screen,
+    selected: usize,
+}
+
+impl Navigation {
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        let rows = entries(self.screen);
+        (!rows.is_empty()).then_some(self.selected)
+    }
+
+    pub fn move_focus(&mut self, step: i8) {
+        let count = entries(self.screen).len();
+        if count != 0 {
+            self.selected =
+                (self.selected as isize + isize::from(step)).rem_euclid(count as isize) as usize;
+        }
+    }
+
+    pub fn select_row(&mut self, row: usize) -> Effect {
+        let Some(&(_, action)) = entries(self.screen).get(row) else {
+            return Effect::None;
+        };
+        self.selected = row;
+        self.dispatch(action)
+    }
+
+    pub fn activate(&mut self) -> Effect {
+        self.select_row(self.selected)
+    }
+
+    pub fn dispatch(&mut self, action: Action) -> Effect {
+        let previous = self.screen;
+        let effect = self.screen.apply(action);
+        if self.screen != previous {
+            self.selected = 0;
+        }
+        effect
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_and_pointer_share_order_and_confirmation_defaults_to_cancel() {
+        let mut navigation = Navigation::default();
+        navigation.move_focus(-1);
+        assert_eq!(navigation.activate(), Effect::Exit);
+        navigation.move_focus(1);
+        assert_eq!(navigation.activate(), Effect::None);
+        assert_eq!(navigation.screen(), Screen::Scenarios);
+        assert_eq!(navigation.select_row(usize::MAX), Effect::None);
+        assert_eq!(navigation.select_row(1), Effect::Load(Scenario::Genesis550));
+        assert_eq!(navigation.selected(), None);
+        assert_eq!(navigation.dispatch(Action::Loaded), Effect::ResumeInput);
+        assert_eq!(navigation.dispatch(Action::Pause), Effect::StopInput);
+        assert_eq!(navigation.select_row(3), Effect::None);
+        assert_eq!(navigation.activate(), Effect::None);
+        assert_eq!(navigation.screen(), Screen::Paused(Scenario::Genesis550));
+    }
 
     #[test]
     fn pause_confirmation_and_restart_preserve_the_session_until_confirmed() {
