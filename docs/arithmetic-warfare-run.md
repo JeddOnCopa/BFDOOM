@@ -29,3 +29,21 @@ Select the new target explicitly and copy the reported binary to build.
 The Genesis packager checks the two Nightfall fixture hashes and uses the
 same licensing, linkage and SHA-256 manifest checks as the previous package.
 The historical workflow and artifact names are retained for reproducibility.
+
+## Configurable gameplay bindings
+
+Store overrides in a text file and launch with --bindings path/to/file.
+Each line replaces one action mapping. Omit --bindings to restore defaults.
+
+    forward=hold,up,w
+    crouch=toggle,c,mouse:middle
+    reload=edge,r
+
+Physical names come from SDL key names, with mouse:left, mouse:right and
+mouse:middle for buttons. Each action takes one or two bindings. To reuse
+a default key, rebind its previous action in the same file. Conflicts and
+keys reserved for display, pause or exit produce startup errors. Use edge
+for fire, reload, interact, pistol, shotgun, knife, rifle and jump.
+Continuous actions accept hold or toggle. Automatic-fire controls the
+held-fire packet, while fire emits the discrete action packet. Pause and
+focus loss clear held and toggled actions. The file is user-managed.

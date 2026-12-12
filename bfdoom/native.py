@@ -1,5 +1,7 @@
 """Emit the authoritative gameplay core and its read-only BFN descriptor."""
 
+from dataclasses import dataclass
+
 from .beyond import layout
 from .perspective import LAB
 from .visual import SCENARIOS, VisualCampaign
@@ -77,14 +79,57 @@ class KineticCampaign(NativeCampaign):
         super().motion_delta(vector, remainder, divisor)
 
 
+@dataclass(frozen=True)
+class JumpProfile:
+    ticks: int
+    height: int = 10
+
+    def altitude(self, age):
+        # Constant-gravity parabola quantized to the existing BFN height unit.
+        denominator = self.ticks * self.ticks
+        return (4 * self.height * age * (self.ticks - age) + denominator // 2) // denominator
+
+
+JUMP_PROFILES = {milliseconds: JumpProfile(milliseconds * 60 // 1000)
+                 for milliseconds in (450, 550, 650)}
+
+
 class SpatialKineticCampaign(KineticCampaign):
     ads_weapons = (0, 1)
     sprint_divisor = 43
     sprint_recovery = (9, 17, 9)
 
+    def __init__(self, levels, *, jump_profile=None):
+        self.jump_profile = jump_profile
+        super().__init__(levels)
+
+    def load_level(self, number):
+        super().load_level(number)
+        if self.jump_profile:
+            self.bf.clear(self.jump_age)
+
+    def vertical_step(self):
+        profile = self.jump_profile
+        if profile is None:
+            super().vertical_step()
+            return
+        bf = self.bf
+        with bf.nonzero(self.air):
+            bf.add(self.jump_age, 1)
+            for age in range(1, profile.ticks):
+                with bf.equal(self.jump_age, age):
+                    bf.set(self.z, profile.altitude(age))
+                    if age == (profile.ticks + 1) // 2:
+                        bf.set(self.air, 2)
+            with bf.equal(self.jump_age, profile.ticks):
+                for cell in (self.air, self.jump_age, self.velocity, self.z):
+                    bf.clear(cell)
+
     def allocate_grid(self):
         (self.sprint_held, self.sprint_active, self.weapon_recovery, self.slide_ticks,
          self.ads_held, self.ads_active) = (self.bf.cells() for _ in range(6))
+        if self.jump_profile:
+            self.jump_age = self.bf.cells()
         return super().allocate_grid()
 
     def stance_fields(self):
@@ -352,7 +397,7 @@ class RifleLabCampaign(SpatialKineticCampaign):
                 self.notice("reload")
 
 
-def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False):
+def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jump_ms=None):
     if scenario == "kinetic-lab" and not (kinetic and spatial_preview):
         raise ValueError("Kinetic Lab requires the Kinetic spatial preview")
     labs = {"lab": LAB, "game-feel": GAME_FEEL_LAB, "kinetic-lab": KINETIC_LAB}
@@ -362,7 +407,9 @@ def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False):
         core = SpatialKineticCampaign if spatial_preview else KineticCampaign
     if scenario == "kinetic-lab":
         core = RifleLabCampaign
-    game = core(levels)
+    if jump_ms is not None and (not kinetic or not spatial_preview or jump_ms not in JUMP_PROFILES):
+        raise ValueError("jump profiles require the Kinetic spatial preview and 450, 550 or 650 ms")
+    game = core(levels, jump_profile=JUMP_PROFILES[jump_ms]) if jump_ms is not None else core(levels)
     game.bf.literal(game.descriptor())
     game.packet_loop()
     return game.bf.source()

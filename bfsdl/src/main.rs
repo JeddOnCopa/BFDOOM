@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use bfsdl::bindings::Bindings;
 use bfsdl::pacing::{FramePacer, NativeFps};
 use bfsdl::{bridge, controls::Controls, frame, hybrid, native, spatial_protocol};
 use bfvm::{
@@ -30,6 +31,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Default)]
 struct Args {
     source: Option<PathBuf>,
+    bindings: Option<PathBuf>,
     mouse_off: bool,
     combat_input: bool,
     monochrome: bool,
@@ -55,8 +57,11 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
+            }
+            Some("--bindings") => {
+                args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
             }
             Some("--no-mouse") => args.mouse_off = true,
             Some("--combat-input") => args.combat_input = true,
@@ -291,24 +296,13 @@ impl Drop for Display {
     }
 }
 
-fn symbol(key: Keycode) -> Option<char> {
-    Some(match key {
-        Keycode::W => 'w',
-        Keycode::S => 's',
-        Keycode::A => 'a',
-        Keycode::D => 'd',
-        Keycode::Q => 'q',
-        Keycode::E => 'e',
-        Keycode::F => 'f',
-        Keycode::R => 'r',
-        Keycode::O => 'o',
-        Keycode::_1 => '1',
-        Keycode::_2 => '2',
-        Keycode::_3 => '3',
-        Keycode::_4 => '4',
-        Keycode::Space => ' ',
-        _ => return None,
-    })
+fn mouse_binding(button: MouseButton) -> Option<&'static str> {
+    match button {
+        MouseButton::Left => Some("mouse:left"),
+        MouseButton::Right => Some("mouse:right"),
+        MouseButton::Middle => Some("mouse:middle"),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -383,6 +377,29 @@ fn run(args: Args) -> Result<()> {
         window.set_fullscreen(true)?;
     }
     let mut input = Controls::new(args.combat_input || graphical_mode);
+    let binding_text = args
+        .bindings
+        .as_ref()
+        .map(fs::read_to_string)
+        .transpose()?
+        .unwrap_or_default();
+    let mut bindings = Bindings::load(&binding_text)?;
+    if args.bindings.is_some() {
+        bindings.validate_sources(|name| {
+            Keycode::from_name(name).is_some_and(|key| {
+                !matches!(
+                    key,
+                    Keycode::X
+                        | Keycode::Escape
+                        | Keycode::M
+                        | Keycode::F6
+                        | Keycode::F7
+                        | Keycode::F8
+                        | Keycode::F11
+                )
+            })
+        })?;
+    }
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
     let mut display = Display {
@@ -523,46 +540,30 @@ fn run(args: Args) -> Result<()> {
                     ..
                 } if input.focused => input.pause(&mut packets),
                 Event::KeyDown {
-                    keycode: Some(Keycode::LAlt),
-                    repeat: false,
-                    ..
-                } if spatial_actors.active() => input.stance(8, true, &mut packets),
-                Event::KeyUp {
-                    keycode: Some(Keycode::LAlt),
-                    ..
-                } if spatial_actors.active() => input.stance(8, false, &mut packets),
-                Event::KeyDown {
-                    keycode: Some(Keycode::LShift),
-                    repeat: false,
-                    ..
-                } if args.native => input.stance(4, true, &mut packets),
-                Event::KeyUp {
-                    keycode: Some(Keycode::LShift),
-                    ..
-                } if args.native => input.stance(4, false, &mut packets),
-                Event::KeyDown {
-                    keycode: Some(key @ (Keycode::C | Keycode::LCtrl)),
-                    ..
-                } => input.crouch(key == Keycode::LCtrl, true, &mut packets),
-                Event::KeyUp {
-                    keycode: Some(key @ (Keycode::C | Keycode::LCtrl)),
-                    ..
-                } => input.crouch(key == Keycode::LCtrl, false, &mut packets),
-                Event::KeyDown {
                     keycode: Some(key),
                     repeat: false,
                     ..
                 } => {
-                    if let Some(key) = symbol(key) {
-                        input.key(key, true, &mut packets);
-                    }
+                    bindings.event(
+                        &key.name(),
+                        true,
+                        &mut input,
+                        &mut packets,
+                        args.native,
+                        spatial_actors.active(),
+                    );
                 }
                 Event::KeyUp {
                     keycode: Some(key), ..
                 } => {
-                    if let Some(key) = symbol(key) {
-                        input.key(key, false, &mut packets);
-                    }
+                    bindings.event(
+                        &key.name(),
+                        false,
+                        &mut input,
+                        &mut packets,
+                        args.native,
+                        spatial_actors.active(),
+                    );
                 }
                 Event::MouseMotion { xrel, yrel, .. } if display.captured => {
                     let aim_sensitivity = 1.0 - spatial_actors.ads_visual as f32 * 0.35;
@@ -578,25 +579,34 @@ fn run(args: Args) -> Result<()> {
                         }
                     }
                 }
-                Event::MouseButtonDown {
-                    mouse_btn: MouseButton::Left,
-                    ..
-                } if display.captured => input.mouse(true, &mut packets),
-                Event::MouseButtonUp {
-                    mouse_btn: MouseButton::Left,
-                    ..
-                } => input.mouse(false, &mut packets),
-                Event::MouseButtonDown {
-                    mouse_btn: MouseButton::Right,
-                    ..
-                } if display.captured => input.stance(1, true, &mut packets),
-                Event::MouseButtonUp {
-                    mouse_btn: MouseButton::Right,
-                    ..
-                } => input.stance(1, false, &mut packets),
+                Event::MouseButtonDown { mouse_btn, .. } if display.captured => {
+                    if let Some(source) = mouse_binding(mouse_btn) {
+                        bindings.event(
+                            source,
+                            true,
+                            &mut input,
+                            &mut packets,
+                            args.native,
+                            spatial_actors.active(),
+                        );
+                    }
+                }
+                Event::MouseButtonUp { mouse_btn, .. } => {
+                    if let Some(source) = mouse_binding(mouse_btn) {
+                        bindings.event(
+                            source,
+                            false,
+                            &mut input,
+                            &mut packets,
+                            args.native,
+                            spatial_actors.active(),
+                        );
+                    }
+                }
                 _ => {}
             }
             if paused != input.paused || focused != input.focused {
+                bindings.reset();
                 weapon_motion = native::WeaponMotion::default();
                 display.capture(!finished && !args.mouse_off && input.focused && !input.paused);
             }

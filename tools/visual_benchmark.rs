@@ -313,6 +313,47 @@ mod integration {
     use super::*;
 
     #[test]
+    #[ignore = "requires the three generated Genesis jump profiles"]
+    fn genesis_profiles_preserve_height_and_land_on_the_exact_tick() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        for (ms, ticks) in [(450, 27), (550, 33), (650, 39)] {
+            let source =
+                fs::read(Path::new(&directory).join(format!("genesis-jump{ms}.bf"))).unwrap();
+            let program = compiler::compile(&source).unwrap();
+            let mut vm = vm::Vm::new(30_000).unwrap();
+            let mut pipe = Pipe::default();
+            assert_eq!(
+                vm.run(&program, &mut pipe).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+            pipe.output.clear();
+            let mut actors = spatial_protocol::SpatialActors::default();
+            let mut samples = Vec::new();
+            for tick in 1..=ticks + 1 {
+                if tick == 1 || tick == ticks / 2 {
+                    pipe.input.extend([132, 64]);
+                }
+                pipe.input.extend([128, 1]);
+                assert_eq!(
+                    pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+                samples.push(layout.snapshot(vm.tape.bytes()).unwrap().height);
+            }
+            assert_eq!(samples.iter().max(), Some(&10), "{ms} ms");
+            assert!(
+                samples[..ticks - 1].iter().all(|&height| height > 0),
+                "{ms} ms"
+            );
+            assert_eq!(&samples[ticks - 1..], &[0, 0], "{ms} ms");
+            assert!(samples
+                .windows(2)
+                .all(|pair| pair[0].abs_diff(pair[1]) <= 2));
+        }
+    }
+
+    #[test]
     #[ignore = "requires the generated Nightfall rifle lab"]
     fn rifle_lab_cadence_recoil_and_partial_reload() {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
