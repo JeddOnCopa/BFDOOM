@@ -815,6 +815,18 @@ fn kinetic_viewmodel(
             }
         }
     };
+    if world.precise_vertical && slot == 0 {
+        crate::viewmodel::pistol(
+            crate::viewmodel::PistolPose {
+                one_arm: sliding || sprint > 0.6,
+                reload_ticks: world.hud[5],
+                flash: shot,
+                tick: world.tick,
+            },
+            &mut pixel,
+        );
+        return;
+    }
     let metal = |color: [u8; 3]| color.map(|c| c.saturating_add((35.0 * shot) as u8));
     for v in -6..7 {
         for u in -5_i32..7 {

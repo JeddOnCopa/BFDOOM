@@ -27,6 +27,8 @@ mod parser;
 mod spatial;
 #[path = "../bfsdl/src/spatial_protocol.rs"]
 mod spatial_protocol;
+#[path = "../bfsdl/src/viewmodel.rs"]
+mod viewmodel;
 #[path = "../bfvm/src/vm.rs"]
 mod vm;
 

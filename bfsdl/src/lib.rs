@@ -10,3 +10,4 @@ pub mod native;
 pub mod pacing;
 pub mod spatial;
 pub mod spatial_protocol;
+mod viewmodel;
