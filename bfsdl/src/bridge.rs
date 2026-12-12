@@ -13,6 +13,7 @@ pub struct Layout {
     fields: [usize; FIELDS],
     actors: [[usize; ACTOR_FIELDS]; MAX_ACTORS],
     count: usize,
+    rifle: Option<[usize; 2]>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -46,8 +47,8 @@ pub struct World<'a> {
 
 impl Layout {
     pub fn decode(bytes: &[u8], tape: &[u8]) -> Result<Self, &'static str> {
-        if bytes.len() < 8 || !bytes.starts_with(b"BFN\x01") {
-            return Err("Native requires a BFN v1 Brainfuck artifact");
+        if bytes.len() < 8 || !matches!(&bytes[..4], b"BFN\x01" | b"BFN\x02") {
+            return Err("Native requires a BFN v1 or v2 Brainfuck artifact");
         }
         let (width, height, count) = (
             usize::from(bytes[4]),
@@ -55,19 +56,22 @@ impl Layout {
             usize::from(bytes[6]),
         );
         let levels = bytes[7];
+        let extended = bytes[3] == 2;
         if !(4..=48).contains(&width)
             || !(4..=48).contains(&height)
             || count > MAX_ACTORS
             || levels == 0
-            || bytes.len() != 8 + 2 * (FIELDS + count * ACTOR_FIELDS)
+            || bytes.len() != 8 + 2 * (FIELDS + count * ACTOR_FIELDS + if extended { 2 } else { 0 })
         {
             return Err("invalid BFN dimensions or descriptor length");
         }
         let mut fields = [0; FIELDS];
         let mut actors = [[0; ACTOR_FIELDS]; MAX_ACTORS];
+        let mut rifle = [0; 2];
         for (address, pair) in fields
             .iter_mut()
             .chain(actors[..count].iter_mut().flatten())
+            .chain(rifle.iter_mut().take(if extended { 2 } else { 0 }))
             .zip(bytes[8..].chunks_exact(2))
         {
             *address = usize::from(u16::from_le_bytes([pair[0], pair[1]]));
@@ -89,6 +93,7 @@ impl Layout {
             fields,
             actors,
             count,
+            rifle: extended.then_some(rifle),
         };
         layout.snapshot(tape)?;
         Ok(layout)
@@ -101,6 +106,7 @@ impl Layout {
                 .fields
                 .iter()
                 .chain(self.actors[..self.count].iter().flatten())
+                .chain(self.rifle.iter().flatten())
                 .any(|&at| at >= tape.len())
             || [1, 2, 25]
                 .into_iter()
@@ -110,6 +116,9 @@ impl Layout {
         }
         let get = |index: usize| tape[self.fields[index]];
         let word = |index: usize| u16::from_le_bytes([get(index), tape[self.fields[index] + 1]]);
+        let [rifle_mag, rifle_reserve] = self
+            .rifle
+            .map_or([0, 0], |fields| fields.map(|at| tape[at]));
         let (x, y, weapon) = (word(1), word(2), get(8));
         if !(16..((self.width - 1) as u16 * 16)).contains(&x)
             || !(16..((self.height - 1) as u16 * 16)).contains(&y)
@@ -117,7 +126,9 @@ impl Layout {
             || get(5) > 16
             || get(6) > 48
             || get(7) > 5
-            || weapon > 2
+            || weapon > if self.rifle.is_some() { 3 } else { 2 }
+            || rifle_mag > 30
+            || rifle_reserve > 99
             || [9, 10, 11].into_iter().any(|index| get(index) > 1)
             || !(1..=self.levels).contains(&get(13))
             || usize::from(get(14)) > self.count
@@ -155,6 +166,7 @@ impl Layout {
         let (mag, reserve) = match weapon {
             0 => (get(15), get(16)),
             1 => (get(17), get(18)),
+            3 => (rifle_mag, rifle_reserve),
             _ => (0, 0),
         };
         let hud = [

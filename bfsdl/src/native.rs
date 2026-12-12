@@ -384,6 +384,7 @@ pub struct WeaponPose {
     pub sway: (f64, f64),
     pub vibration: f64,
     pub ads: f64,
+    pub rifle_recoil: f64,
 }
 
 pub struct RenderPose {
@@ -729,6 +730,7 @@ fn kinetic_viewmodel(
         sway,
         vibration,
         ads,
+        rifle_recoil,
     }: WeaponPose,
     effects: bool,
 ) {
@@ -746,8 +748,8 @@ fn kinetic_viewmodel(
     }
     let slot = world.hud[1];
     let scale = (width / 160).max(1) as i32;
-    let shot = if effects && slot < 2 {
-        f64::from(world.flash) / 8.0
+    let shot = if effects && slot != 2 {
+        f64::from(world.flash) / if slot == 3 { 4.0 } else { 8.0 }
     } else {
         0.0
     };
@@ -775,14 +777,24 @@ fn kinetic_viewmodel(
         + bob * 2.0
         + (sway_x * (1.0 - ads * 0.8) + ring) * f64::from(scale);
     let lift = if slot == 1 { 5.0 } else { 3.0 };
-    let reload_ticks = if slot == 1 { 60.0 } else { 45.0 };
+    let reload_ticks = match slot {
+        1 => 60.0,
+        3 => 54.0,
+        _ => 45.0,
+    };
     let transition = |remaining: u8, duration: f64| {
         (std::f64::consts::PI * (f64::from(remaining) / duration).min(1.0)).sin()
     };
     let lower =
         13.0 * transition(world.hud[5], reload_ticks) + 10.0 * transition(world.switching, 15.0);
     let bottom = view as f64
-        - f64::from(scale) * (lift + sprint * 3.0 + shot * 4.0 - bob - sway_y + ads * 4.0 - lower);
+        - f64::from(scale)
+            * (lift + sprint * 3.0 + shot * 4.0 - bob - sway_y + ads * 4.0 - lower
+                + if slot == 3 && effects {
+                    rifle_recoil * 5.0
+                } else {
+                    0.0
+                });
     let project = |u: i32, v: i32| {
         let (u, v) = (f64::from(u * scale), f64::from(v * scale));
         (
@@ -833,8 +845,16 @@ fn kinetic_viewmodel(
             }
         }
     } else {
-        let muzzle = if slot == 1 { -29 } else { -21 };
-        let barrel_width = if slot == 1 { 5 } else { 3 };
+        let muzzle = match slot {
+            3 => -35,
+            1 => -29,
+            _ => -21,
+        };
+        let barrel_width = match slot {
+            3 => 4,
+            1 => 5,
+            _ => 3,
+        };
         for v in muzzle..-3 {
             for u in -barrel_width..=barrel_width {
                 pixel(
@@ -842,6 +862,27 @@ fn kinetic_viewmodel(
                     v,
                     metal(if u < 0 { [109, 125, 140] } else { [52, 62, 77] }),
                 );
+            }
+        }
+        if slot == 3 {
+            for v in -17..1 {
+                for u in 4..8 {
+                    pixel(
+                        u,
+                        v,
+                        metal(if (v + 17) % 4 == 0 {
+                            [92, 102, 112]
+                        } else {
+                            [44, 53, 63]
+                        }),
+                    );
+                }
+            }
+            for u in -2..=2 {
+                pixel(u, muzzle + 4, [121, 203, 156]);
+            }
+            if shot > 0.15 {
+                pixel(10 + i32::from(world.tick % 4), -16, [210, 159, 65]);
             }
         }
         if shot > 0.35 {

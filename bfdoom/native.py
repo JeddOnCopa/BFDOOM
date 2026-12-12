@@ -78,6 +78,7 @@ class KineticCampaign(NativeCampaign):
 
 
 class SpatialKineticCampaign(KineticCampaign):
+    ads_weapons = (0, 1)
     sprint_divisor = 43
     sprint_recovery = (9, 17, 9)
 
@@ -185,7 +186,9 @@ class SpatialKineticCampaign(KineticCampaign):
                     bf.copy(self.weapon, firearm)
                     bf.add(firearm, -2)
                     with bf.nonzero(firearm):
-                        super().attack()
+                        bf.add(firearm, -1)
+                        with bf.nonzero(firearm):
+                            super().attack()
 
     def tick(self):
         bf = self.bf
@@ -195,7 +198,7 @@ class SpatialKineticCampaign(KineticCampaign):
             with bf.nonzero(self.ads_held):
                 with bf.zero(self.weapon_recovery):
                     with bf.zero(self.blocking):
-                        for weapon in (0, 1):
+                        for weapon in self.ads_weapons:
                             with bf.equal(self.weapon, weapon):
                                 bf.set(self.ads_active, 1)
             with bf.scratch() as acknowledgement:
@@ -253,6 +256,102 @@ class SpatialKineticCampaign(KineticCampaign):
                     bf.emit(",")
 
 
+class RifleLabCampaign(SpatialKineticCampaign):
+    action_slots = 8
+    ads_weapons = (0, 1, 3)
+    rifle_capacity = 30
+    sprint_recovery = (9, 17, 9, 13)
+
+    def allocate_grid(self):
+        self.rifle_mag, self.rifle_reserve, self.rifle_serial = (
+            self.bf.cells() for _ in range(3)
+        )
+        return super().allocate_grid()
+
+    def load_level(self, number):
+        super().load_level(number)
+        self.bf.set(self.rifle_mag, self.rifle_capacity)
+        self.bf.set(self.rifle_reserve, 60)
+        self.bf.clear(self.rifle_serial)
+
+    def descriptor(self):
+        extension = b"".join(cell.to_bytes(2, "little") for cell in
+                             (self.rifle_mag, self.rifle_reserve))
+        return b"BFN\x02" + super().descriptor()[4:] + extension
+
+    def action(self, index, fire):
+        if index != 7:
+            super().action(index, fire)
+            return
+        bf = self.bf
+        with bf.zero(self.reloading):
+            with bf.zero(self.switching):
+                self.start_switch(3)
+
+    def finish_switch(self):
+        super().finish_switch()
+        with self.bf.equal(self.next_weapon, 3):
+            self.switch_to(3)
+
+    def attack(self):
+        bf = self.bf
+        super().attack()
+        with bf.equal(self.weapon, 3):
+            with bf.zero(self.blocking):
+                with bf.zero(self.weapon_recovery):
+                    with bf.zero(self.rifle_mag):
+                        self.feedback(b"Magazine empty. Press R to reload.\n")
+                        bf.set(self.cooldown, 6)
+                    with bf.nonzero(self.rifle_mag):
+                        bf.literal(b"BFS\x01\x08")
+                        bf.output(self.rifle_serial)
+                        bf.output(self.ads_active)
+                        bf.go(self.target)
+                        bf.emit(",")
+                        bf.add(self.rifle_serial, 1)
+                        bf.add(self.rifle_mag, -1)
+                        self.notice("shot")
+                        bf.set(self.flash, 4)
+                        self.bounded_add(self.shots, 99, 1)
+                        self.hit_target(1)
+                        bf.set(self.acted, 1)
+                        bf.set(self.cooldown, 6)
+
+    def start_reload(self):
+        bf = self.bf
+        super().start_reload()
+        with bf.equal(self.weapon, 3):
+            with bf.scratch() as room:
+                bf.copy(self.rifle_mag, room)
+                bf.add(room, -self.rifle_capacity)
+                with bf.nonzero(room):
+                    with bf.nonzero(self.rifle_reserve):
+                        bf.set(self.reloading, 54)
+                        self.feedback(b"Reloading.\n")
+                    with bf.zero(self.rifle_reserve):
+                        self.feedback(b"Reserve empty.\n")
+
+    def reload(self):
+        bf = self.bf
+        super().reload()
+        with bf.equal(self.weapon, 3):
+            with bf.scratch(2) as room:
+                loaded = room + 1
+                bf.set(room, self.rifle_capacity)
+                bf.copy(self.rifle_mag, loaded)
+                with bf.loop(loaded):
+                    bf.add(loaded, -1)
+                    bf.add(room, -1)
+                with bf.loop(room):
+                    bf.add(room, -1)
+                    with bf.zero(self.rifle_reserve):
+                        bf.clear(room)
+                    with bf.nonzero(self.rifle_reserve):
+                        bf.add(self.rifle_reserve, -1)
+                        bf.add(self.rifle_mag, 1)
+                self.notice("reload")
+
+
 def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False):
     if scenario == "kinetic-lab" and not (kinetic and spatial_preview):
         raise ValueError("Kinetic Lab requires the Kinetic spatial preview")
@@ -261,6 +360,8 @@ def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False):
     core = NativeCampaign
     if kinetic:
         core = SpatialKineticCampaign if spatial_preview else KineticCampaign
+    if scenario == "kinetic-lab":
+        core = RifleLabCampaign
     game = core(levels)
     game.bf.literal(game.descriptor())
     game.packet_loop()

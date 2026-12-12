@@ -220,6 +220,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             sprint: spatial_actors.sprint_visual,
                             sliding: spatial_actors.sliding,
                             ads: spatial_actors.ads_visual,
+                            rifle_recoil: spatial_actors.rifle_recoil(),
                             vibration: 0.40,
                             ..native::WeaponPose::default()
                         }),
@@ -292,6 +293,47 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod integration {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the generated Nightfall rifle lab"]
+    fn rifle_lab_cadence_recoil_and_partial_reload() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source =
+            fs::read(Path::new(&directory).join("kinetic-nightfall-rifle-lab.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe::default();
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let mut actors = spatial_protocol::SpatialActors::default();
+        let mut run = |packets: &[u8]| {
+            for packet in packets.chunks(2) {
+                pipe.input.extend(packet);
+                assert_eq!(
+                    pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+            }
+            let world = layout.snapshot(vm.tape.bytes()).unwrap();
+            (
+                [world.hud[1], world.hud[9], world.hud[10]],
+                actors.rifle_recoil(),
+            )
+        };
+        assert_eq!(run(&[132, 128, 128, 16]).0, [3, 30, 60]);
+        let (first, initial_kick) = run(&[131, 1, 128, 1]);
+        assert_eq!(first, [3, 29, 60]);
+        assert_eq!(run(&[128, 5]).0, [3, 29, 60]);
+        let (second, burst_kick) = run(&[128, 1]);
+        assert_eq!(second, [3, 28, 60]);
+        assert!(burst_kick > initial_kick);
+        assert_eq!(run(&[131, 0, 132, 2, 128, 14]).1, 0.0);
+        assert_eq!(run(&[128, 41]).0, [3, 30, 58]);
+    }
 
     #[test]
     fn spatial_round_trip_resumes_brainfuck_with_the_authorized_reply() {

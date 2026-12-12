@@ -141,7 +141,7 @@ pub(crate) fn overlay(
     let view = height - 12;
     rgb[view * width * 3..].fill(15);
     let h = frame.hud;
-    let weapon = ["P", "SG", "M"][usize::from(h[1])];
+    let weapon = ["P", "SG", "M", "AR"][usize::from(h[1])];
     let ammo = if h[1] == 2 {
         "--".to_owned()
     } else {

@@ -89,3 +89,41 @@ integration checks ADS speed and its interaction with sprint.
 The automatic rifle, complementary effects, full regression, sustained
 performance run, capture sequences and Windows MSVC candidate remain
 pending. No new dependencies or external publication.
+
+## Nightfall rifle lab and candidate preparation
+
+Press 4 in the lab and hold the left mouse button for automatic fire. The
+laboratory rifle has a 30-round magazine, 60 reserve rounds and an interval
+of six simulation ticks (600 rounds per minute at 60 Hz). Brainfuck owns
+ammo, damage, cooldown and the 54-tick reload. The lab uses the extended
+BFN v2 descriptor to publish separate rifle ammo. Campaign and historical
+artifacts retain their previous weapon sets and BFN v1 contract.
+
+Rust uses an eight-shot lateral spread pattern and a saturating vertical
+recoil accumulator, driven by authorized shot requests and simulation ticks.
+ADS halves those offsets. The longer barrel, side magazine, green sight,
+brief flash and moving brass-colored pixel distinguish it visually. The
+brass effect is procedural and allocates no particle buffer. ADS remains
+left Alt and guard remains right mouse.
+
+The new lab passed cadence, recoil-decay and partial-reload integration
+checks. The historical and experimental campaign replays pass with two
+presentation cadences. Eight historical hashes were regenerated and match.
+
+| Lab profile | Frames | P50 ms | P95 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: |
+| 320 x 200, 320 rays | 120 | 0.498 | 0.566 | 0.711 |
+| 640 x 360, 640 rays | 120 | 1.955 | 3.951 | 21.528 |
+| 320 x 200, paced | 3602 | 1.550 | 2.378 | 78.261 |
+
+These are headless processing timings with the rifle selected and ADS
+active, outside sustained firefights. The paced test ran for 60.020
+seconds with 18 late deadlines and 36,750,848 retained VM bytes. The
+maximum and late deadlines remain relevant even though P95 fits the
+16.67 ms budget. P99 and physical FPS were not measured. Engine captures
+in the local build directory show the lab with ADS and the rifle flash.
+
+The dispatch-only nightfall.yml workflow and package_bfsdl.py --nightfall
+prepare a Windows x64 MSVC candidate. The host has no discovered MSVC
+C++ toolchain and the workflow has not been published or run. See
+bfsdl-nightfall-run.md for the package controls and exact commands.

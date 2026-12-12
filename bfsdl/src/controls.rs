@@ -37,7 +37,7 @@ impl Controls {
                 bytes.extend([129, next]);
             }
         } else if let Some(index) = (if self.combat_input {
-            "fro123 "
+            "fro123 4"
         } else {
             "fro12"
         })

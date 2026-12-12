@@ -301,6 +301,7 @@ fn symbol(key: Keycode) -> Option<char> {
         Keycode::_1 => '1',
         Keycode::_2 => '2',
         Keycode::_3 => '3',
+        Keycode::_4 => '4',
         Keycode::Space => ' ',
         _ => return None,
     })
@@ -634,7 +635,9 @@ fn run(args: Args) -> Result<()> {
                 if stop == Stop::QuantumExpired {
                     return Err("Native core exceeded its per-batch dispatch limit".into());
                 }
-                if !args.native && pipe.output.starts_with(b"BFN\x01") {
+                if !args.native
+                    && (pipe.output.starts_with(b"BFN\x01") || pipe.output.starts_with(b"BFN\x02"))
+                {
                     return Err("This artifact requires --native".into());
                 }
                 finished = stop == Stop::Finished;
@@ -700,6 +703,7 @@ fn run(args: Args) -> Result<()> {
                             sway: weapon_motion.sample(started),
                             vibration: args.weapon_vibration.unwrap_or(0.40),
                             ads: spatial_actors.ads_visual,
+                            rifle_recoil: spatial_actors.rifle_recoil(),
                         }),
                         enemies: if spatial_actors.active() {
                             spatial_actors.positions(&world)

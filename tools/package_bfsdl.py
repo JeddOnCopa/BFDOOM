@@ -77,13 +77,25 @@ NATIVE_FILES = {
 }
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False):
+NIGHTFALL_FILES = {
+    "kinetic-nightfall-rifle-lab.bf": (13_054_659, "1bf6010cfcaae95e336802a7148a54ba271da9a9a5da649c85c3d371e231aba1"),
+    "kinetic-spatial-continuous-campaign.bf": (11_749_889, "77aa96f9e5672ab35b98d1317d5b86a8319783a0e56d0b5207e85ca8496f16fe"),
+}
+
+
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False):
     name, signature, extension = TARGETS[target]
     with binary.open("rb") as stream:
         if binary.name != name or stream.read(len(signature)) != signature:
             raise ValueError(f"expected the linked {target} executable named {name}")
-    multiple = visual or native
-    artifacts = NATIVE_FILES if native else VISUAL_FILES if visual else {"realtime.bf": (None, ARTIFACT_SHA256)}
+    multiple = visual or native or nightfall
+    artifacts = {"realtime.bf": (None, ARTIFACT_SHA256)}
+    if nightfall:
+        artifacts = NIGHTFALL_FILES
+    elif native:
+        artifacts = NATIVE_FILES
+    elif visual:
+        artifacts = VISUAL_FILES
     for filename, (size, checksum) in artifacts.items():
         source = artifact / filename if multiple else artifact
         if (size is not None and source.stat().st_size != size) or digest(source) != checksum:
@@ -96,7 +108,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     if multiple and any(f"{name}.dll" in linkage.lower() for name in
                       ("vcruntime140", "vcruntime140_1", "msvcp140", "ucrtbase")):
         raise ValueError("expected static MSVC runtime linkage")
-    version = "0.10.3" if native else "0.10.1" if visual else VERSION
+    version = "0.10.4-Nightfall" if nightfall else "0.10.3" if native else "0.10.1" if visual else VERSION
     release = f"BFEngine-v{version}-{target}"
     stage = output / release
     stage.mkdir(parents=True)
@@ -104,7 +116,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     for filename in artifacts:
         shutil.copyfile(artifact / filename if multiple else artifact, stage / filename)
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-    instructions = "bfsdl-native-run.md" if native else "bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"
+    instructions = "bfsdl-nightfall-run.md" if nightfall else "bfsdl-native-run.md" if native else "bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"
     shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     if multiple:
         shutil.copyfile(ROOT / "bfsdl" / "ASSETS.md", stage / "ASSETS.md")
@@ -144,13 +156,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--visual", action="store_true")
     mode.add_argument("--native", action="store_true")
+    mode.add_argument("--nightfall", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual, args.native))
+                          args.artifact, args.visual, args.native, args.nightfall))
 
 
 if __name__ == "__main__":

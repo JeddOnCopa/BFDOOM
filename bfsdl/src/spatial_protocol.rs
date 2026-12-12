@@ -86,6 +86,7 @@ pub fn is_host_request(bytes: &[u8]) -> bool {
             | SPATIAL_TICK
             | [b'B', b'F', b'S', 1, 4, _, _]
             | [b'B', b'F', b'S', 1, 4, _, _, _]
+            | [b'B', b'F', b'S', 1, 8, _, _]
             | [b'B', b'F', b'S', 1, 5, _]
             | [b'B', b'F', b'S', 1, 6, _, _, _, _]
     )
@@ -97,6 +98,7 @@ pub struct SpatialActors {
     pub sprint_visual: f64,
     pub sliding: bool,
     pub ads_visual: f64,
+    rifle_recoil: u8,
     bodies: [Option<Body>; crate::bridge::MAX_ACTORS],
 }
 
@@ -114,7 +116,14 @@ fn actor_body(actor: crate::bridge::Actor) -> Body {
 }
 
 impl SpatialActors {
+    pub fn rifle_recoil(&self) -> f64 {
+        f64::from(self.rifle_recoil) / 16.0
+    }
+
     pub fn tick(&mut self, world: &crate::bridge::World<'_>) {
+        if world.tick % 2 == 0 {
+            self.rifle_recoil = self.rifle_recoil.saturating_sub(1);
+        }
         let level = world.hud[7];
         if self.level.replace(level) != Some(level) {
             self.bodies.fill(None);
@@ -193,8 +202,14 @@ impl SpatialActors {
                 self.tick(world);
                 0
             }
-            FIREARM_QUERY => attack_reply(world, self, false),
-            KNIFE_QUERY => attack_reply(world, self, true),
+            FIREARM_QUERY => attack_reply(world, self, false, (0, 0)),
+            KNIFE_QUERY => attack_reply(world, self, true, (0, 0)),
+            [b'B', b'F', b'S', 1, 8, serial, ads] if world.hud[1] == 3 => {
+                let offsets = rifle_offsets(*serial, self.rifle_recoil, *ads == 1);
+                self.rifle_recoil = self.rifle_recoil.saturating_add(5).min(16);
+                attack_reply(world, self, false, offsets)
+            }
+            [b'B', b'F', b'S', 1, 8, _, _] => 0,
             [b'B', b'F', b'S', 1, 5, id] => self.contact_side(*id, world),
             [b'B', b'F', b'S', 1, 6, x0, x1, y0, y1] => {
                 let player = player_body(
@@ -288,7 +303,19 @@ pub(crate) fn render_hitboxes(
     silhouette_volumes(body)
 }
 
-fn attack_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors, knife: bool) -> u8 {
+fn rifle_offsets(serial: u8, recoil: u8, ads: bool) -> (i32, i32) {
+    const PATTERN: [i32; 8] = [-2, 1, -1, 2, 0, 1, -2, 0];
+    let scale = if ads { 1 } else { 2 };
+    let lateral = PATTERN[usize::from(serial) % PATTERN.len()] * scale;
+    (lateral, i32::from(recoil) * scale)
+}
+
+fn attack_reply(
+    world: &crate::bridge::World<'_>,
+    actors: &SpatialActors,
+    knife: bool,
+    (side, rise): (i32, i32),
+) -> u8 {
     use crate::spatial::TILE;
 
     let start = [
@@ -299,9 +326,9 @@ fn attack_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors, knife:
     let range = if knife { TILE / 2 } else { 72 * TILE };
     let (fx, fy) = crate::native::aim_vector(world.yaw);
     let end = [
-        start[0] + (fx * f64::from(range)).round() as i32,
-        start[1] + (fy * f64::from(range)).round() as i32,
-        start[2] + (i32::from(world.pitch) - 8) * (range / 8),
+        start[0] + (fx * f64::from(range) - fy * f64::from(side * range / 256)).round() as i32,
+        start[1] + (fy * f64::from(range) + fx * f64::from(side * range / 256)).round() as i32,
+        start[2] + (i32::from(world.pitch) - 8) * (range / 8) + rise * range / 512,
     ];
     let bodies = world
         .actors
@@ -404,5 +431,12 @@ mod tests {
         assert!(!spatial::footprint_overlaps(first, second));
         second.center.x -= 1;
         assert!(spatial::footprint_overlaps(first, second));
+    }
+    #[test]
+    fn rifle_pattern_repeats_and_ads_reduces_spread_and_rise() {
+        let hip = rifle_offsets(3, 8, false);
+        assert_eq!(hip, rifle_offsets(11, 8, false));
+        let aimed = rifle_offsets(3, 8, true);
+        assert_eq!(hip, (aimed.0 * 2, aimed.1 * 2));
     }
 }
