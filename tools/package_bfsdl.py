@@ -89,7 +89,7 @@ FIRST_LOOK_FILES = {
     "genesis-lab-650.bf": (16_170_773, "dd8c22893480a3e25d38b293b86a4e55a980c505e449f8cfe195e22d22d1129f"),
     "kinetic-spatial-continuous-campaign.bf": NIGHTFALL_FILES["kinetic-spatial-continuous-campaign.bf"],
 }
-FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
+FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-R2-Windows-x64"
 
 
 def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False):

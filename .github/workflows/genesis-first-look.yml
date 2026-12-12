@@ -1,9 +1,9 @@
-name: Genesis First Look Windows validation
+name: Genesis First Look R2 Windows validation
 
 on:
   workflow_dispatch:
   push:
-    branches: [validation/arithmetic-warfare-genesis-first-look]
+    branches: [validation/arithmetic-warfare-genesis-first-look-r2]
 
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           target=x86_64-pc-windows-msvc
-          name="ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
+          name="ArithmeticWarfare-Genesis-FirstLook-R2-Windows-x64"
           python tools/package_bfsdl.py --first-look --artifact build --binary build/ArithmeticWarfare.exe --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage native-linkage.txt
           (cd dist && sha256sum -c "$name.zip.sha256")
           python -m zipfile -e "dist/$name.zip" unpacked
@@ -77,18 +77,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p first-look-evidence
-          cd unpacked/ArithmeticWarfare-Genesis-FirstLook-Windows-x64
+          cd unpacked/ArithmeticWarfare-Genesis-FirstLook-R2-Windows-x64
           for spec in 320x200:60 640x360:60 960x540:60 320x200:120; do
             IFS=: read -r resolution fps <<< "$spec"
             ./ArithmeticWarfare.exe --native --resolution "$resolution" --fps "$fps" --no-mouse --seconds 61 genesis-lab-550.bf 2>&1 | tee "../../first-look-evidence/${resolution}-${fps}.txt"
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: genesis-first-look-sdl-dummy
+          name: genesis-first-look-r2-sdl-dummy
           path: first-look-evidence
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-FirstLook-Windows-x64
+          name: ArithmeticWarfare-Genesis-FirstLook-R2-Windows-x64
           path: dist/*.zip*
           if-no-files-found: error
