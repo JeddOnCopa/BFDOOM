@@ -80,17 +80,27 @@ class KineticCampaign(NativeCampaign):
 
 
 @dataclass(frozen=True)
-class JumpProfile:
+class CharacterPhysicsProfile:
     ticks: int
-    height: int = 10
+    jump_peak: int = 160
+    standing_height: int = 256
+    crouching_height: int = 144
+    ceiling: int = 768
 
     def altitude(self, age):
-        # Constant-gravity parabola quantized to the existing BFN height unit.
+        # Use the same subunits as the horizontal spatial authority.
         denominator = self.ticks * self.ticks
-        return (4 * self.height * age * (self.ticks - age) + denominator // 2) // denominator
+        height = (4 * self.jump_peak * age * (self.ticks - age) + denominator // 2) // denominator
+        # Quantization cannot lower the sampled apex on odd-length jumps.
+        if age in (self.ticks // 2, (self.ticks + 1) // 2):
+            height = self.jump_peak
+        return min(height, self.ceiling - self.standing_height)
+
+    def velocity(self, age):
+        return self.altitude(age) - self.altitude(age - 1)
 
 
-JUMP_PROFILES = {milliseconds: JumpProfile(milliseconds * 60 // 1000)
+JUMP_PROFILES = {milliseconds: CharacterPhysicsProfile(milliseconds * 60 // 1000)
                  for milliseconds in (450, 550, 650)}
 
 
@@ -106,7 +116,9 @@ class SpatialKineticCampaign(KineticCampaign):
     def load_level(self, number):
         super().load_level(number)
         if self.jump_profile:
-            self.bf.clear(self.jump_age)
+            for cell in (self.jump_age, self.precise_z, self.precise_z + 1,
+                         self.precise_velocity, self.precise_velocity + 1):
+                self.bf.clear(cell)
 
     def vertical_step(self):
         profile = self.jump_profile
@@ -118,11 +130,18 @@ class SpatialKineticCampaign(KineticCampaign):
             bf.add(self.jump_age, 1)
             for age in range(1, profile.ticks):
                 with bf.equal(self.jump_age, age):
-                    bf.set(self.z, profile.altitude(age))
+                    height = profile.altitude(age)
+                    velocity = profile.velocity(age) & 0xffff
+                    for address, value in ((self.precise_z, height),
+                                           (self.precise_velocity, velocity)):
+                        bf.set(address, value & 0xff)
+                        bf.set(address + 1, value >> 8)
+                    bf.set(self.z, (height + 8) // 16)
                     if age == (profile.ticks + 1) // 2:
                         bf.set(self.air, 2)
             with bf.equal(self.jump_age, profile.ticks):
-                for cell in (self.air, self.jump_age, self.velocity, self.z):
+                for cell in (self.air, self.jump_age, self.velocity, self.z, self.precise_z,
+                             self.precise_z + 1, self.precise_velocity, self.precise_velocity + 1):
                     bf.clear(cell)
 
     def allocate_grid(self):
@@ -130,7 +149,18 @@ class SpatialKineticCampaign(KineticCampaign):
          self.ads_held, self.ads_active) = (self.bf.cells() for _ in range(6))
         if self.jump_profile:
             self.jump_age = self.bf.cells()
+            self.precise_z = self.bf.cells(2)
+            self.precise_velocity = self.bf.cells(2)
+            self.damage_band = self.bf.cells()
         return super().allocate_grid()
+
+    def descriptor(self):
+        base = super().descriptor()
+        if not self.jump_profile:
+            return base
+        extension = b"".join(cell.to_bytes(2, "little") for cell in
+                             (self.precise_z, self.precise_velocity))
+        return b"BFN\x03" + base[4:] + extension
 
     def stance_fields(self):
         return (*super().stance_fields(), self.sprint_held, self.ads_held)
@@ -299,6 +329,18 @@ class SpatialKineticCampaign(KineticCampaign):
                     bf.literal(b"BFS\x01\x03")
                     bf.go(self.target)
                     bf.emit(",")
+                    if self.jump_profile and weapon == 1:
+                        with bf.scratch() as target:
+                            self.math.split(self.target, 16, self.damage_band, target)
+                            bf.copy(target, self.target)
+
+    def hit_target(self, damage):
+        if self.jump_profile and damage == 3:
+            for band in range(3):
+                with self.bf.equal(self.damage_band, band):
+                    super().hit_target(damage - band)
+        else:
+            super().hit_target(damage)
 
 
 class RifleLabCampaign(SpatialKineticCampaign):
@@ -322,7 +364,9 @@ class RifleLabCampaign(SpatialKineticCampaign):
     def descriptor(self):
         extension = b"".join(cell.to_bytes(2, "little") for cell in
                              (self.rifle_mag, self.rifle_reserve))
-        return b"BFN\x02" + super().descriptor()[4:] + extension
+        base = super().descriptor()
+        version = 3 if self.jump_profile else 2
+        return b"BFN" + bytes((version,)) + base[4:] + extension
 
     def action(self, index, fire):
         if index != 7:

@@ -14,6 +14,7 @@ pub struct Layout {
     actors: [[usize; ACTOR_FIELDS]; MAX_ACTORS],
     count: usize,
     rifle: Option<[usize; 2]>,
+    vertical: Option<[usize; 2]>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -35,6 +36,9 @@ pub struct World<'a> {
     pub eye: u8,
     pub pitch: u8,
     pub height: u8,
+    pub vertical_position: u16,
+    pub vertical_velocity: i16,
+    pub precise_vertical: bool,
     pub tick: u16,
     pub hud: [u8; 12],
     pub flash: u8,
@@ -47,8 +51,8 @@ pub struct World<'a> {
 
 impl Layout {
     pub fn decode(bytes: &[u8], tape: &[u8]) -> Result<Self, &'static str> {
-        if bytes.len() < 8 || !matches!(&bytes[..4], b"BFN\x01" | b"BFN\x02") {
-            return Err("Native requires a BFN v1 or v2 Brainfuck artifact");
+        if bytes.len() < 8 || !matches!(&bytes[..4], b"BFN\x01" | b"BFN\x02" | b"BFN\x03") {
+            return Err("Native requires a BFN v1, v2 or v3 Brainfuck artifact");
         }
         let (width, height, count) = (
             usize::from(bytes[4]),
@@ -56,21 +60,29 @@ impl Layout {
             usize::from(bytes[6]),
         );
         let levels = bytes[7];
-        let extended = bytes[3] == 2;
+        let vertical = bytes[3] == 3;
+        let base_len = 8 + 2 * (FIELDS + count * ACTOR_FIELDS);
+        let extended = bytes[3] == 2 || (vertical && bytes.len() == base_len + 8);
         if !(4..=48).contains(&width)
             || !(4..=48).contains(&height)
             || count > MAX_ACTORS
             || levels == 0
-            || bytes.len() != 8 + 2 * (FIELDS + count * ACTOR_FIELDS + if extended { 2 } else { 0 })
+            || bytes.len() != base_len + 4 * (usize::from(extended) + usize::from(vertical))
         {
             return Err("invalid BFN dimensions or descriptor length");
         }
         let mut fields = [0; FIELDS];
         let mut actors = [[0; ACTOR_FIELDS]; MAX_ACTORS];
         let mut rifle = [0; 2];
+        let mut vertical_addresses = [0; 2];
         for (address, pair) in fields
             .iter_mut()
             .chain(actors[..count].iter_mut().flatten())
+            .chain(
+                vertical_addresses
+                    .iter_mut()
+                    .take(if vertical { 2 } else { 0 }),
+            )
             .chain(rifle.iter_mut().take(if extended { 2 } else { 0 }))
             .zip(bytes[8..].chunks_exact(2))
         {
@@ -94,6 +106,7 @@ impl Layout {
             actors,
             count,
             rifle: extended.then_some(rifle),
+            vertical: vertical.then_some(vertical_addresses),
         };
         layout.snapshot(tape)?;
         Ok(layout)
@@ -108,6 +121,11 @@ impl Layout {
                 .chain(self.actors[..self.count].iter().flatten())
                 .chain(self.rifle.iter().flatten())
                 .any(|&at| at >= tape.len())
+            || self
+                .vertical
+                .iter()
+                .flatten()
+                .any(|&at| at + 1 >= tape.len())
             || [1, 2, 25]
                 .into_iter()
                 .any(|index| self.fields[index] + 1 >= tape.len())
@@ -119,12 +137,22 @@ impl Layout {
         let [rifle_mag, rifle_reserve] = self
             .rifle
             .map_or([0, 0], |fields| fields.map(|at| tape[at]));
+        let (vertical_position, vertical_velocity) =
+            self.vertical
+                .map_or((u16::from(get(6)) * 16, 0), |[z, velocity]| {
+                    (
+                        u16::from_le_bytes([tape[z], tape[z + 1]]),
+                        i16::from_le_bytes([tape[velocity], tape[velocity + 1]]),
+                    )
+                });
         let (x, y, weapon) = (word(1), word(2), get(8));
         if !(16..((self.width - 1) as u16 * 16)).contains(&x)
             || !(16..((self.height - 1) as u16 * 16)).contains(&y)
             || get(4) > 48
             || get(5) > 16
             || get(6) > 48
+            || vertical_position > 48 * 16
+            || (self.vertical.is_some() && (vertical_position + 8) / 16 != u16::from(get(6)))
             || get(7) > 5
             || weapon > if self.rifle.is_some() { 3 } else { 2 }
             || rifle_mag > 30
@@ -192,6 +220,9 @@ impl Layout {
             eye: get(4),
             pitch: get(5),
             height: get(6),
+            vertical_position,
+            vertical_velocity,
+            precise_vertical: self.vertical.is_some(),
             tick: word(25),
             hud,
             flash: get(19),
@@ -217,6 +248,14 @@ impl Layout {
 }
 
 impl World<'_> {
+    pub fn spatial_eye(&self) -> u16 {
+        u16::from(self.eye.saturating_sub(self.height)) * 16 + self.vertical_position
+    }
+
+    pub fn eye_subunits(&self) -> f64 {
+        f64::from(self.spatial_eye()) / 16.0
+    }
+
     pub fn dimensions(&self) -> (usize, usize) {
         (self.layout.width, self.layout.height)
     }

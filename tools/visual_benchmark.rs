@@ -227,7 +227,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     |ch| BASIC_FONTS.get(ch),
                     native::RenderPose {
                         origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
-                        eye_subunits: f64::from(world.eye),
+                        eye_subunits: world.eye_subunits(),
                         hitboxes: show_hitboxes,
                         kinetic_weapon: Some(native::WeaponPose {
                             sprint: spatial_actors.sprint_visual,
@@ -313,12 +313,42 @@ mod integration {
     use super::*;
 
     #[test]
+    #[ignore = "requires the generated Genesis range fixtures"]
+    fn genesis_shotgun_damage_follows_the_authorized_distance_band() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        for (x, damage) in [(5, 3), (7, 2), (9, 1), (11, 0)] {
+            let source =
+                fs::read(Path::new(&directory).join(format!("genesis-shotgun-{x}.bf"))).unwrap();
+            let program = compiler::compile(&source).unwrap();
+            let mut vm = vm::Vm::new(30_000).unwrap();
+            let mut pipe = Pipe::default();
+            assert_eq!(
+                vm.run(&program, &mut pipe).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+            pipe.output.clear();
+            let mut actors = spatial_protocol::SpatialActors::default();
+            let hp = layout.snapshot(vm.tape.bytes()).unwrap().actors[0].hp;
+            pipe.input
+                .extend([129, 1, 128, 9, 129, 0, 132, 16, 128, 16, 132, 1, 128, 1]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let world = layout.snapshot(vm.tape.bytes()).unwrap();
+            assert_eq!(world.hud[1], 1);
+            assert_eq!(hp - world.actors[0].hp, damage, "target tile {x}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires the three generated Genesis jump profiles"]
     fn genesis_profiles_preserve_height_and_land_on_the_exact_tick() {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
         for (ms, ticks) in [(450, 27), (550, 33), (650, 39)] {
             let source =
-                fs::read(Path::new(&directory).join(format!("genesis-jump{ms}.bf"))).unwrap();
+                fs::read(Path::new(&directory).join(format!("genesis-v3-jump{ms}.bf"))).unwrap();
             let program = compiler::compile(&source).unwrap();
             let mut vm = vm::Vm::new(30_000).unwrap();
             let mut pipe = Pipe::default();
@@ -339,9 +369,19 @@ mod integration {
                     pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
                     vm::Stop::WaitingForInput
                 );
-                samples.push(layout.snapshot(vm.tape.bytes()).unwrap().height);
+                let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                assert!(world.precise_vertical);
+                assert_eq!(world.spatial_eye(), 192 + world.vertical_position);
+                if tick < ticks {
+                    let previous = samples.last().copied().unwrap_or(0);
+                    assert_eq!(
+                        world.vertical_velocity,
+                        world.vertical_position as i16 - previous as i16
+                    );
+                }
+                samples.push(world.vertical_position);
             }
-            assert_eq!(samples.iter().max(), Some(&10), "{ms} ms");
+            assert_eq!(samples.iter().max(), Some(&160), "{ms} ms");
             assert!(
                 samples[..ticks - 1].iter().all(|&height| height > 0),
                 "{ms} ms"
@@ -349,7 +389,8 @@ mod integration {
             assert_eq!(&samples[ticks - 1..], &[0, 0], "{ms} ms");
             assert!(samples
                 .windows(2)
-                .all(|pair| pair[0].abs_diff(pair[1]) <= 2));
+                .all(|pair| pair[0].abs_diff(pair[1]) <= 24));
+            assert!(samples.iter().any(|height| height % 16 != 0));
         }
     }
 
@@ -579,7 +620,7 @@ mod integration {
                         |_| None,
                         native::RenderPose {
                             origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
-                            eye_subunits: f64::from(world.eye),
+                            eye_subunits: world.eye_subunits(),
                             enemies: actors.positions(&world),
                             hitboxes: false,
                             kinetic_weapon: Some(native::WeaponPose {

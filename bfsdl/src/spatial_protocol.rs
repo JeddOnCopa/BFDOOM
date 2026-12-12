@@ -99,6 +99,7 @@ pub struct SpatialActors {
     pub sliding: bool,
     pub ads_visual: f64,
     rifle_recoil: u8,
+    pub extended_knife: bool,
     bodies: [Option<Body>; crate::bridge::MAX_ACTORS],
 }
 
@@ -310,6 +311,38 @@ fn rifle_offsets(serial: u8, recoil: u8, ads: bool) -> (i32, i32) {
     (lateral, i32::from(recoil) * scale)
 }
 
+#[derive(Clone, Copy)]
+struct WeaponDefinition {
+    max_range: i32,
+    effective_range: i32,
+    middle_range: i32,
+}
+
+const fn range_tiles(max: i32, effective: i32, middle: i32) -> WeaponDefinition {
+    WeaponDefinition {
+        max_range: max * spatial::TILE,
+        effective_range: effective * spatial::TILE,
+        middle_range: middle * spatial::TILE,
+    }
+}
+
+const GENESIS_FIREARMS: [WeaponDefinition; 4] = [
+    range_tiles(12, 8, 12),
+    range_tiles(7, 3, 5),
+    range_tiles(0, 0, 0),
+    range_tiles(20, 14, 20),
+];
+
+fn shotgun_band(distance: spatial::Fraction, spec: WeaponDefinition) -> u8 {
+    if distance.within(spec.max_range, spec.effective_range) {
+        0
+    } else if distance.within(spec.max_range, spec.middle_range) {
+        1
+    } else {
+        2
+    }
+}
+
 fn attack_reply(
     world: &crate::bridge::World<'_>,
     actors: &SpatialActors,
@@ -321,9 +354,19 @@ fn attack_reply(
     let start = [
         i32::from(world.x) * 16,
         i32::from(world.y) * 16,
-        i32::from(world.eye) * 16,
+        i32::from(world.spatial_eye()),
     ];
-    let range = if knife { TILE / 2 } else { 72 * TILE };
+    let definition = GENESIS_FIREARMS[usize::from(world.hud[1])];
+    let range = match (world.precise_vertical, knife) {
+        (true, true) if actors.extended_knife => TILE,
+        (true, true) => 3 * TILE / 4,
+        (false, true) => TILE / 2,
+        (true, false) => definition.max_range,
+        (false, false) => 72 * TILE,
+    };
+    if range == 0 {
+        return 0;
+    }
     let (fx, fy) = crate::native::aim_vector(world.yaw);
     let end = [
         start[0] + (fx * f64::from(range) - fy * f64::from(side * range / 256)).round() as i32,
@@ -353,7 +396,13 @@ fn attack_reply(
             })
         })
     });
-    spatial::query_volumes(start, end, bodies, obstacles).unwrap_or(0)
+    spatial::query_volume_entry(start, end, bodies, obstacles).map_or(0, |(id, distance)| {
+        if world.precise_vertical && world.hud[1] == 1 && !knife {
+            id | (shotgun_band(distance, definition) << 4)
+        } else {
+            id
+        }
+    })
 }
 
 #[cfg(test)]
@@ -438,5 +487,49 @@ mod tests {
         assert_eq!(hip, rifle_offsets(11, 8, false));
         let aimed = rifle_offsets(3, 8, true);
         assert_eq!(hip, (aimed.0 * 2, aimed.1 * 2));
+    }
+    #[test]
+    fn shotgun_distance_bands_use_exact_impact_boundaries() {
+        let spec = GENESIS_FIREARMS[1];
+        for (x, expected) in [
+            (768, Some(0)),
+            (769, Some(1)),
+            (1280, Some(1)),
+            (1281, Some(2)),
+            (1791, Some(2)),
+            (1792, None),
+        ] {
+            let target = [(i64::from(x), i64::from(x + 8)), (0, 8), (0, 8)];
+            let hit =
+                spatial::query_volume_entry([0, 1, 1], [spec.max_range, 1, 1], [(1, target)], []);
+            assert_eq!(
+                hit.map(|(_, distance)| shotgun_band(distance, spec)),
+                expected
+            );
+        }
+    }
+    #[test]
+    fn genesis_knife_reach_selects_between_three_quarters_and_one_tile() {
+        let (descriptor, tape) = crate::bridge::tests::fixture();
+        let layout = crate::bridge::Layout::decode(&descriptor, &tape).unwrap();
+        let mut world = layout.snapshot(&tape).unwrap();
+        world.x = 40;
+        world.y = 40;
+        world.yaw = 0;
+        world.pitch = 8;
+        world.eye = 10;
+        world.precise_vertical = true;
+        world.hud[1] = 2;
+        world.actors[0] = crate::bridge::Actor {
+            x: 3,
+            y: 2,
+            hp: 1,
+            kind: b'E',
+            ..crate::bridge::Actor::default()
+        };
+        let mut actors = SpatialActors::default();
+        assert_eq!(attack_reply(&world, &actors, true, (0, 0)), 0);
+        actors.extended_knife = true;
+        assert_eq!(attack_reply(&world, &actors, true, (0, 0)), 1);
     }
 }

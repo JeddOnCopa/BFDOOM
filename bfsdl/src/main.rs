@@ -32,6 +32,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Args {
     source: Option<PathBuf>,
     bindings: Option<PathBuf>,
+    extended_knife: bool,
     mouse_off: bool,
     combat_input: bool,
     monochrome: bool,
@@ -57,12 +58,13 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--bindings") => {
                 args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
             }
+            Some("--extended-knife") => args.extended_knife = true,
             Some("--no-mouse") => args.mouse_off = true,
             Some("--combat-input") => args.combat_input = true,
             Some("--hybrid") => args.hybrid = true,
@@ -447,6 +449,7 @@ fn run(args: Args) -> Result<()> {
     let mut hitboxes = false;
     let mut weapon_motion = native::WeaponMotion::default();
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
+    spatial_actors.extended_knife = args.extended_knife;
     let mut enemy_motion = native::EnemyMotion::default();
     let mut planar_camera = native::PlanarCamera::default();
     let mut stance_camera = native::StanceCamera::default();
@@ -650,7 +653,9 @@ fn run(args: Args) -> Result<()> {
                     return Err("Native core exceeded its per-batch dispatch limit".into());
                 }
                 if !args.native
-                    && (pipe.output.starts_with(b"BFN\x01") || pipe.output.starts_with(b"BFN\x02"))
+                    && (pipe.output.starts_with(b"BFN\x01")
+                        || pipe.output.starts_with(b"BFN\x02")
+                        || pipe.output.starts_with(b"BFN\x03"))
                 {
                     return Err("This artifact requires --native".into());
                 }

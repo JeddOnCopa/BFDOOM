@@ -160,6 +160,9 @@ impl StanceTransition {
 
 impl StanceCamera {
     pub fn eye(&mut self, world: &World<'_>, now: Instant) -> f64 {
+        if world.precise_vertical {
+            return world.eye_subunits();
+        }
         self.sample(
             world.hud[7],
             world.eye,
@@ -429,7 +432,7 @@ impl Renderer {
             font,
             RenderPose {
                 origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
-                eye_subunits: f64::from(world.eye),
+                eye_subunits: world.eye_subunits(),
                 enemies: world.actors.map(center),
                 hitboxes: false,
                 kinetic_weapon: None,

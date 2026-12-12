@@ -77,9 +77,14 @@ pub(crate) fn footprint_overlaps(a: Body, b: Body) -> bool {
 
 /// Exact segment parameter. Ratios are compared without rounding.
 #[derive(Clone, Copy, Debug)]
-struct Fraction(i64, i64);
+pub(crate) struct Fraction(i64, i64);
 
 impl Fraction {
+    pub(crate) fn within(self, range: i32, threshold: i32) -> bool {
+        self.cmp(Self(i64::from(threshold), i64::from(range)))
+            .is_le()
+    }
+
     fn cmp(self, other: Self) -> std::cmp::Ordering {
         (i128::from(self.0) * i128::from(other.1)).cmp(&(i128::from(other.0) * i128::from(self.1)))
     }
@@ -145,6 +150,15 @@ pub(crate) fn query_volumes(
     targets: impl IntoIterator<Item = (u8, [(i64, i64); 3])>,
     obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
 ) -> Option<u8> {
+    query_volume_entry(start, end, targets, obstacles).map(|(id, _)| id)
+}
+
+pub(crate) fn query_volume_entry(
+    start: [i32; 3],
+    end: [i32; 3],
+    targets: impl IntoIterator<Item = (u8, [(i64, i64); 3])>,
+    obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
+) -> Option<(u8, Fraction)> {
     let wall = obstacles
         .into_iter()
         .filter_map(|volume| segment_entry(start, end, volume))
@@ -154,7 +168,6 @@ pub(crate) fn query_volumes(
         .filter_map(|(id, volume)| segment_entry(start, end, volume).map(|distance| (id, distance)))
         .filter(|(_, distance)| wall.is_none_or(|wall| distance.cmp(wall).is_lt()))
         .min_by(|(a_id, a), (b_id, b)| a.cmp(*b).then_with(|| a_id.cmp(b_id)))
-        .map(|(id, _)| id)
 }
 
 #[cfg(test)]
