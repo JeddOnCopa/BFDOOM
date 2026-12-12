@@ -19,6 +19,16 @@ From the feature worktree, with an authorized Windows MSVC toolchain and SDL pre
 
 See the base project's Native controls. The preview leaves crouch, jump, weapons and inventory on their existing bindings.
 
-## Remaining P0 work
+## Contact, hitboxes and sprint
 
-Brainfuck still uses tile goals for AI adjacency and older collision rules, so those can differ temporarily from the host body. The Rust sweep currently covers static geometry and doors. Actor separation and contact with the player need to use physical positions. The current framebuffer shows the latest 60 Hz pose and retains transparent sprite art within the nominal impact volume. Subtick rendering, hitbox debug view and physical acceptance remain pending. There is no new performance benchmark or screenshot at this checkpoint. Sprint, Sprint-to-Fire, slide and Weapon Visual Fidelity remain pending.
+In the experimental profile Rust checks the proposed player footprint against the map and live actors. Enemy sweeps check the same footprints and reject overlap with the player and other live actors. AI melee proximity uses the physical enemy pose, a one-tile radial reach and a line-of-sight check. Rust reports the attack direction for the guard; Brainfuck reduces health.
+
+Firearm hitboxes approximate the silhouette with three axis-aligned volumes. Lower body, torso and head use 70%, 84% and 46% of the nominal width. The lower volume covers both legs to tolerate animation. This keeps collision cost constant and rejects shots beside the head and above the silhouette. Oblique views and the gap between the legs remain approximations. Player melee retains the earlier ray test.
+
+Left Shift + W enables sprint when grounded, standing and unguarded. Walking uses a fixed-point divisor of 64 and sprint uses 43, roughly 149% walking speed. Sprint cancels on crouch, airborne state, guard, W release or reverse input. Brainfuck blocks firearm and melee attacks while sprinting and for 9 simulation ticks after a pistol sprint, 17 for shotgun. Knife recovery is 9 experimental ticks. The release does not yet animate a one-arm pose. Recovery times require physical acceptance.
+
+The focused automated replay verifies speed, ammunition conservation and absence of a firearm geometry request during the sprint and recovery windows. Victory and defeat recordings still match at two render cadences with the new contact rules. The headless library tests cover the simplified silhouette and exact footprint boundary.
+
+## Remaining checks and features
+
+Debug hitbox presentation, player melee migration, MSVC validation, performance measurements and physical acceptance remain pending. Sprint animation, slide, Weapon Visual Fidelity, recoil, vibration, ADS and the automatic rifle remain pending. Brainfuck still retains target tiles and historical AI scheduling.

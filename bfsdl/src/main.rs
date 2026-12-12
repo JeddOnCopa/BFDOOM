@@ -501,6 +501,15 @@ fn run(args: Args) -> Result<()> {
                     ..
                 } if input.focused => input.pause(&mut packets),
                 Event::KeyDown {
+                    keycode: Some(Keycode::LShift),
+                    repeat: false,
+                    ..
+                } if args.native => input.stance(4, true, &mut packets),
+                Event::KeyUp {
+                    keycode: Some(Keycode::LShift),
+                    ..
+                } if args.native => input.stance(4, false, &mut packets),
+                Event::KeyDown {
                     keycode: Some(Keycode::LCtrl),
                     ..
                 } => input.stance(2, true, &mut packets),

@@ -51,8 +51,12 @@ class CombatCampaign(ExpansionCampaign):
         with bf.equal(self.command, 137):
             bf.go(payload)
             bf.emit(",")
-            for index, bit in self.fields(payload, 2):
-                bf.copy(bit, (self.blocking, self.crouching)[index])
+            stance = self.stance_fields()
+            for index, bit in self.fields(payload, len(stance)):
+                bf.copy(bit, stance[index])
+
+    def stance_fields(self):
+        return self.blocking, self.crouching
 
     def action(self, index, fire):
         if index == 6:

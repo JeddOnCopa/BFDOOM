@@ -273,6 +273,50 @@ mod integration {
 
     #[test]
     #[ignore = "requires the generated Kinetic spatial-preview campaign"]
+    fn sprint_to_fire_waits_for_simulation_recovery() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source =
+            fs::read(Path::new(&directory).join("kinetic-spatial-continuous-campaign.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe::default();
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let mut actors = spatial_protocol::SpatialActors::default();
+        let mut run = |bytes: &[u8]| {
+            pipe.input.extend(bytes);
+            let mut queries = 0;
+            loop {
+                assert_eq!(
+                    vm.run(&program, &mut pipe).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+                let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                if !spatial_protocol::is_host_request(&pipe.output) {
+                    return (world.x, world.hud[9], queries);
+                }
+                if pipe.output == spatial_protocol::FIREARM_QUERY {
+                    queries += 1;
+                }
+                let reply = actors.service(&pipe.output, &world);
+                pipe.output.clear();
+                pipe.input.push_front(reply);
+            }
+        };
+        let (start, mag, _) = run(&[]);
+        let (sprinted, after, queries) = run(&[137, 4, 129, 1, 131, 1, 128, 4]);
+        assert!(sprinted - start > 4);
+        assert_eq!((after, queries), (mag, 0));
+        assert_eq!((run(&[137, 0, 129, 0, 128, 9]).1), mag);
+        assert_eq!((run(&[128, 1]).1), mag - 1);
+    }
+
+    #[test]
+    #[ignore = "requires the generated Kinetic spatial-preview campaign"]
     fn kinetic_spatial_campaign_replay_is_deterministic() {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
         let directory = Path::new(&directory);

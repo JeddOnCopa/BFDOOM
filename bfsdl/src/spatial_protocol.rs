@@ -77,7 +77,13 @@ pub const FIREARM_QUERY: &[u8] = b"BFS\x01\x03";
 pub const SPATIAL_TICK: &[u8] = b"BFS\x01\x04";
 
 pub fn is_host_request(bytes: &[u8]) -> bool {
-    matches!(bytes, FIREARM_QUERY | SPATIAL_TICK)
+    matches!(
+        bytes,
+        FIREARM_QUERY
+            | SPATIAL_TICK
+            | [b'B', b'F', b'S', 1, 5, _]
+            | [b'B', b'F', b'S', 1, 6, _, _, _, _]
+    )
 }
 
 #[derive(Default)]
@@ -105,18 +111,30 @@ impl SpatialActors {
         if self.level.replace(level) != Some(level) {
             self.bodies.fill(None);
         }
-        for (slot, actor) in self.bodies.iter_mut().zip(world.actors) {
+        let player = player_body(world.x, world.y);
+        for index in 0..self.bodies.len() {
+            let actor = world.actors[index];
             if actor.hp == 0 {
                 continue;
             }
             let goal = actor_body(actor);
-            let body = slot.get_or_insert(goal);
+            let mut body = self.bodies[index].unwrap_or(goal);
             let step = |target: i32, current: i32| (target - current).clamp(-18, 18) as i16;
-            body.advance(
+            body.advance_with(
                 step(goal.center.x, body.center.x),
                 step(goal.center.y, body.center.y),
-                |x, y| crate::native::surface_height(world.tile(x, y)).is_some(),
+                |candidate| {
+                    candidate
+                        .fits(&|x, y| crate::native::surface_height(world.tile(x, y)).is_some())
+                        && !spatial::footprint_overlaps(candidate, player)
+                        && !world.actors.iter().enumerate().any(|(other, actor)| {
+                            other != index
+                                && actor.hp != 0
+                                && spatial::footprint_overlaps(candidate, self.body(other, world))
+                        })
+                },
             );
+            self.bodies[index] = Some(body);
         }
     }
 
@@ -151,9 +169,85 @@ impl SpatialActors {
                 0
             }
             FIREARM_QUERY => firearm_reply(world, self),
+            [b'B', b'F', b'S', 1, 5, id] => self.contact_side(*id, world),
+            [b'B', b'F', b'S', 1, 6, x0, x1, y0, y1] => {
+                let player = player_body(
+                    u16::from_le_bytes([*x0, *x1]),
+                    u16::from_le_bytes([*y0, *y1]),
+                );
+                let clear = player.fits(&|x, y| matches!(world.tile(x, y), b'#' | b'D'))
+                    && !world.actors.iter().enumerate().any(|(index, actor)| {
+                        actor.hp != 0
+                            && spatial::footprint_overlaps(player, self.body(index, world))
+                    });
+                u8::from(!clear)
+            }
             _ => unreachable!("only recognized requests are serviced"),
         }
     }
+    fn contact_side(&self, id: u8, world: &crate::bridge::World<'_>) -> u8 {
+        let Some(index) = id
+            .checked_sub(1)
+            .map(usize::from)
+            .filter(|&index| index < world.actors.len())
+        else {
+            return 0;
+        };
+        if world.actors[index].hp == 0 {
+            return 0;
+        }
+        let player = player_body(world.x, world.y).center;
+        let enemy = self.body(index, world).center;
+        let (dx, dy) = (enemy.x - player.x, enemy.y - player.y);
+        if dx * dx + dy * dy > spatial::TILE * spatial::TILE {
+            return 0;
+        }
+        let origin = (f64::from(player.x) / 256.0, f64::from(player.y) / 256.0);
+        let ray = (f64::from(dx) / 256.0, f64::from(dy) / 256.0);
+        if crate::native::cast(world, origin, ray).is_some_and(|hit| hit.depth < 1.0) {
+            return 0;
+        }
+        let (fx, fy) = crate::native::aim_vector(world.yaw);
+        let fwd = f64::from(dx) * fx + f64::from(dy) * fy;
+        let side = f64::from(dy) * fx - f64::from(dx) * fy;
+        if fwd.abs() >= side.abs() {
+            if fwd >= 0.0 {
+                1
+            } else {
+                3
+            }
+        } else if side >= 0.0 {
+            2
+        } else {
+            4
+        }
+    }
+}
+
+fn player_body(x: u16, y: u16) -> Body {
+    Body {
+        center: spatial::Point {
+            x: i32::from(x) * 16,
+            y: i32::from(y) * 16,
+        },
+        half_width: 32,
+        height: 256,
+    }
+}
+
+fn silhouette_volumes(body: Body) -> [[(i64, i64); 3]; 3] {
+    let width = i64::from(body.half_width);
+    let height = i64::from(body.height);
+    // Lower body, torso and head. Use a single lower volume to tolerate leg animation.
+    [(70, 0, 32), (84, 32, 74), (46, 74, 100)].map(|(scale, bottom, top)| {
+        let reach = (width * scale / 100).max(1);
+        let (x, y) = (i64::from(body.center.x), i64::from(body.center.y));
+        [
+            (x - reach, x + reach),
+            (y - reach, y + reach),
+            (height * bottom / 100, height * top / 100),
+        ]
+    })
 }
 
 fn firearm_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors) -> u8 {
@@ -176,7 +270,9 @@ fn firearm_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors) -> u8
         .iter()
         .enumerate()
         .filter(|(_, actor)| actor.hp > 0)
-        .map(|(index, _)| (index as u8 + 1, actors.body(index, world)));
+        .flat_map(|(index, _)| {
+            silhouette_volumes(actors.body(index, world)).map(|volume| (index as u8 + 1, volume))
+        });
     let (width, height) = world.dimensions();
     let obstacles = (0..width as i32).flat_map(|x| {
         (0..height as i32).filter_map(move |y| {
@@ -192,7 +288,7 @@ fn firearm_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors) -> u8
             })
         })
     });
-    spatial::query_hit(start, end, bodies, obstacles).unwrap_or(0)
+    spatial::query_volumes(start, end, bodies, obstacles).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -240,5 +336,35 @@ mod tests {
             []
         )
         .is_err());
+    }
+    #[test]
+    fn silhouette_rejects_shots_outside_head_and_torso() {
+        let body = Body {
+            center: Point { x: 512, y: 512 },
+            half_width: 50,
+            height: 200,
+        };
+        let hit = |y, z| {
+            spatial::query_volumes(
+                [300, y, z],
+                [700, y, z],
+                silhouette_volumes(body).map(|volume| (1, volume)),
+                [],
+            )
+        };
+        assert_eq!(hit(512, 180), Some(1));
+        assert_eq!(hit(540, 180), None);
+        assert_eq!(hit(540, 120), Some(1));
+        assert_eq!(hit(556, 120), None);
+        assert_eq!(hit(512, 200), None);
+    }
+
+    #[test]
+    fn touching_footprints_allow_sliding_without_overlap() {
+        let first = player_body(32, 32);
+        let mut second = player_body(36, 32);
+        assert!(!spatial::footprint_overlaps(first, second));
+        second.center.x -= 1;
+        assert!(spatial::footprint_overlaps(first, second));
     }
 }

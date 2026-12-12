@@ -17,7 +17,7 @@ pub struct Body {
 }
 
 impl Body {
-    fn fits(self, map: &impl Fn(i32, i32) -> bool) -> bool {
+    pub(crate) fn fits(self, map: &impl Fn(i32, i32) -> bool) -> bool {
         let [(left, right), (top, bottom), _] = self.volume();
         if left >= right || top >= bottom {
             return false;
@@ -29,6 +29,10 @@ impl Body {
     /// Sweep a bounded per-tick delta along X then Y, retaining wall sliding.
     /// Checking each crossed footprint prevents tunnelling through corners.
     pub fn advance(&mut self, dx: i16, dy: i16, blocked: impl Fn(i32, i32) -> bool) {
+        self.advance_with(dx, dy, |candidate| candidate.fits(&blocked));
+    }
+
+    pub(crate) fn advance_with(&mut self, dx: i16, dy: i16, fits: impl Fn(Self) -> bool) {
         for (x_axis, delta) in [(true, dx), (false, dy)] {
             for _ in 0..delta.unsigned_abs().min(TILE as u16) {
                 let mut candidate = *self;
@@ -41,7 +45,7 @@ impl Body {
                     break;
                 };
                 *coordinate = next;
-                if !candidate.fits(&blocked) {
+                if !fits(candidate) {
                     break;
                 }
                 *self = candidate;
@@ -61,6 +65,14 @@ impl Body {
             (0, i64::from(self.height)),
         ]
     }
+}
+
+pub(crate) fn footprint_overlaps(a: Body, b: Body) -> bool {
+    a.volume()
+        .into_iter()
+        .zip(b.volume())
+        .take(2)
+        .all(|((alo, ahi), (blo, bhi))| alo < bhi && blo < ahi)
 }
 
 /// Exact segment parameter. Ratios are compared without rounding.
@@ -119,15 +131,27 @@ pub fn query_hit(
     bodies: impl IntoIterator<Item = (u8, Body)>,
     obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
 ) -> Option<u8> {
+    query_volumes(
+        start,
+        end,
+        bodies.into_iter().map(|(id, body)| (id, body.volume())),
+        obstacles,
+    )
+}
+
+pub(crate) fn query_volumes(
+    start: [i32; 3],
+    end: [i32; 3],
+    targets: impl IntoIterator<Item = (u8, [(i64, i64); 3])>,
+    obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
+) -> Option<u8> {
     let wall = obstacles
         .into_iter()
         .filter_map(|volume| segment_entry(start, end, volume))
         .min_by(|a, b| a.cmp(*b));
-    bodies
+    targets
         .into_iter()
-        .filter_map(|(id, body)| {
-            segment_entry(start, end, body.volume()).map(|distance| (id, distance))
-        })
+        .filter_map(|(id, volume)| segment_entry(start, end, volume).map(|distance| (id, distance)))
         .filter(|(_, distance)| wall.is_none_or(|wall| distance.cmp(wall).is_lt()))
         .min_by(|(a_id, a), (b_id, b)| a.cmp(*b).then_with(|| a_id.cmp(b_id)))
         .map(|(id, _)| id)

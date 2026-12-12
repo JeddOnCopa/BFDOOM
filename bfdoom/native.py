@@ -69,6 +69,54 @@ class KineticCampaign(NativeCampaign):
 
 
 class SpatialKineticCampaign(KineticCampaign):
+    sprint_divisor = 43
+    sprint_recovery = (9, 17, 9)
+
+    def allocate_grid(self):
+        self.sprint_held, self.sprint_active, self.weapon_recovery = (
+            self.bf.cells() for _ in range(3)
+        )
+        return super().allocate_grid()
+
+    def stance_fields(self):
+        return (*super().stance_fields(), self.sprint_held)
+
+    def update_sprint(self):
+        bf = self.bf
+        with bf.scratch() as was_sprinting:
+            bf.copy(self.sprint_active, was_sprinting)
+            bf.clear(self.sprint_active)
+            forward, backward = self.held[:2]
+            with bf.nonzero(self.sprint_held):
+                with bf.nonzero(forward):
+                    with bf.zero(backward):
+                        with bf.zero(self.crouching):
+                            with bf.zero(self.air):
+                                with bf.zero(self.blocking):
+                                    bf.set(self.sprint_active, 1)
+            with bf.zero(self.sprint_active):
+                with bf.nonzero(self.weapon_recovery):
+                    bf.add(self.weapon_recovery, -1)
+            with bf.nonzero(self.sprint_active):
+                for weapon, duration in enumerate(self.sprint_recovery):
+                    with bf.equal(self.weapon, weapon):
+                        bf.set(self.weapon_recovery, duration + 1)
+            bf.add_from(self.sprint_active, was_sprinting)
+            with bf.equal(was_sprinting, 1):
+                bf.clear(self.x_error)
+                bf.clear(self.y_error)
+
+    def move_heading(self, angle, dx, on_enter, divisor=8):
+        bf = self.bf
+        with bf.zero(self.sprint_active):
+            super().move_heading(angle, dx, on_enter, divisor)
+        with bf.nonzero(self.sprint_active):
+            super().move_heading(angle, dx, on_enter, self.sprint_divisor)
+
+    def attack(self):
+        with self.bf.zero(self.weapon_recovery):
+            super().attack()
+
     def tick(self):
         bf = self.bf
         with bf.zero(self.paused):
@@ -76,7 +124,37 @@ class SpatialKineticCampaign(KineticCampaign):
                 bf.literal(b"BFS\x01\x04")
                 bf.go(acknowledgement)
                 bf.emit(",")
+            self.update_sprint()
         super().tick()
+
+    def free_position(self, x, y, blocked):
+        bf = self.bf
+        bf.literal(b"BFS\x01\x06")
+        for cell in (x, x + 1, y, y + 1):
+            bf.output(cell)
+        bf.go(blocked)
+        bf.emit(",")
+
+    def deal_adjacent_damage(self, attacker, requested, health, actual):
+        bf = self.bf
+        index = next(i for i, entry in enumerate(self.enemies) if entry[0] == attacker)
+        bf.clear(actual)
+        with bf.scratch(2) as side:
+            remaining = side + 1
+            bf.literal(bytes((66, 70, 83, 1, 5, index + 1)))
+            bf.go(side)
+            bf.emit(",")
+            with bf.nonzero(side):
+                bf.copy(requested, remaining)
+                with bf.nonzero(self.blocking):
+                    with bf.equal(side, 1):
+                        bf.clear(remaining)
+                        bf.set(self.guard_impact, 8)
+                with bf.loop(remaining):
+                    bf.add(remaining, -1)
+                    with bf.nonzero(health):
+                        bf.add(health, -1)
+                        bf.add(actual, 1)
 
     def aim(self):
         # The host services this request at the exact VM input boundary.
