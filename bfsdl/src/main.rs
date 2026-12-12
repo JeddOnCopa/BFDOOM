@@ -409,6 +409,7 @@ fn run(args: Args) -> Result<()> {
     });
     let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
+    let mut stance_camera = native::StanceCamera::default();
     let mut native_snapshot = Samples::default();
     let mut native_dda = Samples::default();
     let mut native_raster = Samples::default();
@@ -601,10 +602,15 @@ fn run(args: Args) -> Result<()> {
                 let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
                 native_snapshot.push(started.elapsed());
                 let started = Instant::now();
-                let dda =
-                    native_renderer.draw(&world, lens.unwrap(), graphical, &mut pixels, |ch| {
-                        BASIC_FONTS.get(ch)
-                    });
+                let eye = stance_camera.eye(&world, started);
+                let dda = native_renderer.draw_with_eye(
+                    &world,
+                    lens.unwrap(),
+                    graphical,
+                    &mut pixels,
+                    |ch| BASIC_FONTS.get(ch),
+                    eye,
+                );
                 let elapsed = started.elapsed();
                 native_dda.push(dda);
                 native_raster.push(elapsed.saturating_sub(dda));

@@ -136,6 +136,58 @@ pub struct Renderer {
     map: Vec<u8>,
 }
 
+/// Interpolates the stance component of eye height. The current authoritative
+/// vertical displacement is added immediately, including during a stance change.
+#[derive(Default)]
+pub struct StanceCamera {
+    transition: Option<StanceTransition>,
+}
+
+struct StanceTransition {
+    level: u8,
+    from: f64,
+    target: f64,
+    started: Instant,
+}
+
+impl StanceTransition {
+    fn sample(&self, now: Instant) -> f64 {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f64();
+        let t = (elapsed / 0.08).min(1.0);
+        self.from + (self.target - self.from) * t
+    }
+}
+
+impl StanceCamera {
+    pub fn eye(&mut self, world: &World<'_>, now: Instant) -> f64 {
+        self.sample(
+            world.hud[7],
+            world.eye,
+            world.height,
+            world.hud[4] != 0,
+            now,
+        )
+    }
+
+    fn sample(&mut self, level: u8, eye: u8, jump: u8, paused: bool, now: Instant) -> f64 {
+        let jump = f64::from(jump);
+        let target = f64::from(eye) - jump;
+        let previous = self
+            .transition
+            .as_ref()
+            .filter(|pose| pose.level == level && !paused);
+        if previous.is_none_or(|pose| pose.target != target) {
+            self.transition = Some(StanceTransition {
+                level,
+                from: previous.map_or(target, |pose| pose.sample(now)),
+                target,
+                started: now,
+            });
+        }
+        self.transition.as_ref().unwrap().sample(now) + jump
+    }
+}
+
 fn camera(yaw: u8) -> (f64, f64) {
     let angle = f64::from(yaw) * std::f64::consts::TAU / 256.0;
     let x = (64.0 * angle.cos()).round();
@@ -162,12 +214,24 @@ impl Renderer {
         rgb: &mut Vec<u8>,
         font: impl Fn(char) -> Option<[u8; 8]>,
     ) -> Duration {
+        self.draw_with_eye(world, lens, options, rgb, font, f64::from(world.eye))
+    }
+
+    pub fn draw_with_eye(
+        &mut self,
+        world: &World<'_>,
+        lens: Lens,
+        options: Options,
+        rgb: &mut Vec<u8>,
+        font: impl Fn(char) -> Option<[u8; 8]>,
+        eye_subunits: f64,
+    ) -> Duration {
         let (width, height) = lens.size;
         let view = height - 12;
         rgb.resize(width * height * 3, 0);
         self.depths.resize(lens.rays, f64::INFINITY);
         let origin = (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0);
-        let eye = f64::from(world.eye) / 16.0;
+        let eye = eye_subunits / 16.0;
         let (fx, fy) = camera(world.yaw);
         let horizon = view as f64 / 2.0 + (f64::from(world.pitch) - 8.0) * lens.focal / 8.0;
         let started = Instant::now();
@@ -474,5 +538,37 @@ mod tests {
         renderer.depths.fill(4.0);
         renderer.sprite(enemy, lens, 94.0, 0.75, 188, &mut pixels, false);
         assert!(pixels.iter().any(|&value| value != 0));
+    }
+}
+
+#[cfg(test)]
+mod stance_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn stance_interpolates_by_time_without_delaying_jump() {
+        let start = Instant::now();
+        let mut camera = StanceCamera::default();
+        assert_eq!(camera.sample(0, 12, 0, false, start), 12.0);
+        assert_eq!(camera.sample(0, 7, 0, false, start), 12.0);
+        let midway = start + Duration::from_millis(40);
+        assert_eq!(camera.sample(0, 11, 4, false, midway), 13.5);
+        assert_eq!(
+            camera.sample(0, 11, 4, false, start + Duration::from_millis(80)),
+            11.0
+        );
+    }
+
+    #[test]
+    fn reversing_stance_is_continuous_and_level_change_resets() {
+        let start = Instant::now();
+        let mut camera = StanceCamera::default();
+        camera.sample(0, 12, 0, false, start);
+        camera.sample(0, 7, 0, false, start);
+        let midway = start + Duration::from_millis(40);
+        assert_eq!(camera.sample(0, 12, 0, false, midway), 9.5);
+        assert_eq!(camera.sample(1, 7, 0, false, midway), 7.0);
+        assert_eq!(camera.sample(1, 12, 0, true, midway), 12.0);
     }
 }
