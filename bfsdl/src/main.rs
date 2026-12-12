@@ -55,7 +55,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
@@ -375,7 +375,7 @@ fn run(args: Args) -> Result<()> {
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let mut window = video
-        .window("BFEngine", 1000, 580)
+        .window("Arithmetic Warfare", 1000, 580)
         .resizable()
         .position_centered()
         .build()?;
@@ -541,13 +541,13 @@ fn run(args: Args) -> Result<()> {
                     ..
                 } if args.native => input.stance(4, false, &mut packets),
                 Event::KeyDown {
-                    keycode: Some(Keycode::LCtrl),
+                    keycode: Some(key @ (Keycode::C | Keycode::LCtrl)),
                     ..
-                } => input.stance(2, true, &mut packets),
+                } => input.crouch(key == Keycode::LCtrl, true, &mut packets),
                 Event::KeyUp {
-                    keycode: Some(Keycode::LCtrl),
+                    keycode: Some(key @ (Keycode::C | Keycode::LCtrl)),
                     ..
-                } => input.stance(2, false, &mut packets),
+                } => input.crouch(key == Keycode::LCtrl, false, &mut packets),
                 Event::KeyDown {
                     keycode: Some(key),
                     repeat: false,
@@ -833,7 +833,7 @@ fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
+pub(crate) fn main() -> Result<()> {
     if let Some(args) = options()? {
         run(args)?;
     }

@@ -8,6 +8,7 @@ pub struct Controls {
     actions: u8,
     combat_input: bool,
     stance: u8,
+    crouch_sources: u8,
     mouse_down: bool,
     fraction: f64,
     vertical_fraction: f64,
@@ -51,6 +52,20 @@ impl Controls {
                 self.actions &= !mask;
             }
         }
+    }
+
+    /// Both physical bindings feed a single logical hold action.
+    pub fn crouch(&mut self, secondary: bool, down: bool, bytes: &mut Vec<u8>) {
+        if !self.combat_input || !self.focused || self.paused {
+            return;
+        }
+        let mask = if secondary { 2 } else { 1 };
+        if down {
+            self.crouch_sources |= mask;
+        } else {
+            self.crouch_sources &= !mask;
+        }
+        self.stance(2, self.crouch_sources != 0, bytes);
     }
 
     pub fn stance(&mut self, bit: u8, down: bool, bytes: &mut Vec<u8>) {
@@ -114,6 +129,7 @@ impl Controls {
         self.fraction = 0.0;
         self.vertical_fraction = 0.0;
         self.mouse_down = false;
+        self.crouch_sources = 0;
         bytes.extend([129, 0, 131, 0]);
         if self.stance != 0 {
             self.stance = 0;
@@ -138,6 +154,28 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crouch_bindings_share_one_hold_and_clear_on_focus_loss() {
+        let mut controls = Controls::new(true);
+        let mut packets = Vec::new();
+        controls.focus(true, &mut packets);
+        controls.crouch(false, true, &mut packets);
+        controls.crouch(true, true, &mut packets);
+        controls.crouch(false, false, &mut packets);
+        assert_eq!(packets, [137, 2]);
+        controls.crouch(true, false, &mut packets);
+        assert_eq!(packets, [137, 2, 137, 0]);
+
+        controls.crouch(true, true, &mut packets);
+        controls.focus(false, &mut packets);
+        controls.focus(true, &mut packets);
+        controls.pause(&mut packets);
+        packets.clear();
+        controls.crouch(false, true, &mut packets);
+        controls.crouch(false, false, &mut packets);
+        assert_eq!(packets, [137, 2, 137, 0]);
+    }
 
     #[test]
     fn vertical_accumulates_and_focus_discards_fraction() {

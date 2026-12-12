@@ -83,14 +83,18 @@ NIGHTFALL_FILES = {
 }
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False):
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False):
     name, signature, extension = TARGETS[target]
+    if genesis:
+        if target != "x86_64-pc-windows-msvc":
+            raise ValueError("the Genesis distribution requires Windows x64 MSVC")
+        name = "ArithmeticWarfare.exe"
     with binary.open("rb") as stream:
         if binary.name != name or stream.read(len(signature)) != signature:
             raise ValueError(f"expected the linked {target} executable named {name}")
-    multiple = visual or native or nightfall
+    multiple = visual or native or nightfall or genesis
     artifacts = {"realtime.bf": (None, ARTIFACT_SHA256)}
-    if nightfall:
+    if nightfall or genesis:
         artifacts = NIGHTFALL_FILES
     elif native:
         artifacts = NATIVE_FILES
@@ -109,7 +113,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
                       ("vcruntime140", "vcruntime140_1", "msvcp140", "ucrtbase")):
         raise ValueError("expected static MSVC runtime linkage")
     version = "0.10.4-Nightfall" if nightfall else "0.10.3" if native else "0.10.1" if visual else VERSION
-    release = f"BFEngine-v{version}-{target}"
+    release = f"ArithmeticWarfare-v0.10.5-{target}" if genesis else f"BFEngine-v{version}-{target}"
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
@@ -117,6 +121,8 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
         shutil.copyfile(artifact / filename if multiple else artifact, stage / filename)
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
     instructions = "bfsdl-nightfall-run.md" if nightfall else "bfsdl-native-run.md" if native else "bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"
+    if genesis:
+        instructions = "arithmetic-warfare-run.md"
     shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     if multiple:
         shutil.copyfile(ROOT / "bfsdl" / "ASSETS.md", stage / "ASSETS.md")
@@ -157,13 +163,14 @@ def main():
     mode.add_argument("--visual", action="store_true")
     mode.add_argument("--native", action="store_true")
     mode.add_argument("--nightfall", action="store_true")
+    mode.add_argument("--genesis", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual, args.native, args.nightfall))
+                          args.artifact, args.visual, args.native, args.nightfall, args.genesis))
 
 
 if __name__ == "__main__":

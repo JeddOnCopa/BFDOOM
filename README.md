@@ -1,20 +1,26 @@
-# BFDOOM
+# Arithmetic Warfare
 
-[![Preview v0.10.1](https://img.shields.io/badge/preview-v0.10.1-blue)](CHANGELOG.md)
-[![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](#play)
+**Eight Instructions Studios**
 
-**Eight instructions. Zero remorse.**
+*Engineered differently. Naturally designed.*
 
-- **Engine** BFEngine
-- **Game in development** Chronicles of a Software War Criminal
-- **Studio** Eight Instructions Studios
+Arithmetic Warfare is an independent retro first-person shooter powered by
+BFEngine. The active SDL build combines Brainfuck gameplay rules with the
+Rust spatial runtime and renderer. The historical BFDOOM project, artifacts,
+license and documentation remain available in this repository.
 
-BFDOOM is an independent first-person ASCII game inspired by DOOM (1993). It is not affiliated with id Software. The playable [doom.bf](doom.bf) program contains only the eight Brainfuck instructions. Movement, collisions, integer raycasting, enemy turns, combat, the HUD, and the win and loss conditions all run on the Brainfuck tape.
+## Build and play
 
-## SDL3 real-time play
+See the [Genesis run guide](docs/arithmetic-warfare-run.md) for the SDL build,
+controls and local distribution procedure. Use C for crouch and contextual
+slide. Left Ctrl remains an alternate binding.
 
-The [Native Evolution preview](docs/bfengine-v0.10.3-native-evolution.md) runs a Brainfuck gameplay core with Rust raycasting and pixel composition. Use `--native` with a BFN artifact. Classic and Hybrid Legacy remain available.
+## Compatibility and development history
+
+The [Nightfall validation](docs/bfengine-v0.10.4-kinetic-evolution.md) documents
+the baseline and experimental arsenal. Classic and Hybrid Legacy continue
+to run through the compatible SDL frontend. Historical instructions below
+retain the executable and artifact names used by those builds.
 
 The [Perspective & Scale preview](docs/bfengine-v0.10.2-perspective-scale.md) adds rectilinear FOV profiles, perpendicular-depth scaling and near clipping. Generate it with `python -m bfdoom.build --map perspective-scale --fov 90`. It uses the existing BFG v1 decoder.
 

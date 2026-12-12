@@ -4,6 +4,8 @@ version = "0.6.1"
 edition = "2021"
 license = "MIT"
 publish = false
+default-run = "bfsdl"
+description = "SDL frontend for Arithmetic Warfare and historical BFEngine artifacts"
 
 [dependencies]
 bfvm = { path = "../bfvm" }
@@ -17,3 +19,7 @@ codegen-units = 1
 [[test]]
 name = "native_replay"
 path = "../tools/visual_benchmark.rs"
+
+[[bin]]
+name = "ArithmeticWarfare"
+path = "src/arithmetic_warfare.rs"
