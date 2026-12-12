@@ -70,6 +70,60 @@ pub fn dispatch(
     }
 }
 
+/// A firearm query whose origin, aim and actor slots are read from the
+/// borrowed tape at the exact command boundary.
+pub const FIREARM_QUERY: &[u8] = b"BFS\x01\x03";
+
+pub fn firearm_reply(world: &crate::bridge::World<'_>) -> u8 {
+    use crate::spatial::{Point, TILE};
+
+    let start = [
+        i32::from(world.x) * 16,
+        i32::from(world.y) * 16,
+        i32::from(world.eye) * 16,
+    ];
+    let range = 72 * TILE;
+    let (fx, fy) = crate::native::aim_vector(world.yaw);
+    let end = [
+        start[0] + (fx * f64::from(range)).round() as i32,
+        start[1] + (fy * f64::from(range)).round() as i32,
+        start[2] + (i32::from(world.pitch) - 8) * (range / 8),
+    ];
+    let bodies = (1..)
+        .zip(world.actors)
+        .filter(|(_, actor)| actor.hp > 0)
+        .map(|(id, actor)| {
+            let (width, height) = crate::native::enemy_dimensions(actor.kind);
+            (
+                id,
+                Body {
+                    center: Point {
+                        x: i32::from(actor.x) * TILE + TILE / 2,
+                        y: i32::from(actor.y) * TILE + TILE / 2,
+                    },
+                    half_width: (width * f64::from(TILE) / 2.0).round() as u8,
+                    height: (height * f64::from(TILE)).round() as u16,
+                },
+            )
+        });
+    let (width, height) = world.dimensions();
+    let obstacles = (0..width as i32).flat_map(|x| {
+        (0..height as i32).filter_map(move |y| {
+            let material = world.tile(x, y);
+            crate::native::surface_height(material).map(|height| {
+                let tile = i64::from(TILE);
+                let (x, y) = (i64::from(x) * tile, i64::from(y) * tile);
+                [
+                    (x, x + tile),
+                    (y, y + tile),
+                    (0, (height * tile as f64).round() as i64),
+                ]
+            })
+        })
+    });
+    spatial::query_hit(start, end, bodies, obstacles).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

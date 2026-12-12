@@ -68,9 +68,26 @@ class KineticCampaign(NativeCampaign):
         super().motion_delta(vector, remainder, divisor)
 
 
-def generate_native(scenario="lab", *, kinetic=False):
+class SpatialKineticCampaign(KineticCampaign):
+    def aim(self):
+        # The host services this request at the exact VM input boundary.
+        # Brainfuck still consumes ammunition and applies the returned hit.
+        bf = self.bf
+        bf.clear(self.target)
+        for weapon, magazine in ((0, self.magazine), (1, self.shell_mag)):
+            with bf.equal(self.weapon, weapon):
+                with bf.nonzero(magazine):
+                    bf.literal(b"BFS\x01\x03")
+                    bf.go(self.target)
+                    bf.emit(",")
+
+
+def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False):
     levels = (LAB,) if scenario == "lab" else (GAME_FEEL_LAB,) if scenario == "game-feel" else SCENARIOS[scenario]
-    game = (KineticCampaign if kinetic else NativeCampaign)(levels)
+    core = NativeCampaign
+    if kinetic:
+        core = SpatialKineticCampaign if spatial_preview else KineticCampaign
+    game = core(levels)
     game.bf.literal(game.descriptor())
     game.packet_loop()
     return game.bf.source()

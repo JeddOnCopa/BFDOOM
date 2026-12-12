@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use bfsdl::pacing::{FramePacer, NativeFps};
-use bfsdl::{bridge, controls::Controls, frame, hybrid, native};
+use bfsdl::{bridge, controls::Controls, frame, hybrid, native, spatial_protocol};
 use bfvm::{
     compiler::compile,
     io::{Device, Input},
@@ -149,6 +149,9 @@ struct Pipe {
 
 impl Device for Pipe {
     fn input(&mut self) -> io::Result<Input> {
+        if self.output == spatial_protocol::FIREARM_QUERY {
+            return Ok(Input::Pending);
+        }
         Ok(self.bytes.pop_front().map_or(Input::Pending, Input::Byte))
     }
     fn output(&mut self, byte: u8) -> io::Result<()> {
@@ -565,7 +568,25 @@ fn run(args: Args) -> Result<()> {
                 pipe.bytes.extend(packets.drain(..));
                 let started = Instant::now();
                 let stop = if args.native {
-                    vm.resume(&program, &mut pipe, 5_000_000, &mut ())?
+                    let mut queries = 0;
+                    loop {
+                        let stop = vm.resume(&program, &mut pipe, 5_000_000, &mut ())?;
+                        if stop != Stop::WaitingForInput
+                            || pipe.output != spatial_protocol::FIREARM_QUERY
+                        {
+                            break stop;
+                        }
+                        queries += 1;
+                        if queries > 32 {
+                            return Err(
+                                "Native core exceeded its per-batch spatial query limit".into()
+                            );
+                        }
+                        let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
+                        let reply = spatial_protocol::firearm_reply(&world);
+                        pipe.output.clear();
+                        pipe.bytes.push_front(reply);
+                    }
                 } else {
                     vm.run(&program, &mut pipe)?
                 };

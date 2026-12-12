@@ -269,12 +269,24 @@ struct EnemyTrack {
 
 const ENEMY_SETTLE_SECONDS: f64 = 0.12;
 
-fn enemy_width(kind: u8) -> f64 {
+pub(crate) fn enemy_dimensions(kind: u8) -> (f64, f64) {
     if kind == b'Z' {
-        0.68
+        (0.68, 1.24)
     } else {
-        0.42
+        (0.42, 0.78)
     }
+}
+
+pub(crate) fn surface_height(kind: u8) -> Option<f64> {
+    match kind {
+        b'D' => Some(DOOR_HEIGHT),
+        b'#' | b'X' => Some(WALL_HEIGHT),
+        _ => None,
+    }
+}
+
+fn enemy_width(kind: u8) -> f64 {
+    enemy_dimensions(kind).0
 }
 
 fn center(actor: Actor) -> (f64, f64) {
@@ -344,7 +356,7 @@ pub struct RenderPose {
     pub enemies: [(f64, f64); MAX_ACTORS],
 }
 
-fn camera(yaw: u8) -> (f64, f64) {
+pub(crate) fn aim_vector(yaw: u8) -> (f64, f64) {
     let angle = f64::from(yaw) * std::f64::consts::TAU / 256.0;
     let x = (64.0 * angle.cos()).round();
     let y = (64.0 * angle.sin()).round();
@@ -402,7 +414,7 @@ impl Renderer {
         rgb.resize(width * height * 3, 0);
         self.depths.resize(lens.rays, f64::INFINITY);
         let eye = eye_subunits / 16.0;
-        let (fx, fy) = camera(world.yaw);
+        let (fx, fy) = aim_vector(world.yaw);
         let horizon = view as f64 / 2.0 + (f64::from(world.pitch) - 8.0) * lens.focal / 8.0;
         let started = Instant::now();
         self.hits.clear();
@@ -542,8 +554,14 @@ impl Renderer {
     ) {
         let width = lens.size.0;
         let (height, wide, material) = match sprite.material {
-            b'Z' => (1.24, enemy_width(sprite.material), b'C'),
-            b'E' | b'S' | b'T' => (0.78, enemy_width(sprite.material), b'S'),
+            b'Z' => {
+                let (w, h) = enemy_dimensions(sprite.material);
+                (h, w, b'C')
+            }
+            b'E' | b'S' | b'T' => {
+                let (w, h) = enemy_dimensions(sprite.material);
+                (h, w, b'S')
+            }
             b'C' => (0.135, 0.19, b'A'),
             material => (0.135, 0.19, material),
         };

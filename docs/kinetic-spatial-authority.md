@@ -30,3 +30,23 @@ with a small fixture. The game generator and SDL loop still need to
 produce, service and resume these exchanges. Before integration, specify
 the actor lifecycle, door synchronization and the ordering of queries
 within a simulation tick.
+
+## Hosted firearm preview
+
+Generate the opt-in campaign from the checkout:
+
+    python -m bfdoom.build --map kinetic-evolution --scenario campaign --spatial-preview
+    cargo run --release --locked --manifest-path bfsdl/Cargo.toml -- --native --fps 60 .\build\kinetic-evolution-campaign-spatial-preview.bf
+
+The preview sends the five-byte BFS v1 opcode 3 only for a loaded firearm.
+At the next input instruction BFVM yields, even with gameplay bytes queued.
+SDL reads the borrowed BFN snapshot, queries the live actors and the current
+door and wall map, and prepends the one-byte reply. Brainfuck handles rounds,
+damage and state transitions. An older Native executable cannot service the
+preview. The default Kinetic generator and historical profiles retain their
+existing protocol behavior.
+
+The current collider uses the sprite's nominal dimensions, while transparent
+pixels and interpolated offsets are still presentation differences. Enemy
+movement and melee retain their existing authority. No SDL/MSVC binary or
+physical performance evidence was generated for this checkpoint.

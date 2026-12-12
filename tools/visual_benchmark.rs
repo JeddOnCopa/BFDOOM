@@ -51,6 +51,10 @@ struct Pipe {
 
 impl io::Device for Pipe {
     fn input(&mut self) -> std::io::Result<io::Input> {
+        #[cfg(test)]
+        if self.output == spatial_protocol::FIREARM_QUERY {
+            return Ok(io::Input::Pending);
+        }
         Ok(self
             .input
             .pop_front()
@@ -265,6 +269,66 @@ mod integration {
         );
         assert_eq!(pipe.output, [1]);
         assert_eq!(bodies[0].unwrap().center.x, 272);
+    }
+
+    #[test]
+    #[ignore = "requires the generated Kinetic spatial-preview campaign"]
+    fn kinetic_spatial_campaign_replay_is_deterministic() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let directory = Path::new(&directory);
+        let source = fs::read(directory.join("kinetic-spatial-preview-campaign.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let replay = fs::read(directory.join("defeat.input")).unwrap();
+        let run = |cadence| {
+            let mut vm = vm::Vm::new(30_000).unwrap();
+            let mut pipe = Pipe::default();
+            assert_eq!(
+                vm.run(&program, &mut pipe).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+            pipe.output.clear();
+            let mut renderer = native::Renderer::default();
+            let lens = native::Lens::new((160, 100), 160, 90.0).unwrap();
+            let opts = hybrid::Options {
+                minimap: false,
+                effects: false,
+                monochrome: false,
+            };
+            let mut pixels = Vec::new();
+            let mut replies = Vec::new();
+            // Fire once before the defeat recording so it exercises the geometry service.
+            let replay = [132, 1, 128, 1].into_iter().chain(replay.iter().copied());
+            for (index, byte) in replay.enumerate() {
+                pipe.input.push_back(byte);
+                loop {
+                    if vm.run(&program, &mut pipe).unwrap() == vm::Stop::Finished {
+                        assert!(pipe.output.ends_with(b"DEFEAT\n"));
+                        assert!(!replies.is_empty());
+                        return (
+                            pipe.output,
+                            vm.tape.bytes().to_vec(),
+                            vm.tape.pointer(),
+                            replies,
+                        );
+                    }
+                    if pipe.output != spatial_protocol::FIREARM_QUERY {
+                        break;
+                    }
+                    let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                    let reply = spatial_protocol::firearm_reply(&world);
+                    replies.push(reply);
+                    pipe.output.clear();
+                    pipe.input.push_front(reply);
+                }
+                if index % cadence == 0 {
+                    let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                    renderer.draw(&world, lens, opts, &mut pixels, |_| None);
+                }
+            }
+            panic!("replay did not finish");
+        };
+        assert_eq!(run(1), run(7));
     }
 
     #[test]

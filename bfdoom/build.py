@@ -71,7 +71,10 @@ def main():
     parser.add_argument("--visual-mode", choices=("classic", "hybrid"))
     parser.add_argument("--scenario", choices=("sandbox", "benchmark", "campaign", "boss", "lab", "game-feel"))
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
+    parser.add_argument("--spatial-preview", action="store_true", help="enable hosted firearm geometry in Kinetic")
     args = parser.parse_args()
+    if args.spatial_preview and args.map != "kinetic-evolution":
+        parser.error("--spatial-preview requires --map kinetic-evolution")
     if args.profile and args.map not in profiled:
         parser.error("--profile requires a renderer with configurable dimensions")
     if args.world_size and args.map != "beyond-256":
@@ -95,7 +98,8 @@ def main():
             from .native import generate_native
 
             scenario = args.scenario or "lab"
-            artifact = generate_native(scenario, kinetic=args.map == "kinetic-evolution")
+            artifact = generate_native(scenario, kinetic=args.map == "kinetic-evolution",
+                                       spatial_preview=args.spatial_preview)
         elif args.map == "perspective-scale":
             from .perspective import DEFAULT_FOV, generate_perspective
 
@@ -118,7 +122,8 @@ def main():
     output = args.output
     if output is None:
         if args.map in ("native-evolution", "kinetic-evolution"):
-            output = directory / "build" / f"{args.map}-{scenario}.bf"
+            suffix = "-spatial-preview" if args.spatial_preview else ""
+            output = directory / "build" / f"{args.map}-{scenario}{suffix}.bf"
             output.parent.mkdir(exist_ok=True)
         elif args.map == "perspective-scale":
             label = "lab" if scenario == "lab" and mode == "hybrid" else mode
