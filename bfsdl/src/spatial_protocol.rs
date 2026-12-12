@@ -74,13 +74,17 @@ pub fn dispatch(
 /// borrowed tape at the exact command boundary.
 pub const FIREARM_QUERY: &[u8] = b"BFS\x01\x03";
 
+pub const KNIFE_QUERY: &[u8] = b"BFS\x01\x07";
+
 pub const SPATIAL_TICK: &[u8] = b"BFS\x01\x04";
 
 pub fn is_host_request(bytes: &[u8]) -> bool {
     matches!(
         bytes,
         FIREARM_QUERY
+            | KNIFE_QUERY
             | SPATIAL_TICK
+            | [b'B', b'F', b'S', 1, 4, _, _]
             | [b'B', b'F', b'S', 1, 5, _]
             | [b'B', b'F', b'S', 1, 6, _, _, _, _]
     )
@@ -89,6 +93,8 @@ pub fn is_host_request(bytes: &[u8]) -> bool {
 #[derive(Default)]
 pub struct SpatialActors {
     level: Option<u8>,
+    pub sprint_visual: f64,
+    pub sliding: bool,
     bodies: [Option<Body>; crate::bridge::MAX_ACTORS],
 }
 
@@ -168,7 +174,23 @@ impl SpatialActors {
                 self.tick(world);
                 0
             }
-            FIREARM_QUERY => firearm_reply(world, self),
+            [b'B', b'F', b'S', 1, 4, active, recovery] => {
+                self.sliding = *active == 2;
+                let transition = if *active != 0 {
+                    1.0
+                } else {
+                    f64::from(*recovery) / 9.0
+                };
+                let difference = transition.min(1.0) - self.sprint_visual;
+                self.sprint_visual += difference.clamp(-0.24, 0.24);
+                if *active == 0 && *recovery == 0 {
+                    self.sprint_visual = 0.0;
+                }
+                self.tick(world);
+                0
+            }
+            FIREARM_QUERY => attack_reply(world, self, false),
+            KNIFE_QUERY => attack_reply(world, self, true),
             [b'B', b'F', b'S', 1, 5, id] => self.contact_side(*id, world),
             [b'B', b'F', b'S', 1, 6, x0, x1, y0, y1] => {
                 let player = player_body(
@@ -235,7 +257,7 @@ fn player_body(x: u16, y: u16) -> Body {
     }
 }
 
-fn silhouette_volumes(body: Body) -> [[(i64, i64); 3]; 3] {
+pub(crate) fn silhouette_volumes(body: Body) -> [[(i64, i64); 3]; 3] {
     let width = i64::from(body.half_width);
     let height = i64::from(body.height);
     // Lower body, torso and head. Use a single lower volume to tolerate leg animation.
@@ -250,7 +272,19 @@ fn silhouette_volumes(body: Body) -> [[(i64, i64); 3]; 3] {
     })
 }
 
-fn firearm_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors) -> u8 {
+pub(crate) fn render_hitboxes(
+    actor: crate::bridge::Actor,
+    (x, y): (f64, f64),
+) -> [[(i64, i64); 3]; 3] {
+    let mut body = actor_body(actor);
+    body.center = spatial::Point {
+        x: (x * 256.0).round() as i32,
+        y: (y * 256.0).round() as i32,
+    };
+    silhouette_volumes(body)
+}
+
+fn attack_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors, knife: bool) -> u8 {
     use crate::spatial::TILE;
 
     let start = [
@@ -258,7 +292,7 @@ fn firearm_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors) -> u8
         i32::from(world.y) * 16,
         i32::from(world.eye) * 16,
     ];
-    let range = 72 * TILE;
+    let range = if knife { TILE / 2 } else { 72 * TILE };
     let (fx, fy) = crate::native::aim_vector(world.yaw);
     let end = [
         start[0] + (fx * f64::from(range)).round() as i32,

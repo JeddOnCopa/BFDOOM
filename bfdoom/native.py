@@ -73,8 +73,8 @@ class SpatialKineticCampaign(KineticCampaign):
     sprint_recovery = (9, 17, 9)
 
     def allocate_grid(self):
-        self.sprint_held, self.sprint_active, self.weapon_recovery = (
-            self.bf.cells() for _ in range(3)
+        self.sprint_held, self.sprint_active, self.weapon_recovery, self.slide_ticks = (
+            self.bf.cells() for _ in range(4)
         )
         return super().allocate_grid()
 
@@ -94,6 +94,19 @@ class SpatialKineticCampaign(KineticCampaign):
                             with bf.zero(self.air):
                                 with bf.zero(self.blocking):
                                     bf.set(self.sprint_active, 1)
+            with bf.nonzero(self.slide_ticks):
+                bf.add(self.slide_ticks, -1)
+            with bf.nonzero(was_sprinting):
+                with bf.nonzero(self.crouching):
+                    with bf.zero(self.air):
+                        bf.set(self.slide_ticks, 13)
+            with bf.nonzero(self.air):
+                bf.clear(self.slide_ticks)
+            with bf.nonzero(self.slide_ticks):
+                bf.clear(self.sprint_active)
+                for weapon, duration in enumerate(self.sprint_recovery):
+                    with bf.equal(self.weapon, weapon):
+                        bf.set(self.weapon_recovery, duration + 2)
             with bf.zero(self.sprint_active):
                 with bf.nonzero(self.weapon_recovery):
                     bf.add(self.weapon_recovery, -1)
@@ -106,25 +119,61 @@ class SpatialKineticCampaign(KineticCampaign):
                 bf.clear(self.x_error)
                 bf.clear(self.y_error)
 
+    def motion_delta(self, vector, remainder, divisor=8):
+        bf = self.bf
+        with bf.zero(self.slide_ticks):
+            super().motion_delta(vector, remainder, divisor)
+        with bf.nonzero(self.slide_ticks):
+            NativeCampaign.motion_delta(self, vector, remainder, divisor)
+
     def move_heading(self, angle, dx, on_enter, divisor=8):
         bf = self.bf
-        with bf.zero(self.sprint_active):
-            super().move_heading(angle, dx, on_enter, divisor)
-        with bf.nonzero(self.sprint_active):
-            super().move_heading(angle, dx, on_enter, self.sprint_divisor)
+        with bf.zero(self.slide_ticks):
+            with bf.zero(self.sprint_active):
+                super().move_heading(angle, dx, on_enter, divisor)
+            with bf.nonzero(self.sprint_active):
+                super().move_heading(angle, dx, on_enter, self.sprint_divisor)
+        with bf.nonzero(self.slide_ticks):
+            with bf.scratch(2) as threshold:
+                fast = threshold + 1
+                bf.set(threshold, 7)
+                self.math.less(threshold, self.slide_ticks, fast)
+                with bf.nonzero(fast):
+                    super().move_heading(angle, dx, on_enter, 36)
+                with bf.zero(fast):
+                    super().move_heading(angle, dx, on_enter, 54)
 
     def attack(self):
-        with self.bf.zero(self.weapon_recovery):
-            super().attack()
+        bf = self.bf
+        with bf.zero(self.weapon_recovery):
+            with bf.zero(self.blocking):
+                with bf.equal(self.weapon, 2):
+                    bf.literal(b"BFS\x01\x07")
+                    bf.go(self.target)
+                    bf.emit(",")
+                    bf.set(self.swing, 12)
+                    bf.set(self.cooldown, 18)
+                    self.hit_target(2)
+                with bf.scratch() as firearm:
+                    bf.copy(self.weapon, firearm)
+                    bf.add(firearm, -2)
+                    with bf.nonzero(firearm):
+                        super().attack()
 
     def tick(self):
         bf = self.bf
         with bf.zero(self.paused):
+            self.update_sprint()
             with bf.scratch() as acknowledgement:
                 bf.literal(b"BFS\x01\x04")
+                with bf.zero(self.slide_ticks):
+                    bf.output(self.sprint_active)
+                with bf.nonzero(self.slide_ticks):
+                    bf.set(acknowledgement, 2)
+                    bf.output(acknowledgement)
+                bf.output(self.weapon_recovery)
                 bf.go(acknowledgement)
                 bf.emit(",")
-            self.update_sprint()
         super().tick()
 
     def free_position(self, x, y, blocked):

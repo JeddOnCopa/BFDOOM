@@ -32,3 +32,28 @@ The focused automated replay verifies speed, ammunition conservation and absence
 ## Remaining checks and features
 
 Debug hitbox presentation, player melee migration, MSVC validation, performance measurements and physical acceptance remain pending. Sprint animation, slide, Weapon Visual Fidelity, recoil, vibration, ADS and the automatic rifle remain pending. Brainfuck still retains target tiles and historical AI scheduling.
+
+## Motion and weapon presentation preview
+
+The knife now uses BFS v1 opcode 07, a half-tile spatial query through the
+same obstacle and silhouette volumes as firearms. Brainfuck retains its
+damage and cooldown. F8 toggles world-space hitbox outlines in the spatial
+preview. The outlines use the actual stepped volumes and are occluded by
+nearer walls.
+
+Hold left Shift and W to sprint. Press left Control during a grounded sprint
+to enter the 13-tick slide. Keep a movement key held to apply its impulse.
+The experimental slide has two speed tiers and stops accelerating at the
+normal collision boundary. It uses a distinct rotated arm pose and optional
+pixel streaks. Weapon recovery uses BFVM ticks and the visual pose follows
+the same state. The preview includes a white tapered knife blade with a dark
+handle, tick-driven weapon bob, a colored muzzle flash and a brief local
+highlight on the hand and weapon with visual kick. Reduced effects disables
+the flash, highlights, kick and streaks.
+
+The slide does not yet retain momentum without held movement or implement
+continuous deceleration. Weapon sway from mouse motion, configurable
+vibration, ADS, rifle and a dedicated Kinetic Lab are pending. Headless
+replays validate sprint, recovery, slide and both campaign endings. Windowed
+SDL3/MSVC compilation, visual acceptance and performance measurement remain
+pending.

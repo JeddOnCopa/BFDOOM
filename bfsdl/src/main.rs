@@ -412,6 +412,7 @@ fn run(args: Args) -> Result<()> {
     });
     let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
+    let mut hitboxes = false;
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
     let mut enemy_motion = native::EnemyMotion::default();
     let mut planar_camera = native::PlanarCamera::default();
@@ -465,6 +466,11 @@ fn run(args: Args) -> Result<()> {
                     fov = native::step_fov(fov, key == Keycode::F7);
                     lens = Some(native::Lens::new(size, rays, fov)?);
                 }
+                Event::KeyDown {
+                    keycode: Some(Keycode::F8),
+                    repeat: false,
+                    ..
+                } if spatial_actors.active() => hitboxes = !hitboxes,
                 Event::KeyDown {
                     keycode: Some(Keycode::M),
                     repeat: false,
@@ -654,6 +660,10 @@ fn run(args: Args) -> Result<()> {
                     native::RenderPose {
                         origin,
                         eye_subunits: eye,
+                        hitboxes,
+                        kinetic_weapon: spatial_actors
+                            .active()
+                            .then_some((spatial_actors.sprint_visual, spatial_actors.sliding)),
                         enemies: if spatial_actors.active() {
                             spatial_actors.positions(&world)
                         } else {

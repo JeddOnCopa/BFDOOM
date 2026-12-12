@@ -354,6 +354,8 @@ pub struct RenderPose {
     pub origin: (f64, f64),
     pub eye_subunits: f64,
     pub enemies: [(f64, f64); MAX_ACTORS],
+    pub hitboxes: bool,
+    pub kinetic_weapon: Option<(f64, bool)>,
 }
 
 pub(crate) fn aim_vector(yaw: u8) -> (f64, f64) {
@@ -392,6 +394,8 @@ impl Renderer {
                 origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
                 eye_subunits: f64::from(world.eye),
                 enemies: world.actors.map(center),
+                hitboxes: false,
+                kinetic_weapon: None,
             },
         )
     }
@@ -407,6 +411,8 @@ impl Renderer {
             origin,
             eye_subunits,
             enemies,
+            hitboxes,
+            kinetic_weapon,
         }: RenderPose,
     ) -> Duration {
         let (width, height) = lens.size;
@@ -523,7 +529,19 @@ impl Renderer {
         for sprite in &self.sprites {
             self.sprite(*sprite, lens, horizon, eye, view, rgb, options.effects);
         }
-        weapon(world, width, view, rgb, options.effects);
+        if hitboxes {
+            for (actor, position) in world.actors.into_iter().zip(enemies) {
+                if actor.hp > 0 {
+                    let volumes = crate::spatial_protocol::render_hitboxes(actor, position);
+                    self.hitbox_edges(lens, (origin, (fx, fy), eye, horizon), volumes, rgb);
+                }
+            }
+        }
+        if let Some((sprint, sliding)) = kinetic_weapon {
+            kinetic_viewmodel(world, width, view, rgb, sprint, sliding, options.effects);
+        } else {
+            weapon(world, width, view, rgb, options.effects);
+        }
         self.map.clear();
         let (px, py) = (usize::from(world.x / 16), usize::from(world.y / 16));
         let arrow = b">v<^"[usize::from(world.yaw.wrapping_add(32) / 64)];
@@ -540,6 +558,52 @@ impl Renderer {
         let frame = hybrid::overlay_frame(&world.hud, (map_w, map_h), &self.map);
         hybrid::overlay(&frame, lens.size, options, rgb, font);
         raycasting
+    }
+
+    fn hitbox_edges(
+        &self,
+        lens: Lens,
+        (origin, (fx, fy), eye, horizon): ((f64, f64), (f64, f64), f64, f64),
+        volumes: [[(i64, i64); 3]; 3],
+        rgb: &mut [u8],
+    ) {
+        let (width, height) = lens.size;
+        for volume in volumes {
+            for corner in 0..8 {
+                for axis in 0..3 {
+                    if corner & (1 << axis) != 0 {
+                        continue;
+                    }
+                    for sample in 0..=48 {
+                        let [x, y, z] = std::array::from_fn(|i| {
+                            let (low, high) = volume[i];
+                            let t = if i == axis {
+                                f64::from(sample) / 48.0
+                            } else {
+                                f64::from((corner >> i) & 1)
+                            };
+                            (low as f64 + (high - low) as f64 * t) / 256.0
+                        });
+                        let (dx, dy) = (x - origin.0, y - origin.1);
+                        let depth = dx * fx + dy * fy;
+                        if depth < NEAR {
+                            continue;
+                        }
+                        let screen_x =
+                            width as f64 * 0.5 + (dy * fx - dx * fy) * lens.focal / depth;
+                        let screen_y = horizon + (eye - z) * lens.focal / depth;
+                        if (0.0..width as f64).contains(&screen_x)
+                            && (0.0..(height - 12) as f64).contains(&screen_y)
+                        {
+                            let (x, y) = (screen_x as usize, screen_y as usize);
+                            if depth < self.depths[x * lens.rays / width] {
+                                put(rgb, width, x, y, [90, 250, 178]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn sprite(
@@ -607,6 +671,134 @@ impl Renderer {
                         color = [242, 116, 73];
                     }
                     put(rgb, width, x, y, shade(color, sprite.depth));
+                }
+            }
+        }
+    }
+}
+
+fn kinetic_viewmodel(
+    world: &World<'_>,
+    width: usize,
+    view: usize,
+    rgb: &mut [u8],
+    sprint: f64,
+    sliding: bool,
+    effects: bool,
+) {
+    if sliding && effects {
+        let phase = usize::from(world.tick % 10);
+        for lane in 0..6 {
+            let x = width * (lane + 1) / 7;
+            for offset in 0..10 {
+                let y = view.saturating_sub(1 + offset + phase * 2);
+                let skew = (x as isize - width as isize / 2) * offset as isize / width as isize;
+                let x = x.saturating_add_signed(skew);
+                put(rgb, width, x, y, [65, 79, 87]);
+            }
+        }
+    }
+    let slot = world.hud[1];
+    let scale = (width / 160).max(1) as i32;
+    let shot = if effects && slot < 2 {
+        f64::from(world.flash) / 8.0
+    } else {
+        0.0
+    };
+    let bob = if effects {
+        (f64::from(world.bob) * 0.24).sin()
+    } else {
+        0.0
+    };
+    let tilt = if slot == 2 { -0.35 } else { -0.78 * sprint };
+    let (sin, cos) = tilt.sin_cos();
+    let swing = if slot == 2 {
+        f64::from(world.swing) / 12.0
+    } else {
+        0.0
+    };
+    let center = width as f64 * (0.50 + sprint * 0.20 + swing * 0.14) + bob * 2.0;
+    let lift = if slot == 1 { 5.0 } else { 3.0 };
+    let bottom = view as f64 - f64::from(scale) * (lift + sprint * 3.0 + shot * 4.0 - bob)
+        + if world.hud[5] != 0 || world.switching != 0 {
+            13.0 * f64::from(scale)
+        } else {
+            0.0
+        };
+    let project = |u: i32, v: i32| {
+        let (u, v) = (f64::from(u * scale), f64::from(v * scale));
+        (
+            (center + u * cos - v * sin).round() as i32,
+            (bottom + u * sin + v * cos).round() as i32,
+        )
+    };
+    let mut pixel = |u, v, color: [u8; 3]| {
+        let (x, y) = project(u, v);
+        for yy in y..y + scale {
+            for xx in x..x + scale {
+                if (0..width as i32).contains(&xx) && (0..view as i32).contains(&yy) {
+                    put(rgb, width, xx as usize, yy as usize, color);
+                }
+            }
+        }
+    };
+    let metal = |color: [u8; 3]| color.map(|c| c.saturating_add((35.0 * shot) as u8));
+    for v in -6..7 {
+        for u in -5_i32..7 {
+            if u.abs() <= 4 || v >= 1 {
+                pixel(
+                    u,
+                    v,
+                    metal(if u < 0 { [130, 83, 68] } else { [183, 121, 89] }),
+                );
+            }
+        }
+    }
+    if slot == 2 {
+        for v in -33..-6 {
+            let blade_width = ((v + 33) / 4).clamp(0, 3);
+            for u in -blade_width..=blade_width {
+                pixel(
+                    u,
+                    v,
+                    if u <= 0 {
+                        [245, 246, 241]
+                    } else {
+                        [161, 172, 178]
+                    },
+                );
+            }
+        }
+        for v in -8..5 {
+            for u in -2..=2 {
+                pixel(u, v, if u == -2 { [43, 45, 49] } else { [19, 19, 23] });
+            }
+        }
+    } else {
+        let muzzle = if slot == 1 { -29 } else { -21 };
+        let barrel_width = if slot == 1 { 5 } else { 3 };
+        for v in muzzle..-3 {
+            for u in -barrel_width..=barrel_width {
+                pixel(
+                    u,
+                    v,
+                    metal(if u < 0 { [109, 125, 140] } else { [52, 62, 77] }),
+                );
+            }
+        }
+        if shot > 0.35 {
+            let spread: i32 = if slot == 1 { 7 } else { 4 };
+            let flare = i32::from(world.tick % 3) - 1;
+            for v in -spread..=spread {
+                for u in -spread..=spread {
+                    if u.abs() + v.abs() <= spread && (u.abs() <= 1 || v.abs() <= 2) {
+                        let color = if u.abs() + v.abs() < 3 {
+                            [255, 250, 218]
+                        } else {
+                            [255, 162, 55]
+                        };
+                        pixel(u + flare, muzzle - spread + v, color);
+                    }
                 }
             }
         }

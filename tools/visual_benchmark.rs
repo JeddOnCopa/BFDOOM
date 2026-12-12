@@ -23,10 +23,8 @@ mod native;
 mod optimizer;
 #[path = "../bfvm/src/parser.rs"]
 mod parser;
-#[cfg(test)]
 #[path = "../bfsdl/src/spatial.rs"]
 mod spatial;
-#[cfg(test)]
 #[path = "../bfsdl/src/spatial_protocol.rs"]
 mod spatial_protocol;
 #[path = "../bfvm/src/vm.rs"]
@@ -297,7 +295,7 @@ mod integration {
                 );
                 let world = layout.snapshot(vm.tape.bytes()).unwrap();
                 if !spatial_protocol::is_host_request(&pipe.output) {
-                    return (world.x, world.hud[9], queries);
+                    return (world.x, world.hud[9], queries, actors.sliding);
                 }
                 if pipe.output == spatial_protocol::FIREARM_QUERY {
                     queries += 1;
@@ -307,12 +305,16 @@ mod integration {
                 pipe.input.push_front(reply);
             }
         };
-        let (start, mag, _) = run(&[]);
-        let (sprinted, after, queries) = run(&[137, 4, 129, 1, 131, 1, 128, 4]);
+        let (start, mag, _, _) = run(&[]);
+        let (sprinted, after, queries, _) = run(&[137, 4, 129, 1, 131, 1, 128, 4]);
         assert!(sprinted - start > 4);
         assert_eq!((after, queries), (mag, 0));
         assert_eq!((run(&[137, 0, 129, 0, 128, 9]).1), mag);
-        assert_eq!((run(&[128, 1]).1), mag - 1);
+        assert_eq!(run(&[128, 1]).1, mag - 1);
+        let (before_slide, _, _, _) = run(&[131, 0, 137, 4, 129, 1, 128, 2]);
+        let (slid, _, _, sliding) = run(&[137, 6, 128, 3]);
+        assert!(sliding && slid - before_slide > 3);
+        assert!(!run(&[129, 0, 128, 13]).3);
     }
 
     #[test]
@@ -399,6 +401,8 @@ mod integration {
                             origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
                             eye_subunits: f64::from(world.eye),
                             enemies: actors.positions(&world),
+                            hitboxes: false,
+                            kinetic_weapon: Some((actors.sprint_visual, actors.sliding)),
                         },
                     );
                 }
@@ -479,6 +483,8 @@ mod integration {
                                 origin: camera.origin(&world, stamp),
                                 eye_subunits: stance.eye(&world, stamp),
                                 enemies: enemies.positions(stamp),
+                                hitboxes: false,
+                                kinetic_weapon: None,
                             },
                         );
                     }
