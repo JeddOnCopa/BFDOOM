@@ -74,8 +74,90 @@ pub fn dispatch(
 /// borrowed tape at the exact command boundary.
 pub const FIREARM_QUERY: &[u8] = b"BFS\x01\x03";
 
-pub fn firearm_reply(world: &crate::bridge::World<'_>) -> u8 {
+pub const SPATIAL_TICK: &[u8] = b"BFS\x01\x04";
+
+pub fn is_host_request(bytes: &[u8]) -> bool {
+    matches!(bytes, FIREARM_QUERY | SPATIAL_TICK)
+}
+
+#[derive(Default)]
+pub struct SpatialActors {
+    level: Option<u8>,
+    bodies: [Option<Body>; crate::bridge::MAX_ACTORS],
+}
+
+fn actor_body(actor: crate::bridge::Actor) -> Body {
     use crate::spatial::{Point, TILE};
+    let (width, height) = crate::native::enemy_dimensions(actor.kind);
+    Body {
+        center: Point {
+            x: i32::from(actor.x) * TILE + TILE / 2,
+            y: i32::from(actor.y) * TILE + TILE / 2,
+        },
+        half_width: (width * f64::from(TILE) / 2.0).round() as u8,
+        height: (height * f64::from(TILE)).round() as u16,
+    }
+}
+
+impl SpatialActors {
+    pub fn tick(&mut self, world: &crate::bridge::World<'_>) {
+        let level = world.hud[7];
+        if self.level.replace(level) != Some(level) {
+            self.bodies.fill(None);
+        }
+        for (slot, actor) in self.bodies.iter_mut().zip(world.actors) {
+            if actor.hp == 0 {
+                continue;
+            }
+            let goal = actor_body(actor);
+            let body = slot.get_or_insert(goal);
+            let step = |target: i32, current: i32| (target - current).clamp(-18, 18) as i16;
+            body.advance(
+                step(goal.center.x, body.center.x),
+                step(goal.center.y, body.center.y),
+                |x, y| crate::native::surface_height(world.tile(x, y)).is_some(),
+            );
+        }
+    }
+
+    fn body(&self, index: usize, world: &crate::bridge::World<'_>) -> Body {
+        if self.level == Some(world.hud[7]) {
+            if let Some(body) = self.bodies[index] {
+                return body;
+            }
+        }
+        actor_body(world.actors[index])
+    }
+
+    pub fn positions(
+        &self,
+        world: &crate::bridge::World<'_>,
+    ) -> [(f64, f64); crate::bridge::MAX_ACTORS] {
+        std::array::from_fn(|index| {
+            let center = self.body(index, world).center;
+            let scale = f64::from(spatial::TILE);
+            (f64::from(center.x) / scale, f64::from(center.y) / scale)
+        })
+    }
+
+    pub fn active(&self) -> bool {
+        self.level.is_some()
+    }
+
+    pub fn service(&mut self, request: &[u8], world: &crate::bridge::World<'_>) -> u8 {
+        match request {
+            SPATIAL_TICK => {
+                self.tick(world);
+                0
+            }
+            FIREARM_QUERY => firearm_reply(world, self),
+            _ => unreachable!("only recognized requests are serviced"),
+        }
+    }
+}
+
+fn firearm_reply(world: &crate::bridge::World<'_>, actors: &SpatialActors) -> u8 {
+    use crate::spatial::TILE;
 
     let start = [
         i32::from(world.x) * 16,
@@ -89,23 +171,12 @@ pub fn firearm_reply(world: &crate::bridge::World<'_>) -> u8 {
         start[1] + (fy * f64::from(range)).round() as i32,
         start[2] + (i32::from(world.pitch) - 8) * (range / 8),
     ];
-    let bodies = (1..)
-        .zip(world.actors)
+    let bodies = world
+        .actors
+        .iter()
+        .enumerate()
         .filter(|(_, actor)| actor.hp > 0)
-        .map(|(id, actor)| {
-            let (width, height) = crate::native::enemy_dimensions(actor.kind);
-            (
-                id,
-                Body {
-                    center: Point {
-                        x: i32::from(actor.x) * TILE + TILE / 2,
-                        y: i32::from(actor.y) * TILE + TILE / 2,
-                    },
-                    half_width: (width * f64::from(TILE) / 2.0).round() as u8,
-                    height: (height * f64::from(TILE)).round() as u16,
-                },
-            )
-        });
+        .map(|(index, _)| (index as u8 + 1, actors.body(index, world)));
     let (width, height) = world.dimensions();
     let obstacles = (0..width as i32).flat_map(|x| {
         (0..height as i32).filter_map(move |y| {

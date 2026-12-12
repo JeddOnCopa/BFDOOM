@@ -149,7 +149,7 @@ struct Pipe {
 
 impl Device for Pipe {
     fn input(&mut self) -> io::Result<Input> {
-        if self.output == spatial_protocol::FIREARM_QUERY {
+        if spatial_protocol::is_host_request(&self.output) {
             return Ok(Input::Pending);
         }
         Ok(self.bytes.pop_front().map_or(Input::Pending, Input::Byte))
@@ -412,6 +412,7 @@ fn run(args: Args) -> Result<()> {
     });
     let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
+    let mut spatial_actors = spatial_protocol::SpatialActors::default();
     let mut enemy_motion = native::EnemyMotion::default();
     let mut planar_camera = native::PlanarCamera::default();
     let mut stance_camera = native::StanceCamera::default();
@@ -572,7 +573,7 @@ fn run(args: Args) -> Result<()> {
                     loop {
                         let stop = vm.resume(&program, &mut pipe, 5_000_000, &mut ())?;
                         if stop != Stop::WaitingForInput
-                            || pipe.output != spatial_protocol::FIREARM_QUERY
+                            || !spatial_protocol::is_host_request(&pipe.output)
                         {
                             break stop;
                         }
@@ -583,7 +584,7 @@ fn run(args: Args) -> Result<()> {
                             );
                         }
                         let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
-                        let reply = spatial_protocol::firearm_reply(&world);
+                        let reply = spatial_actors.service(&pipe.output, &world);
                         pipe.output.clear();
                         pipe.bytes.push_front(reply);
                     }
@@ -644,7 +645,11 @@ fn run(args: Args) -> Result<()> {
                     native::RenderPose {
                         origin,
                         eye_subunits: eye,
-                        enemies: enemy_motion.positions(started),
+                        enemies: if spatial_actors.active() {
+                            spatial_actors.positions(&world)
+                        } else {
+                            enemy_motion.positions(started)
+                        },
                     },
                 );
                 let elapsed = started.elapsed();

@@ -52,7 +52,7 @@ struct Pipe {
 impl io::Device for Pipe {
     fn input(&mut self) -> std::io::Result<io::Input> {
         #[cfg(test)]
-        if self.output == spatial_protocol::FIREARM_QUERY {
+        if spatial_protocol::is_host_request(&self.output) {
             return Ok(io::Input::Pending);
         }
         Ok(self
@@ -276,10 +276,15 @@ mod integration {
     fn kinetic_spatial_campaign_replay_is_deterministic() {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
         let directory = Path::new(&directory);
-        let source = fs::read(directory.join("kinetic-spatial-preview-campaign.bf")).unwrap();
+        let source = fs::read(directory.join("kinetic-spatial-continuous-campaign.bf")).unwrap();
         let program = compiler::compile(&source).unwrap();
-        let replay = fs::read(directory.join("defeat.input")).unwrap();
-        let run = |cadence| {
+        let run = |cadence, victory| {
+            let name = if victory {
+                "victory.input"
+            } else {
+                "defeat.input"
+            };
+            let replay = fs::read(directory.join(name)).unwrap();
             let mut vm = vm::Vm::new(30_000).unwrap();
             let mut pipe = Pipe::default();
             assert_eq!(
@@ -296,39 +301,77 @@ mod integration {
                 monochrome: false,
             };
             let mut pixels = Vec::new();
+            let mut actors = spatial_protocol::SpatialActors::default();
             let mut replies = Vec::new();
+            let mut poses = Vec::new();
             // Fire once before the defeat recording so it exercises the geometry service.
-            let replay = [132, 1, 128, 1].into_iter().chain(replay.iter().copied());
+            let initial = if victory {
+                &[][..]
+            } else {
+                &[132, 1, 128, 1][..]
+            };
+            let replay = initial.iter().chain(&replay).copied();
             for (index, byte) in replay.enumerate() {
                 pipe.input.push_back(byte);
                 loop {
                     if vm.run(&program, &mut pipe).unwrap() == vm::Stop::Finished {
-                        assert!(pipe.output.ends_with(b"DEFEAT\n"));
+                        let expected = if victory {
+                            b"VICTORY\n".as_slice()
+                        } else {
+                            b"DEFEAT\n"
+                        };
+                        assert!(pipe.output.ends_with(expected), "{:?}", pipe.output);
                         assert!(!replies.is_empty());
                         return (
                             pipe.output,
                             vm.tape.bytes().to_vec(),
                             vm.tape.pointer(),
                             replies,
+                            poses,
                         );
                     }
-                    if pipe.output != spatial_protocol::FIREARM_QUERY {
+                    if !spatial_protocol::is_host_request(&pipe.output) {
                         break;
                     }
                     let world = layout.snapshot(vm.tape.bytes()).unwrap();
-                    let reply = spatial_protocol::firearm_reply(&world);
-                    replies.push(reply);
+                    let reply = actors.service(&pipe.output, &world);
+                    if pipe.output == spatial_protocol::FIREARM_QUERY {
+                        replies.push(reply);
+                    } else {
+                        poses.push(actors.positions(&world));
+                    }
                     pipe.output.clear();
                     pipe.input.push_front(reply);
                 }
                 if index % cadence == 0 {
                     let world = layout.snapshot(vm.tape.bytes()).unwrap();
-                    renderer.draw(&world, lens, opts, &mut pixels, |_| None);
+                    renderer.draw_with_pose(
+                        &world,
+                        lens,
+                        opts,
+                        &mut pixels,
+                        |_| None,
+                        native::RenderPose {
+                            origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
+                            eye_subunits: f64::from(world.eye),
+                            enemies: actors.positions(&world),
+                        },
+                    );
                 }
             }
             panic!("replay did not finish");
         };
-        assert_eq!(run(1), run(7));
+        for victory in [false, true] {
+            let frequent = run(1, victory);
+            assert!(frequent.4.len() > 1);
+            assert!(
+                frequent.4.iter().flatten().any(|&(x, y)| {
+                    (x.fract() != 0.5 || y.fract() != 0.5) && x >= 1.0 && y >= 1.0
+                }),
+                "expected an actor to move off the middle of its tile"
+            );
+            assert_eq!(frequent, run(7, victory));
+        }
     }
 
     #[test]

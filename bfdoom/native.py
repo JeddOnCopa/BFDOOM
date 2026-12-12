@@ -69,6 +69,15 @@ class KineticCampaign(NativeCampaign):
 
 
 class SpatialKineticCampaign(KineticCampaign):
+    def tick(self):
+        bf = self.bf
+        with bf.zero(self.paused):
+            with bf.scratch() as acknowledgement:
+                bf.literal(b"BFS\x01\x04")
+                bf.go(acknowledgement)
+                bf.emit(",")
+        super().tick()
+
     def aim(self):
         # The host services this request at the exact VM input boundary.
         # Brainfuck still consumes ammunition and applies the returned hit.
