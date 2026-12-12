@@ -313,6 +313,65 @@ mod integration {
     use super::*;
 
     #[test]
+    #[ignore = "requires the generated Genesis low-ceiling lab"]
+    fn genesis_low_ceiling_preserves_vertical_clearance() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&directory).join("genesis-low-ceiling.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let exercise = |packets: &[u8], release_at: Option<usize>| {
+            let mut machine = vm::Vm::new(30_000).unwrap();
+            let mut pipe = Pipe::default();
+            assert_eq!(
+                machine.run(&program, &mut pipe).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let layout = bridge::Layout::decode(&pipe.output, machine.tape.bytes()).unwrap();
+            pipe.output.clear();
+            let mut actors = spatial_protocol::SpatialActors::default();
+            pipe.input.extend(packets);
+            let mut peak = 0;
+            let mut folded_after_release = false;
+            let mut slid = false;
+            for tick in 1..=40 {
+                if release_at == Some(tick) {
+                    pipe.input.extend([137, 0]);
+                }
+                pipe.input.extend([128, 1]);
+                assert_eq!(
+                    pump_native(&mut machine, &program, &mut pipe, &layout, &mut actors).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+                let world = layout.snapshot(machine.tape.bytes()).unwrap();
+                let crouched = world.spatial_eye() - world.vertical_position == 112;
+                let body = if crouched { 144 } else { 256 };
+                assert!(world.vertical_position + body <= 320);
+                if release_at.is_some_and(|at| tick >= at)
+                    && crouched
+                    && world.vertical_position > 64
+                {
+                    folded_after_release = true;
+                }
+                slid |= actors.sliding;
+                peak = peak.max(world.vertical_position);
+                if tick == 40 {
+                    assert_eq!(world.vertical_position, 0);
+                    assert_eq!(world.vertical_velocity, 0);
+                    if release_at.is_some() {
+                        assert!(!crouched);
+                    }
+                }
+            }
+            (peak, folded_after_release, slid)
+        };
+        assert_eq!(exercise(&[132, 64], None), (64, false, false));
+        assert_eq!(exercise(&[137, 2, 132, 64], Some(10)), (160, true, false));
+        assert_eq!(
+            exercise(&[137, 4, 129, 1, 128, 3, 137, 6, 128, 1, 132, 64], None),
+            (160, false, true)
+        );
+    }
+
+    #[test]
     #[ignore = "requires the generated Genesis range fixtures"]
     fn genesis_shotgun_damage_follows_the_authorized_distance_band() {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
@@ -348,7 +407,8 @@ mod integration {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
         for (ms, ticks) in [(450, 27), (550, 33), (650, 39)] {
             let source =
-                fs::read(Path::new(&directory).join(format!("genesis-v3-jump{ms}.bf"))).unwrap();
+                fs::read(Path::new(&directory).join(format!("genesis-ceiling-jump{ms}.bf")))
+                    .unwrap();
             let program = compiler::compile(&source).unwrap();
             let mut vm = vm::Vm::new(30_000).unwrap();
             let mut pipe = Pipe::default();

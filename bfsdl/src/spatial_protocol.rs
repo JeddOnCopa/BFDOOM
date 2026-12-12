@@ -313,33 +313,44 @@ fn rifle_offsets(serial: u8, recoil: u8, ads: bool) -> (i32, i32) {
 
 #[derive(Clone, Copy)]
 struct WeaponDefinition {
-    max_range: i32,
-    effective_range: i32,
-    middle_range: i32,
+    legacy_range: i32,
+    genesis_range: i32,
+    falloff: Option<[i32; 2]>,
 }
 
-const fn range_tiles(max: i32, effective: i32, middle: i32) -> WeaponDefinition {
+const TILE: i32 = spatial::TILE;
+const EXTENDED_KNIFE: i32 = TILE;
+const WEAPONS: [WeaponDefinition; 4] = [
     WeaponDefinition {
-        max_range: max * spatial::TILE,
-        effective_range: effective * spatial::TILE,
-        middle_range: middle * spatial::TILE,
-    }
-}
-
-const GENESIS_FIREARMS: [WeaponDefinition; 4] = [
-    range_tiles(12, 8, 12),
-    range_tiles(7, 3, 5),
-    range_tiles(0, 0, 0),
-    range_tiles(20, 14, 20),
+        legacy_range: 72 * TILE,
+        genesis_range: 12 * TILE,
+        falloff: None,
+    },
+    WeaponDefinition {
+        legacy_range: 72 * TILE,
+        genesis_range: 7 * TILE,
+        falloff: Some([3 * TILE, 5 * TILE]),
+    },
+    WeaponDefinition {
+        legacy_range: TILE / 2,
+        genesis_range: 3 * TILE / 4,
+        falloff: None,
+    },
+    WeaponDefinition {
+        legacy_range: 72 * TILE,
+        genesis_range: 20 * TILE,
+        falloff: None,
+    },
 ];
 
-fn shotgun_band(distance: spatial::Fraction, spec: WeaponDefinition) -> u8 {
-    if distance.within(spec.max_range, spec.effective_range) {
-        0
-    } else if distance.within(spec.max_range, spec.middle_range) {
-        1
-    } else {
-        2
+impl WeaponDefinition {
+    fn distance_band(self, distance: spatial::Fraction) -> u8 {
+        self.falloff.map_or(0, |limits| {
+            limits
+                .into_iter()
+                .filter(|&limit| !distance.within(self.genesis_range, limit))
+                .count() as u8
+        })
     }
 }
 
@@ -349,24 +360,18 @@ fn attack_reply(
     knife: bool,
     (side, rise): (i32, i32),
 ) -> u8 {
-    use crate::spatial::TILE;
-
     let start = [
         i32::from(world.x) * 16,
         i32::from(world.y) * 16,
         i32::from(world.spatial_eye()),
     ];
-    let definition = GENESIS_FIREARMS[usize::from(world.hud[1])];
-    let range = match (world.precise_vertical, knife) {
-        (true, true) if actors.extended_knife => TILE,
-        (true, true) => 3 * TILE / 4,
-        (false, true) => TILE / 2,
-        (true, false) => definition.max_range,
-        (false, false) => 72 * TILE,
+    let slot = if knife { 2 } else { usize::from(world.hud[1]) };
+    let definition = WEAPONS[slot];
+    let range = match (world.precise_vertical, knife && actors.extended_knife) {
+        (true, true) => EXTENDED_KNIFE,
+        (true, false) => definition.genesis_range,
+        (false, _) => definition.legacy_range,
     };
-    if range == 0 {
-        return 0;
-    }
     let (fx, fy) = crate::native::aim_vector(world.yaw);
     let end = [
         start[0] + (fx * f64::from(range) - fy * f64::from(side * range / 256)).round() as i32,
@@ -397,8 +402,8 @@ fn attack_reply(
         })
     });
     spatial::query_volume_entry(start, end, bodies, obstacles).map_or(0, |(id, distance)| {
-        if world.precise_vertical && world.hud[1] == 1 && !knife {
-            id | (shotgun_band(distance, definition) << 4)
+        if world.precise_vertical {
+            id | (definition.distance_band(distance) << 4)
         } else {
             id
         }
@@ -490,7 +495,7 @@ mod tests {
     }
     #[test]
     fn shotgun_distance_bands_use_exact_impact_boundaries() {
-        let spec = GENESIS_FIREARMS[1];
+        let spec = WEAPONS[1];
         for (x, expected) in [
             (768, Some(0)),
             (769, Some(1)),
@@ -500,10 +505,14 @@ mod tests {
             (1792, None),
         ] {
             let target = [(i64::from(x), i64::from(x + 8)), (0, 8), (0, 8)];
-            let hit =
-                spatial::query_volume_entry([0, 1, 1], [spec.max_range, 1, 1], [(1, target)], []);
+            let hit = spatial::query_volume_entry(
+                [0, 1, 1],
+                [spec.genesis_range, 1, 1],
+                [(1, target)],
+                [],
+            );
             assert_eq!(
-                hit.map(|(_, distance)| shotgun_band(distance, spec)),
+                hit.map(|(_, distance)| spec.distance_band(distance)),
                 expected
             );
         }
@@ -531,5 +540,27 @@ mod tests {
         assert_eq!(attack_reply(&world, &actors, true, (0, 0)), 0);
         actors.extended_knife = true;
         assert_eq!(attack_reply(&world, &actors, true, (0, 0)), 1);
+    }
+    #[test]
+    fn hosted_weapon_geometry_respects_wall_and_door_tiles() {
+        let (descriptor, mut tape) = crate::bridge::tests::fixture();
+        let layout = crate::bridge::Layout::decode(&descriptor, &tape).unwrap();
+        let door = 100 + 6 * (2 * 7 + 3);
+        for solid in [0, b'D', b'#'] {
+            tape[door] = solid;
+            let mut world = layout.snapshot(&tape).unwrap();
+            world.precise_vertical = true;
+            world.actors[0] = crate::bridge::Actor {
+                x: 4,
+                y: 2,
+                hp: 1,
+                kind: b'E',
+                ..crate::bridge::Actor::default()
+            };
+            assert_eq!(
+                attack_reply(&world, &SpatialActors::default(), false, (0, 0)),
+                u8::from(solid == 0)
+            );
+        }
     }
 }

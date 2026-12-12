@@ -59,3 +59,27 @@ Comparación local de 240 fotogramas a 320 x 200 con entrada idéntica. P95
 de procesamiento Nightfall 0,592 ms y Genesis 550 ms 0,621 ms. P95 de
 simulación 0,040 y 0,043 ms. Memoria retenida por la VM 36.750.848 y
 36.889.392 bytes. Esta medición sin SDL no cubre la presentación física.
+
+## Techos por mapa y perfil de personaje
+
+En el corte actual, --ceiling-subunits permite repetir una altura por
+nivel, en orden de campaña, en artefactos experimentales --jump-ms.
+Unidad: 1/256 de casilla. El perfil por personaje parametriza duración,
+altura máxima, alturas de cuerpo y alturas de ojos de ambas posturas.
+El techo pertenece al mapa. El mismo perfil puede reutilizarse en mapas
+distintos, con una altura de techo uniforme por nivel.
+
+Brainfuck limita la trayectoria al espacio libre de la postura, inicia
+el descenso al tocar el techo durante el ascenso y mantiene la postura
+baja al soltar crouch si el cuerpo de pie todavía no cabe. La velocidad
+publicada se calcula a partir de la posición autorizada después del
+recorte. Se mantienen el suelo y la ocupación horizontal de BFEngine.
+Una prueba con techo de 320 unidades combina salto, caída, crouch y
+slide y verifica la separación entre cuerpo y techo en cada tick.
+
+    python -m bfdoom.build --map kinetic-evolution --scenario kinetic-lab --spatial-preview --jump-ms 550 --ceiling-subunits 320
+
+Los perfiles de arma comparten una tabla de alcance anterior, alcance
+Genesis y umbrales opcionales de daño. La prueba espacial verifica
+umbrales exactos, puerta cerrada, pared y pasillo abierto. El daño y
+el balance siguen regidos por Brainfuck.

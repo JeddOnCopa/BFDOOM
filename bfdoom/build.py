@@ -73,7 +73,11 @@ def main():
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     parser.add_argument("--spatial-preview", action="store_true", help="enable hosted firearm geometry in Kinetic")
     parser.add_argument("--jump-ms", type=int, choices=(450, 550, 650), help="experimental jump airtime")
+    parser.add_argument("--ceiling-subunits", type=int, action="append",
+                        help="ceiling height per level, in units of 1/256 tile; repeat in level order")
     args = parser.parse_args()
+    if args.ceiling_subunits and not args.jump_ms:
+        parser.error("--ceiling-subunits requires --jump-ms")
     if args.jump_ms and not args.spatial_preview:
         parser.error("--jump-ms requires --spatial-preview")
     if args.scenario == "kinetic-lab" and not args.spatial_preview:
@@ -104,7 +108,8 @@ def main():
 
             scenario = args.scenario or "lab"
             artifact = generate_native(scenario, kinetic=args.map == "kinetic-evolution",
-                                       spatial_preview=args.spatial_preview, jump_ms=args.jump_ms)
+                                       spatial_preview=args.spatial_preview, jump_ms=args.jump_ms,
+                                       ceilings=args.ceiling_subunits)
         elif args.map == "perspective-scale":
             from .perspective import DEFAULT_FOV, generate_perspective
 
@@ -130,6 +135,8 @@ def main():
             suffix = "-spatial-preview" if args.spatial_preview else ""
             if args.jump_ms:
                 suffix += f"-jump{args.jump_ms}"
+            if args.ceiling_subunits:
+                suffix += "-ceiling" + "-".join(map(str, args.ceiling_subunits))
             output = directory / "build" / f"{args.map}-{scenario}{suffix}.bf"
             output.parent.mkdir(exist_ok=True)
         elif args.map == "perspective-scale":

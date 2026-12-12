@@ -85,7 +85,8 @@ class CharacterPhysicsProfile:
     jump_peak: int = 160
     standing_height: int = 256
     crouching_height: int = 144
-    ceiling: int = 768
+    standing_eye: int = 192
+    crouching_eye: int = 112
 
     def altitude(self, age):
         # Use the same subunits as the horizontal spatial authority.
@@ -94,10 +95,8 @@ class CharacterPhysicsProfile:
         # Quantization cannot lower the sampled apex on odd-length jumps.
         if age in (self.ticks // 2, (self.ticks + 1) // 2):
             height = self.jump_peak
-        return min(height, self.ceiling - self.standing_height)
+        return height
 
-    def velocity(self, age):
-        return self.altitude(age) - self.altitude(age - 1)
 
 
 JUMP_PROFILES = {milliseconds: CharacterPhysicsProfile(milliseconds * 60 // 1000)
@@ -109,16 +108,56 @@ class SpatialKineticCampaign(KineticCampaign):
     sprint_divisor = 43
     sprint_recovery = (9, 17, 9)
 
-    def __init__(self, levels, *, jump_profile=None):
+    def __init__(self, levels, *, jump_profile=None, ceilings=None):
         self.jump_profile = jump_profile
+        self.ceilings = (768,) * len(levels) if ceilings is None else tuple(ceilings)
+        if ceilings is not None and jump_profile is None:
+            raise ValueError("map ceilings require an experimental jump profile")
+        if self.jump_profile:
+            profile = self.jump_profile
+            if not (3 <= profile.ticks <= 127 and 0 < profile.jump_peak <= 247
+                    and 0 < profile.crouching_eye <= profile.crouching_height
+                    <= profile.standing_height <= 512
+                    and 0 < profile.standing_eye <= profile.standing_height
+                    and all(value % 16 == 0 for value in
+                            (profile.crouching_eye, profile.crouching_height,
+                             profile.standing_eye, profile.standing_height))):
+                raise ValueError("invalid character physics profile")
+            if len(self.ceilings) != len(levels) or any(
+                    not profile.standing_height <= limit <= 768 for limit in self.ceilings):
+                raise ValueError("provide one ceiling per map between standing height and 768")
         super().__init__(levels)
 
     def load_level(self, number):
-        super().load_level(number)
         if self.jump_profile:
+            bf = self.bf
+            profile = self.jump_profile
             for cell in (self.jump_age, self.precise_z, self.precise_z + 1,
                          self.precise_velocity, self.precise_velocity + 1):
-                self.bf.clear(cell)
+                bf.clear(cell)
+            ceiling = self.ceilings[number - 1]
+            bf.set(self.standing_limit, min(profile.jump_peak, ceiling - profile.standing_height))
+            bf.set(self.crouch_limit, min(profile.jump_peak, ceiling - profile.crouching_height))
+        super().load_level(number)
+
+    def update_height(self):
+        profile = self.jump_profile
+        if profile is None:
+            super().update_height()
+            return
+        bf = self.bf
+        bf.set(self.body_height, profile.standing_height // 16)
+        bf.set(self.camera_height, profile.standing_eye // 16)
+        bf.copy(self.standing_limit, self.jump_limit)
+        with bf.scratch() as low:
+            self.math.less(self.standing_limit, self.precise_z, low)
+            with bf.nonzero(self.crouching):
+                bf.set(low, 1)
+            with bf.nonzero(low):
+                bf.set(self.body_height, profile.crouching_height // 16)
+                bf.set(self.camera_height, profile.crouching_eye // 16)
+                bf.copy(self.crouch_limit, self.jump_limit)
+        bf.add_from(self.z, self.camera_height)
 
     def vertical_step(self):
         profile = self.jump_profile
@@ -127,22 +166,32 @@ class SpatialKineticCampaign(KineticCampaign):
             return
         bf = self.bf
         with bf.nonzero(self.air):
-            bf.add(self.jump_age, 1)
-            for age in range(1, profile.ticks):
-                with bf.equal(self.jump_age, age):
-                    height = profile.altitude(age)
-                    velocity = profile.velocity(age) & 0xffff
-                    for address, value in ((self.precise_z, height),
-                                           (self.precise_velocity, velocity)):
-                        bf.set(address, value & 0xff)
-                        bf.set(address + 1, value >> 8)
-                    bf.set(self.z, (height + 8) // 16)
-                    if age == (profile.ticks + 1) // 2:
-                        bf.set(self.air, 2)
-            with bf.equal(self.jump_age, profile.ticks):
-                for cell in (self.air, self.jump_age, self.velocity, self.z, self.precise_z,
-                             self.precise_z + 1, self.precise_velocity, self.precise_velocity + 1):
-                    bf.clear(cell)
+            with bf.scratch(5) as age_before_step:
+                previous_z, clipped, rounded, remainder = range(age_before_step + 1, age_before_step + 5)
+                bf.add(self.jump_age, 1)
+                bf.copy(self.jump_age, age_before_step)
+                bf.copy(self.precise_z, previous_z)
+                for age in range(1, profile.ticks):
+                    with bf.equal(age_before_step, age):
+                        bf.set(self.precise_z, profile.altitude(age))
+                        self.math.less(self.jump_limit, self.precise_z, clipped)
+                        with bf.nonzero(clipped):
+                            bf.copy(self.jump_limit, self.precise_z)
+                            if age < profile.ticks // 2:
+                                bf.set(self.jump_age, profile.ticks - age)
+                                bf.set(self.air, 2)
+                        if age >= (profile.ticks + 1) // 2:
+                            bf.set(self.air, 2)
+                with bf.equal(age_before_step, profile.ticks):
+                    for cell in (self.air, self.jump_age, self.velocity, self.precise_z):
+                        bf.clear(cell)
+                self.words.copy_word(self.precise_z, self.precise_velocity)
+                self.words.add_byte(self.precise_velocity, previous_z, subtract=True)
+                bf.copy(self.precise_z, rounded)
+                bf.add(rounded, 8)
+                self.math.split(rounded, 16, self.z, remainder)
+                with bf.zero(self.air):
+                    self.words.word(self.precise_velocity, 0)
 
     def allocate_grid(self):
         (self.sprint_held, self.sprint_active, self.weapon_recovery, self.slide_ticks,
@@ -152,6 +201,9 @@ class SpatialKineticCampaign(KineticCampaign):
             self.precise_z = self.bf.cells(2)
             self.precise_velocity = self.bf.cells(2)
             self.damage_band = self.bf.cells()
+            self.standing_limit, self.crouch_limit, self.jump_limit = (
+                self.bf.cells() for _ in range(3)
+            )
         return super().allocate_grid()
 
     def descriptor(self):
@@ -441,7 +493,7 @@ class RifleLabCampaign(SpatialKineticCampaign):
                 self.notice("reload")
 
 
-def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jump_ms=None):
+def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jump_ms=None, ceilings=None):
     if scenario == "kinetic-lab" and not (kinetic and spatial_preview):
         raise ValueError("Kinetic Lab requires the Kinetic spatial preview")
     labs = {"lab": LAB, "game-feel": GAME_FEEL_LAB, "kinetic-lab": KINETIC_LAB}
@@ -453,7 +505,10 @@ def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jum
         core = RifleLabCampaign
     if jump_ms is not None and (not kinetic or not spatial_preview or jump_ms not in JUMP_PROFILES):
         raise ValueError("jump profiles require the Kinetic spatial preview and 450, 550 or 650 ms")
-    game = core(levels, jump_profile=JUMP_PROFILES[jump_ms]) if jump_ms is not None else core(levels)
+    if ceilings is not None and jump_ms is None:
+        raise ValueError("map ceilings require --jump-ms")
+    game = (core(levels, jump_profile=JUMP_PROFILES[jump_ms], ceilings=ceilings)
+            if jump_ms is not None else core(levels))
     game.bf.literal(game.descriptor())
     game.packet_loop()
     return game.bf.source()
