@@ -36,8 +36,8 @@ pub struct Lens {
 
 impl Lens {
     pub fn new(size: (usize, usize), rays: usize, fov: f64) -> Result<Self, &'static str> {
-        if !(160..=640).contains(&size.0)
-            || !(100..=400).contains(&size.1)
+        if !(160..=960).contains(&size.0)
+            || !(100..=540).contains(&size.1)
             || !(1..=size.0).contains(&rays)
             || !(60.0..=110.0).contains(&fov)
         {

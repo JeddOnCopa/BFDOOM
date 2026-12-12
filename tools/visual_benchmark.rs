@@ -74,7 +74,7 @@ fn pump_native(
     layout: &bridge::Layout,
     actors: &mut spatial_protocol::SpatialActors,
 ) -> Result<vm::Stop, Box<dyn std::error::Error>> {
-    for _ in 0..65 {
+    for _ in 0..4096 {
         let stop = vm.resume(program, pipe, 5_000_000, &mut ())?;
         if stop != vm::Stop::WaitingForInput || !spatial_protocol::is_host_request(&pipe.output) {
             return Ok(stop);
@@ -96,8 +96,9 @@ fn measure(label: &str, values: &mut [u128]) {
         values[middle]
     };
     println!(
-        "{label}_median_ns={median} {label}_p95_ns={} {label}_max_ns={}",
+        "{label}_median_ns={median} {label}_p95_ns={} {label}_p99_ns={} {label}_max_ns={}",
         values[(values.len() * 95).div_ceil(100) - 1],
+        values[(values.len() * 99).div_ceil(100) - 1],
         values[values.len() - 1]
     );
 }
@@ -106,7 +107,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
     if !(5..=6).contains(&args.len()) {
         return Err(
-            "usage: visual_benchmark SOURCE classic|160|240|320|native160|native320|native640 FRAMES CAPTURE.ppm|- [REPLAY]"
+            "usage: visual_benchmark SOURCE classic|160|240|320|native160|native320|native640|native960 FRAMES CAPTURE.ppm|- [REPLAY]"
                 .into(),
         );
     }
@@ -115,6 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "native160" => Some(160),
         "native320" => Some(320),
         "native640" => Some(640),
+        "native960" => Some(960),
         _ => None,
     };
     let width = match args[2].as_str() {
@@ -122,9 +124,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         "240" => 240,
         "320" | "native160" | "native320" => 320,
         "native640" => 640,
+        "native960" => 960,
         _ => return Err("unsupported resolution".into()),
     };
-    let size = (width, if width == 640 { 360 } else { width * 5 / 8 });
+    let size = (
+        width,
+        if width >= 640 {
+            width * 9 / 16
+        } else {
+            width * 5 / 8
+        },
+    );
     let paced = std::env::var_os("BFENGINE_BENCH_PACED").is_some();
     if paced && native_rays.is_none() {
         return Err("paced mode requires Native and renders one frame per tick".into());
@@ -175,14 +185,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let start = Instant::now();
     let period = Duration::from_nanos(16_666_667);
     let mut late = 0;
+    let mut frame_start_delay = Vec::new();
+    let show_hitboxes = std::env::var_os("BFENGINE_BENCH_HITBOXES").is_some();
     for frame in 0..count {
         if paced {
             let deadline = start + period * frame as u32;
             if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
                 thread::sleep(wait);
-            } else if Instant::now() - deadline >= period {
-                late += 1;
             }
+            let delay = Instant::now().saturating_duration_since(deadline);
+            frame_start_delay.push(delay.as_nanos());
+            late += usize::from(delay >= period);
         }
         let frame_started = Instant::now();
         pipe.input.extend([128, if paced { 1 } else { 2 }]);
@@ -215,7 +228,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     native::RenderPose {
                         origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
                         eye_subunits: f64::from(world.eye),
-                        hitboxes: false,
+                        hitboxes: show_hitboxes,
                         kinetic_weapon: Some(native::WeaponPose {
                             sprint: spatial_actors.sprint_visual,
                             sliding: spatial_actors.sliding,
@@ -268,6 +281,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             native_rays.unwrap(),
             start.elapsed().as_millis()
         );
+        let seconds = start.elapsed().as_secs_f64();
+        println!("average_fps={:.2}", count as f64 / seconds);
+        if paced {
+            measure("frame_start_delay", &mut frame_start_delay);
+        }
         measure("native_snapshot", &mut snapshot);
         measure("native_dda", &mut casting);
     } else {
@@ -333,6 +351,16 @@ mod integration {
         assert!(burst_kick > initial_kick);
         assert_eq!(run(&[131, 0, 132, 2, 128, 14]).1, 0.0);
         assert_eq!(run(&[128, 41]).0, [3, 30, 58]);
+        run(&[131, 1]);
+        for _ in 0..30 {
+            run(&[128, 6]);
+        }
+        assert_eq!(run(&[128, 40]), ([3, 0, 58], 0.0));
+        run(&[131, 0, 132, 2]);
+        for _ in 0..13 {
+            run(&[128, 4]);
+        }
+        assert_eq!(run(&[128, 3]).0, [3, 30, 28]);
     }
 
     #[test]

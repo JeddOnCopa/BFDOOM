@@ -55,7 +55,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
@@ -87,6 +87,7 @@ fn options() -> Result<Option<Args>> {
                     Some("240x150") => (240, 150),
                     Some("320x200") => (320, 200),
                     Some("640x360") => (640, 360),
+                    Some("960x540") => (960, 540),
                     _ => return Err("unsupported resolution".into()),
                 });
             }
@@ -143,9 +144,12 @@ fn options() -> Result<Option<Args>> {
     if !args.native && args.fps.is_some() {
         return Err("--fps requires --native".into());
     }
-    if !args.native && (args.fov.is_some() || args.rays.is_some() || args.size == Some((640, 360)))
+    if !args.native
+        && (args.fov.is_some()
+            || args.rays.is_some()
+            || matches!(args.size, Some((640, 360) | (960, 540))))
     {
-        return Err("--fov, --rays and 640x360 require --native".into());
+        return Err("--fov, --rays, 640x360 and 960x540 require --native".into());
     }
     Ok(Some(args))
 }

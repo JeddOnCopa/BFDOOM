@@ -127,3 +127,53 @@ The dispatch-only nightfall.yml workflow and package_bfsdl.py --nightfall
 prepare a Windows x64 MSVC candidate. The host has no discovered MSVC
 C++ toolchain and the workflow has not been published or run. See
 bfsdl-nightfall-run.md for the package controls and exact commands.
+
+## Operation Nightfall Resurrection
+
+Recovered b48dc06 with a clean worktree and index and verified the bundle.
+The interrupted session's Python process finished with exit code 0. Its
+log reports 108 passing tests. The generator and artifacts are unchanged
+in Resurrection, so the recovered run covers the same gameplay. The
+reported wall time includes the interrupted session. The 32 BFSDL library
+tests and 32 headless harness tests passed again. The rifle fixture now
+fires to exhaustion, verifies no dry-fire recoil, and reloads 30 rounds
+from the remaining reserve. Eight historical hashes match the saved
+Nightfall validation.
+
+| Profile | Frames | Average headless throughput | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retro Performance 320 x 200 | 240 | 1333.27 | 0.630 | 1.176 | 1.395 | 1.420 |
+| Retro Balanced 640 x 360 | 240 | 451.60 | 1.904 | 3.628 | 4.127 | 5.253 |
+| Retro Enhanced 960 x 540 | 240 | 234.71 | 3.806 | 6.368 | 7.463 | 10.569 |
+| Retro Performance paced at 60 Hz | 3602 | 60.01 | 1.742 | 2.506 | 7.356 | 38.034 |
+
+The paced repeat completed in 60.021 seconds and recorded 37 deadlines
+at least one period late. P95/P99/max start delay was 1.933/16.747/99.935
+ms. The maximum processing time improved from 78.261 to 38.034 ms while
+the number of late starts increased from 18 to 37. This separates spikes
+in frame processing from late starts and catch-up in the headless loop.
+The data is insufficient to attribute individual stalls to an OS component
+or to SDL. The harness renders every scheduled frame and advances every
+scripted tick. Its late counts are therefore distinct from dropped SDL
+frames and ticks.
+
+Paced P95 simulation including hosted spatial calls was 0.175 ms, with
+snapshot 0.008 ms, raycasting 0.102 ms and rasterization 2.288 ms.
+Retained VM memory was 36,750,848 bytes. There are no separate BFS call,
+texture upload, SDL presentation, working-set or physical latency
+measurements for this run. Use 320 x 200 at 60 FPS for first acceptance.
+960 x 540 and 120 FPS are experimental.
+
+Captured ten headless frames using real BFVM and the CPU renderer. The
+capture directory in the project root build/nightfall-resurrection contains
+PPMs, PNGs, exact replay bytes and benchmark logs.
+
+Local Windows build reached the locked dependency cache, then failed with
+E0463 for missing x86_64-pc-windows-msvc standard libraries. Visual Studio's
+vswhere returned no C++ toolchain. The complete BFVM GNU Cargo test also
+stopped because dlltool.exe is unavailable. The authorized CI runner can
+compile and run both suites without changing this machine. The dispatch-only
+Nightfall workflow remains local. There is no executable ZIP or physical
+acceptance yet. Known limitations include approximate silhouette volumes,
+slide direction requiring held movement, and unfinished accessibility and
+visual acceptance.

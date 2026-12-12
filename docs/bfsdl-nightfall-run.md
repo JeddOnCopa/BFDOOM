@@ -32,3 +32,15 @@ have produced the metadata, dependency tree and dumpbin output:
 
 Verify the ZIP hash and SHA256SUMS and launch both entries from the
 extracted folder. The staged package includes the license inventory.
+
+## Presentation profiles
+
+- Retro Performance: --resolution 320x200 --fps 60. Recommended for acceptance.
+- Retro Balanced: --resolution 640x360 --fps 60.
+- Retro Enhanced: --resolution 960x540 --fps 60. Experimental.
+- High Refresh: --resolution 320x200 --fps 120. Experimental.
+
+In addition to the movement controls, Q/E turn without a mouse and F fires
+a single input action. Use F6/F7 to decrease/increase horizontal FOV in
+Native mode. Optional startup flags include --fov 90, --sensitivity-x and
+--sensitivity-y, --invert-y, --no-mouse, --mono and --fullscreen.
