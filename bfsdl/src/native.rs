@@ -350,12 +350,48 @@ impl EnemyMotion {
     }
 }
 
+#[derive(Default)]
+pub struct WeaponMotion {
+    offset: (f64, f64),
+    last_motion: Option<Instant>,
+}
+
+impl WeaponMotion {
+    pub fn push(&mut self, dx: f32, dy: f32, now: Instant) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let (x, y) = self.sample(now);
+        self.offset = (
+            (x - f64::from(dx) * 0.22).clamp(-8.0, 8.0),
+            (y - f64::from(dy) * 0.18).clamp(-6.0, 6.0),
+        );
+        self.last_motion = Some(now);
+    }
+
+    pub fn sample(&self, now: Instant) -> (f64, f64) {
+        let decay = self.last_motion.map_or(0.0, |last| {
+            (-now.saturating_duration_since(last).as_secs_f64() * 15.0).exp()
+        });
+        (self.offset.0 * decay, self.offset.1 * decay)
+    }
+}
+
+#[derive(Default)]
+pub struct WeaponPose {
+    pub sprint: f64,
+    pub sliding: bool,
+    pub sway: (f64, f64),
+    pub vibration: f64,
+    pub ads: f64,
+}
+
 pub struct RenderPose {
     pub origin: (f64, f64),
     pub eye_subunits: f64,
     pub enemies: [(f64, f64); MAX_ACTORS],
     pub hitboxes: bool,
-    pub kinetic_weapon: Option<(f64, bool)>,
+    pub kinetic_weapon: Option<WeaponPose>,
 }
 
 pub(crate) fn aim_vector(yaw: u8) -> (f64, f64) {
@@ -537,8 +573,8 @@ impl Renderer {
                 }
             }
         }
-        if let Some((sprint, sliding)) = kinetic_weapon {
-            kinetic_viewmodel(world, width, view, rgb, sprint, sliding, options.effects);
+        if let Some(pose) = kinetic_weapon {
+            kinetic_viewmodel(world, width, view, rgb, pose, options.effects);
         } else {
             weapon(world, width, view, rgb, options.effects);
         }
@@ -677,13 +713,23 @@ impl Renderer {
     }
 }
 
+fn weapon_vibration(tick: u16, shot: f64, intensity: f64) -> f64 {
+    let sign = if tick & 1 == 0 { 1.0 } else { -1.0 };
+    sign * shot.clamp(0.0, 1.0).powi(2) * intensity * 2.0
+}
+
 fn kinetic_viewmodel(
     world: &World<'_>,
     width: usize,
     view: usize,
     rgb: &mut [u8],
-    sprint: f64,
-    sliding: bool,
+    WeaponPose {
+        sprint,
+        sliding,
+        sway,
+        vibration,
+        ads,
+    }: WeaponPose,
     effects: bool,
 ) {
     if sliding && effects {
@@ -710,21 +756,33 @@ fn kinetic_viewmodel(
     } else {
         0.0
     };
-    let tilt = if slot == 2 { -0.35 } else { -0.78 * sprint };
-    let (sin, cos) = tilt.sin_cos();
+    let (sway_x, sway_y) = if effects { sway } else { (0.0, 0.0) };
+    let ring = weapon_vibration(world.tick, shot, vibration);
+    let tilt = if slot == 2 {
+        -0.35
+    } else if sliding {
+        0.63
+    } else {
+        -0.78 * sprint
+    };
+    let (sin, cos) = (tilt + sway_x * 0.018 + ring * 0.02).sin_cos();
     let swing = if slot == 2 {
         f64::from(world.swing) / 12.0
     } else {
         0.0
     };
-    let center = width as f64 * (0.50 + sprint * 0.20 + swing * 0.14) + bob * 2.0;
+    let center = width as f64 * (0.50 + sprint * 0.20 + swing * 0.14)
+        + bob * 2.0
+        + (sway_x * (1.0 - ads * 0.8) + ring) * f64::from(scale);
     let lift = if slot == 1 { 5.0 } else { 3.0 };
-    let bottom = view as f64 - f64::from(scale) * (lift + sprint * 3.0 + shot * 4.0 - bob)
-        + if world.hud[5] != 0 || world.switching != 0 {
-            13.0 * f64::from(scale)
-        } else {
-            0.0
-        };
+    let reload_ticks = if slot == 1 { 60.0 } else { 45.0 };
+    let transition = |remaining: u8, duration: f64| {
+        (std::f64::consts::PI * (f64::from(remaining) / duration).min(1.0)).sin()
+    };
+    let lower =
+        13.0 * transition(world.hud[5], reload_ticks) + 10.0 * transition(world.switching, 15.0);
+    let bottom = view as f64
+        - f64::from(scale) * (lift + sprint * 3.0 + shot * 4.0 - bob - sway_y + ads * 4.0 - lower);
     let project = |u: i32, v: i32| {
         let (u, v) = (f64::from(u * scale), f64::from(v * scale));
         (
@@ -1044,5 +1102,32 @@ mod enemy_motion_tests {
             track.observe(next, continuous, clear, now);
             assert_eq!(track.position(now), center(next));
         }
+    }
+}
+
+#[cfg(test)]
+mod weapon_motion_tests {
+    use super::*;
+
+    #[test]
+    fn mouse_sway_is_bounded_and_sampling_does_not_accumulate() {
+        let start = Instant::now();
+        let mut motion = WeaponMotion::default();
+        motion.push(1000.0, -1000.0, start);
+        assert_eq!(motion.sample(start), (-8.0, 6.0));
+        let later = start + Duration::from_millis(100);
+        let settled = motion.sample(later);
+        assert!(settled.0 > -2.0 && settled.1 < 2.0);
+        assert_eq!(settled, motion.sample(later));
+        motion.push(f32::NAN, 0.0, later);
+        assert_eq!(settled, motion.sample(later));
+    }
+
+    #[test]
+    fn vibration_is_optional_bounded_and_follows_the_simulation_tick() {
+        assert_eq!(weapon_vibration(0, 1.0, 0.0), 0.0);
+        assert_eq!(weapon_vibration(0, 1.0, 1.0), 2.0);
+        assert_eq!(weapon_vibration(1, 1.0, 1.0), -2.0);
+        assert_eq!(weapon_vibration(1, 0.0, 1.0), 0.0);
     }
 }

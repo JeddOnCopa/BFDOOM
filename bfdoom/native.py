@@ -13,6 +13,15 @@ GAME_FEEL_LAB = layout(
 )
 
 
+KINETIC_LAB = layout(
+    20, 16, (2, 7),
+    ((4, 7, "A"), (5, 7, "G"), (6, 7, "C"), (8, 7, "K"), (10, 7, "D"),
+     (17, 7, "X"), (3, 11, "H"), (12, 12, "A"), (15, 12, "C")),
+    (("E", 8, 4), ("S", 14, 7), ("T", 15, 11)),
+    ((10, 2, 10, 6), (10, 8, 10, 13), (4, 3, 6, 3), (13, 9, 17, 9)),
+)
+
+
 class NativeCampaign(VisualCampaign):
     project_aim = False
     jump_impulse = 4
@@ -73,13 +82,12 @@ class SpatialKineticCampaign(KineticCampaign):
     sprint_recovery = (9, 17, 9)
 
     def allocate_grid(self):
-        self.sprint_held, self.sprint_active, self.weapon_recovery, self.slide_ticks = (
-            self.bf.cells() for _ in range(4)
-        )
+        (self.sprint_held, self.sprint_active, self.weapon_recovery, self.slide_ticks,
+         self.ads_held, self.ads_active) = (self.bf.cells() for _ in range(6))
         return super().allocate_grid()
 
     def stance_fields(self):
-        return (*super().stance_fields(), self.sprint_held)
+        return (*super().stance_fields(), self.sprint_held, self.ads_held)
 
     def update_sprint(self):
         bf = self.bf
@@ -119,9 +127,28 @@ class SpatialKineticCampaign(KineticCampaign):
                 bf.clear(self.x_error)
                 bf.clear(self.y_error)
 
+    def scale_ads_motion(self, vector):
+        bf = self.bf
+        with bf.scratch(4) as magnitude:
+            negative, share, discarded = range(magnitude + 1, magnitude + 4)
+            self.math.signed_byte(vector, magnitude, negative)
+            self.math.split(magnitude, 3, share, discarded)
+            with bf.loop(share):
+                bf.add(share, -1)
+                bf.add(magnitude, -1)
+            bf.clear(vector)
+            with bf.zero(negative):
+                bf.copy(magnitude, vector)
+            with bf.nonzero(negative):
+                with bf.loop(magnitude):
+                    bf.add(magnitude, -1)
+                    bf.add(vector, -1)
+
     def motion_delta(self, vector, remainder, divisor=8):
         bf = self.bf
         with bf.zero(self.slide_ticks):
+            with bf.nonzero(self.ads_active):
+                self.scale_ads_motion(vector)
             super().motion_delta(vector, remainder, divisor)
         with bf.nonzero(self.slide_ticks):
             NativeCampaign.motion_delta(self, vector, remainder, divisor)
@@ -164,6 +191,13 @@ class SpatialKineticCampaign(KineticCampaign):
         bf = self.bf
         with bf.zero(self.paused):
             self.update_sprint()
+            bf.clear(self.ads_active)
+            with bf.nonzero(self.ads_held):
+                with bf.zero(self.weapon_recovery):
+                    with bf.zero(self.blocking):
+                        for weapon in (0, 1):
+                            with bf.equal(self.weapon, weapon):
+                                bf.set(self.ads_active, 1)
             with bf.scratch() as acknowledgement:
                 bf.literal(b"BFS\x01\x04")
                 with bf.zero(self.slide_ticks):
@@ -172,6 +206,7 @@ class SpatialKineticCampaign(KineticCampaign):
                     bf.set(acknowledgement, 2)
                     bf.output(acknowledgement)
                 bf.output(self.weapon_recovery)
+                bf.output(self.ads_active)
                 bf.go(acknowledgement)
                 bf.emit(",")
         super().tick()
@@ -219,7 +254,10 @@ class SpatialKineticCampaign(KineticCampaign):
 
 
 def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False):
-    levels = (LAB,) if scenario == "lab" else (GAME_FEEL_LAB,) if scenario == "game-feel" else SCENARIOS[scenario]
+    if scenario == "kinetic-lab" and not (kinetic and spatial_preview):
+        raise ValueError("Kinetic Lab requires the Kinetic spatial preview")
+    labs = {"lab": LAB, "game-feel": GAME_FEEL_LAB, "kinetic-lab": KINETIC_LAB}
+    levels = (labs[scenario],) if scenario in labs else SCENARIOS[scenario]
     core = NativeCampaign
     if kinetic:
         core = SpatialKineticCampaign if spatial_preview else KineticCampaign

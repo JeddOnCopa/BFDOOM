@@ -49,7 +49,6 @@ struct Pipe {
 
 impl io::Device for Pipe {
     fn input(&mut self) -> std::io::Result<io::Input> {
-        #[cfg(test)]
         if spatial_protocol::is_host_request(&self.output) {
             return Ok(io::Input::Pending);
         }
@@ -66,6 +65,26 @@ impl io::Device for Pipe {
         self.output.push(byte);
         Ok(())
     }
+}
+
+fn pump_native(
+    vm: &mut vm::Vm,
+    program: &ir::Program,
+    pipe: &mut Pipe,
+    layout: &bridge::Layout,
+    actors: &mut spatial_protocol::SpatialActors,
+) -> Result<vm::Stop, Box<dyn std::error::Error>> {
+    for _ in 0..65 {
+        let stop = vm.resume(program, pipe, 5_000_000, &mut ())?;
+        if stop != vm::Stop::WaitingForInput || !spatial_protocol::is_host_request(&pipe.output) {
+            return Ok(stop);
+        }
+        let world = layout.snapshot(vm.tape.bytes())?;
+        let reply = actors.service(&pipe.output, &world);
+        pipe.output.clear();
+        pipe.input.push_front(reply);
+    }
+    Err("too many spatial requests in one batch".into())
 }
 
 fn measure(label: &str, values: &mut [u128]) {
@@ -136,7 +155,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(replay) = args.get(5) {
         pipe.input.extend(fs::read(replay)?);
     }
-    vm.run(&program, &mut pipe)?;
+    let mut spatial_actors = spatial_protocol::SpatialActors::default();
+    if let Some((layout, _, _)) = &native {
+        pump_native(&mut vm, &program, &mut pipe, layout, &mut spatial_actors)?;
+    } else {
+        vm.run(&program, &mut pipe)?;
+    }
     let mut buffer = Vec::new();
     let options = hybrid::Options {
         minimap: true,
@@ -162,7 +186,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let frame_started = Instant::now();
         pipe.input.extend([128, if paced { 1 } else { 2 }]);
-        if vm.run(&program, &mut pipe)? != vm::Stop::WaitingForInput {
+        let stop = if let Some((layout, _, _)) = &native {
+            pump_native(&mut vm, &program, &mut pipe, layout, &mut spatial_actors)?
+        } else {
+            vm.run(&program, &mut pipe)?
+        };
+        if stop != vm::Stop::WaitingForInput {
             return Err("scenario ended before benchmark completed".into());
         }
         update.push(frame_started.elapsed().as_nanos());
@@ -171,9 +200,37 @@ fn main() -> Result<(), Box<dyn Error>> {
             let world = layout.snapshot(vm.tape.bytes())?;
             snapshot.push(started.elapsed().as_nanos());
             let started = Instant::now();
-            let dda = renderer.draw(&world, *lens, options, &mut buffer, |ch| {
-                BASIC_FONTS.get(ch)
-            });
+            let dda = if spatial_actors.active() {
+                let lens = native::Lens::new(
+                    size,
+                    native_rays.unwrap(),
+                    90.0 - spatial_actors.ads_visual * 12.0,
+                )?;
+                renderer.draw_with_pose(
+                    &world,
+                    lens,
+                    options,
+                    &mut buffer,
+                    |ch| BASIC_FONTS.get(ch),
+                    native::RenderPose {
+                        origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
+                        eye_subunits: f64::from(world.eye),
+                        hitboxes: false,
+                        kinetic_weapon: Some(native::WeaponPose {
+                            sprint: spatial_actors.sprint_visual,
+                            sliding: spatial_actors.sliding,
+                            ads: spatial_actors.ads_visual,
+                            vibration: 0.40,
+                            ..native::WeaponPose::default()
+                        }),
+                        enemies: spatial_actors.positions(&world),
+                    },
+                )
+            } else {
+                renderer.draw(&world, *lens, options, &mut buffer, |ch| {
+                    BASIC_FONTS.get(ch)
+                })
+            };
             casting.push(dda.as_nanos());
             raster.push(started.elapsed().saturating_sub(dda).as_nanos());
             total.push(frame_started.elapsed().as_nanos());
@@ -295,7 +352,13 @@ mod integration {
                 );
                 let world = layout.snapshot(vm.tape.bytes()).unwrap();
                 if !spatial_protocol::is_host_request(&pipe.output) {
-                    return (world.x, world.hud[9], queries, actors.sliding);
+                    return (
+                        world.x,
+                        world.hud[9],
+                        queries,
+                        actors.sliding,
+                        actors.ads_visual,
+                    );
                 }
                 if pipe.output == spatial_protocol::FIREARM_QUERY {
                     queries += 1;
@@ -305,16 +368,22 @@ mod integration {
                 pipe.input.push_front(reply);
             }
         };
-        let (start, mag, _, _) = run(&[]);
-        let (sprinted, after, queries, _) = run(&[137, 4, 129, 1, 131, 1, 128, 4]);
+        let (start, mag, _, _, _) = run(&[]);
+        let (sprinted, after, queries, _, _) = run(&[137, 4, 129, 1, 131, 1, 128, 4]);
         assert!(sprinted - start > 4);
         assert_eq!((after, queries), (mag, 0));
         assert_eq!((run(&[137, 0, 129, 0, 128, 9]).1), mag);
         assert_eq!(run(&[128, 1]).1, mag - 1);
-        let (before_slide, _, _, _) = run(&[131, 0, 137, 4, 129, 1, 128, 2]);
-        let (slid, _, _, sliding) = run(&[137, 6, 128, 3]);
+        let (before_slide, _, _, _, _) = run(&[131, 0, 137, 4, 129, 1, 128, 2]);
+        let (slid, _, _, sliding, _) = run(&[137, 6, 128, 3]);
         assert!(sliding && slid - before_slide > 3);
         assert!(!run(&[129, 0, 128, 13]).3);
+        let (_, _, _, _, ads) = run(&[137, 8, 128, 20]);
+        assert_eq!(ads, 1.0);
+        let (before, _, _, _, _) = run(&[]);
+        let (after, _, _, _, _) = run(&[129, 1, 128, 6]);
+        assert!((3..=5).contains(&(after - before)));
+        assert_eq!(run(&[137, 12, 128, 7]).4, 0.0);
     }
 
     #[test]
@@ -402,7 +471,11 @@ mod integration {
                             eye_subunits: f64::from(world.eye),
                             enemies: actors.positions(&world),
                             hitboxes: false,
-                            kinetic_weapon: Some((actors.sprint_visual, actors.sliding)),
+                            kinetic_weapon: Some(native::WeaponPose {
+                                sprint: actors.sprint_visual,
+                                sliding: actors.sliding,
+                                ..native::WeaponPose::default()
+                            }),
                         },
                     );
                 }

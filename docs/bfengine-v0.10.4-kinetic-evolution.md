@@ -57,3 +57,35 @@ vibration, ADS, rifle and a dedicated Kinetic Lab are pending. Headless
 replays validate sprint, recovery, slide and both campaign endings. Windowed
 SDL3/MSVC compilation, visual acceptance and performance measurement remain
 pending.
+
+## Operation Nightfall
+
+Baseline d0ac72d. The spatial preview now provides bounded horizontal and
+vertical mouse sway with elapsed-time decay and resets it on pause and focus
+changes. Weapon vibration is cosmetic, follows the authorized shot tick
+and accepts --weapon-vibration 0 through 1, with 0.40 by default. Reduced
+effects suppresses both. Reload and switch lower the weapon on curves
+based on their Brainfuck timers. The slide has its own tilt.
+
+Hold left Alt to aim. Right click still guards. ADS uses the simulation
+stance and stays blocked during sprint recovery. ADS slows walking to
+approximately two-thirds before crouch scaling, narrows the FOV by up to
+12 degrees (minimum 60), reduces mouse sensitivity by up to 35% and lifts
+the weapon sight toward the center. The center ray continues to use the
+current aim. The FOV and sensitivity transition are presentation effects.
+
+Generate the 20 x 16 lab with:
+
+    python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario kinetic-lab --output build/kinetic-nightfall-lab.bf
+    cargo run --release --locked --manifest-path bfsdl/Cargo.toml -- --native --fps 60 --weapon-vibration 0.40 build/kinetic-nightfall-lab.bf
+
+Headless evidence: the 320 x 200, 320-ray lab run rendered 120 frames and
+produced an ADS capture. Measured processing P50/P95/max was
+2.175/4.412/7.962 ms, with 36,676,160 retained VM bytes. This unpaced run
+does not measure SDL presentation, refresh rate or physical input latency.
+The motion tests and the full campaign replays passed, and the focused
+integration checks ADS speed and its interaction with sprint.
+
+The automatic rifle, complementary effects, full regression, sustained
+performance run, capture sequences and Windows MSVC candidate remain
+pending. No new dependencies or external publication.

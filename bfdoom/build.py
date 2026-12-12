@@ -69,10 +69,12 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, help="resolution profile for angular presentation variants")
     parser.add_argument("--world-size", choices=("small", "medium", "large"), help="Beyond 256 technical map")
     parser.add_argument("--visual-mode", choices=("classic", "hybrid"))
-    parser.add_argument("--scenario", choices=("sandbox", "benchmark", "campaign", "boss", "lab", "game-feel"))
+    parser.add_argument("--scenario", choices=("sandbox", "benchmark", "campaign", "boss", "lab", "game-feel", "kinetic-lab"))
     parser.add_argument("--output", type=Path, help="destination for the generated Brainfuck")
     parser.add_argument("--spatial-preview", action="store_true", help="enable hosted firearm geometry in Kinetic")
     args = parser.parse_args()
+    if args.scenario == "kinetic-lab" and not args.spatial_preview:
+        parser.error("kinetic-lab requires --spatial-preview")
     if args.spatial_preview and args.map != "kinetic-evolution":
         parser.error("--spatial-preview requires --map kinetic-evolution")
     if args.profile and args.map not in profiled:

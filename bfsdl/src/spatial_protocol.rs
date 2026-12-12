@@ -85,6 +85,7 @@ pub fn is_host_request(bytes: &[u8]) -> bool {
             | KNIFE_QUERY
             | SPATIAL_TICK
             | [b'B', b'F', b'S', 1, 4, _, _]
+            | [b'B', b'F', b'S', 1, 4, _, _, _]
             | [b'B', b'F', b'S', 1, 5, _]
             | [b'B', b'F', b'S', 1, 6, _, _, _, _]
     )
@@ -95,6 +96,7 @@ pub struct SpatialActors {
     level: Option<u8>,
     pub sprint_visual: f64,
     pub sliding: bool,
+    pub ads_visual: f64,
     bodies: [Option<Body>; crate::bridge::MAX_ACTORS],
 }
 
@@ -174,7 +176,9 @@ impl SpatialActors {
                 self.tick(world);
                 0
             }
-            [b'B', b'F', b'S', 1, 4, active, recovery] => {
+            [b'B', b'F', b'S', 1, 4, active, recovery, tail @ ..] => {
+                let aim = if tail.first() == Some(&1) { 1.0 } else { 0.0 };
+                self.ads_visual += (aim - self.ads_visual).clamp(-0.16, 0.16);
                 self.sliding = *active == 2;
                 let transition = if *active != 0 {
                     1.0

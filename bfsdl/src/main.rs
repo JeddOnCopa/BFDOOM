@@ -41,6 +41,7 @@ struct Args {
     sensitivity_y: Option<f32>,
     invert_y: bool,
     reduced_effects: bool,
+    weapon_vibration: Option<f64>,
     capture_frame: Option<PathBuf>,
     native: bool,
     fov: Option<f64>,
@@ -54,7 +55,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
@@ -103,6 +104,15 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--invert-y") => args.invert_y = true,
             Some("--reduced-effects") => args.reduced_effects = true,
+            Some("--weapon-vibration") => {
+                args.weapon_vibration = Some(
+                    raw.next()
+                        .and_then(|value| value.to_str()?.parse::<f64>().ok())
+                        .filter(|value| (0.0..=1.0).contains(value))
+                        .ok_or("--weapon-vibration requires a number from 0 to 1")?,
+                );
+            }
+
             Some("--capture-frame") => {
                 args.capture_frame = Some(
                     raw.next()
@@ -413,6 +423,7 @@ fn run(args: Args) -> Result<()> {
     let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
     let mut hitboxes = false;
+    let mut weapon_motion = native::WeaponMotion::default();
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
     let mut enemy_motion = native::EnemyMotion::default();
     let mut planar_camera = native::PlanarCamera::default();
@@ -507,6 +518,15 @@ fn run(args: Args) -> Result<()> {
                     ..
                 } if input.focused => input.pause(&mut packets),
                 Event::KeyDown {
+                    keycode: Some(Keycode::LAlt),
+                    repeat: false,
+                    ..
+                } if spatial_actors.active() => input.stance(8, true, &mut packets),
+                Event::KeyUp {
+                    keycode: Some(Keycode::LAlt),
+                    ..
+                } if spatial_actors.active() => input.stance(8, false, &mut packets),
+                Event::KeyDown {
                     keycode: Some(Keycode::LShift),
                     repeat: false,
                     ..
@@ -540,13 +560,17 @@ fn run(args: Args) -> Result<()> {
                     }
                 }
                 Event::MouseMotion { xrel, yrel, .. } if display.captured => {
-                    input.relative(xrel * args.sensitivity_x.unwrap_or(1.0), &mut packets);
+                    let aim_sensitivity = 1.0 - spatial_actors.ads_visual as f32 * 0.35;
+                    let horizontal = xrel * args.sensitivity_x.unwrap_or(1.0) * aim_sensitivity;
+                    input.relative(horizontal, &mut packets);
                     if graphical_mode {
                         let sign = if args.invert_y { -1.0 } else { 1.0 };
-                        input.vertical(
-                            yrel * args.sensitivity_y.unwrap_or(0.12) * sign,
-                            &mut packets,
-                        );
+                        let vertical =
+                            yrel * args.sensitivity_y.unwrap_or(0.12) * sign * aim_sensitivity;
+                        input.vertical(vertical, &mut packets);
+                        if spatial_actors.active() && !args.reduced_effects {
+                            weapon_motion.push(horizontal, vertical / 0.12, Instant::now());
+                        }
                     }
                 }
                 Event::MouseButtonDown {
@@ -568,6 +592,7 @@ fn run(args: Args) -> Result<()> {
                 _ => {}
             }
             if paused != input.paused || focused != input.focused {
+                weapon_motion = native::WeaponMotion::default();
                 display.capture(!finished && !args.mouse_off && input.focused && !input.paused);
             }
             if packets.len() != before {
@@ -653,7 +678,15 @@ fn run(args: Args) -> Result<()> {
                 let origin = planar_camera.origin(&world, started);
                 let dda = native_renderer.draw_with_pose(
                     &world,
-                    lens.unwrap(),
+                    if spatial_actors.ads_visual > 0.0 {
+                        native::Lens::new(
+                            size,
+                            rays,
+                            (fov - spatial_actors.ads_visual * 12.0).max(60.0),
+                        )?
+                    } else {
+                        lens.unwrap()
+                    },
                     graphical,
                     &mut pixels,
                     |ch| BASIC_FONTS.get(ch),
@@ -661,9 +694,13 @@ fn run(args: Args) -> Result<()> {
                         origin,
                         eye_subunits: eye,
                         hitboxes,
-                        kinetic_weapon: spatial_actors
-                            .active()
-                            .then_some((spatial_actors.sprint_visual, spatial_actors.sliding)),
+                        kinetic_weapon: spatial_actors.active().then_some(native::WeaponPose {
+                            sprint: spatial_actors.sprint_visual,
+                            sliding: spatial_actors.sliding,
+                            sway: weapon_motion.sample(started),
+                            vibration: args.weapon_vibration.unwrap_or(0.40),
+                            ads: spatial_actors.ads_visual,
+                        }),
                         enemies: if spatial_actors.active() {
                             spatial_actors.positions(&world)
                         } else {
