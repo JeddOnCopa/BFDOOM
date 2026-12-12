@@ -7,3 +7,4 @@ pub mod hybrid;
 mod materials;
 pub mod native;
 pub mod pacing;
+pub mod spatial;
