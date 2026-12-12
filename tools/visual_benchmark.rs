@@ -54,6 +54,7 @@ struct Pipe {
     output: Vec<u8>,
     first_output: Option<Instant>,
     spatial_ns: u128,
+    query_trace: Option<Vec<(u8, u8)>>,
 }
 
 impl io::Device for Pipe {
@@ -92,6 +93,9 @@ fn pump_native(
         let world = layout.snapshot(vm.tape.bytes())?;
         let reply = actors.service(&pipe.output, &world);
         pipe.spatial_ns += started.elapsed().as_nanos();
+        if let Some(trace) = &mut pipe.query_trace {
+            trace.push((pipe.output[4], reply));
+        }
         pipe.output.clear();
         pipe.input.push_front(reply);
     }
@@ -131,8 +135,67 @@ fn measure(label: &str, values: &mut [u128]) {
     );
 }
 
+fn trace_replay(
+    source: &Path,
+    input: &Path,
+    output: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write;
+
+    let program = compiler::compile(&fs::read(source)?)?;
+    let mut vm = vm::Vm::new(30_000)?;
+    let mut pipe = Pipe {
+        query_trace: Some(Vec::new()),
+        ..Pipe::default()
+    };
+    if vm.run(&program, &mut pipe)? != vm::Stop::WaitingForInput {
+        return Err("expected a BFN descriptor before input".into());
+    }
+    let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes())?;
+    pipe.output.clear();
+    let mut file = std::io::BufWriter::new(fs::File::create(output)?);
+    writeln!(
+        file,
+        "offset,byte,tick,x,y,yaw,pitch,height_q8,velocity_q8,hud,actor_hp,actor_xy,queries,finished"
+    )?;
+    let mut actors = spatial_protocol::SpatialActors::default();
+    for (index, byte) in fs::read(input)?.into_iter().enumerate() {
+        pipe.input.push_back(byte);
+        let stop = pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors)?;
+        let world = layout.snapshot(vm.tape.bytes())?;
+        writeln!(
+            file,
+            r#"{index},{byte},{},{},{},{},{},{},{},"{:?}","{:?}","{:?}","{:?}",{}"#,
+            world.tick,
+            world.x,
+            world.y,
+            world.yaw,
+            world.pitch,
+            world.vertical_position,
+            world.vertical_velocity,
+            world.hud,
+            world.actors.map(|actor| actor.hp),
+            actors.positions(&world),
+            pipe.query_trace.as_ref().unwrap(),
+            stop == vm::Stop::Finished,
+        )?;
+        pipe.query_trace.as_mut().unwrap().clear();
+        if stop == vm::Stop::Finished {
+            break;
+        }
+    }
+    file.flush()?;
+    println!("ending={:?}", String::from_utf8_lossy(&pipe.output));
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
+    if let [_, option, source, input, output] = args.as_slice() {
+        if option == "--trace-replay" {
+            return trace_replay(Path::new(source), Path::new(input), Path::new(output));
+        }
+    }
     if !(5..=6).contains(&args.len()) {
         return Err(
             "usage: visual_benchmark SOURCE classic|160|240|320|native160|native320|native640|native960 FRAMES CAPTURE.ppm|- [REPLAY]"

@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod controls;
 pub mod frame;
 pub mod hybrid;
+pub mod interface;
 mod materials;
 pub mod native;
 pub mod pacing;

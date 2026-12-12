@@ -500,13 +500,16 @@ pub mod volume {
         }
     }
 
-    const FRAME: [BoxPart; 6] = [
+    const FRAME: [BoxPart; 8] = [
         part([0.0, 0.125, 1.69], [0.125, 0.074, 0.52], [75, 89, 95]),
         part([0.0, 0.063, 1.78], [0.112, 0.045, 0.54], [108, 128, 136]),
         part([0.0, 0.092, 2.33], [0.09, 0.058, 0.025], [64, 76, 83]),
         part([0.0, 0.252, 1.29], [0.098, 0.145, 0.131], [104, 69, 52]),
         part([0.0, 0.010, 2.18], [0.018, 0.012, 0.045], [185, 214, 167]),
-        part([0.0, 0.010, 1.29], [0.10, 0.012, 0.036], [42, 54, 61]),
+        // A cutout between two posts leaves the front sight visible at full ADS.
+        part([-0.053, 0.010, 1.29], [0.022, 0.012, 0.036], [42, 54, 61]),
+        part([0.053, 0.010, 1.29], [0.022, 0.012, 0.036], [42, 54, 61]),
+        part([0.0, 0.025, 1.29], [0.075, 0.008, 0.036], [42, 54, 61]),
     ];
     const HANDS: [BoxPart; 4] = [
         part([0.080, 0.298, 1.23], [0.111, 0.093, 0.17], [56, 60, 65]),
@@ -578,13 +581,55 @@ pub mod volume {
     ];
     const SHADE: [f32; 6] = [0.80, 0.63, 1.12, 0.58, 0.71, 0.94];
 
-    fn project(point: Point, size: (usize, usize), focal: f32) -> Point {
-        let inverse = point[2].recip();
-        [
-            size.0 as f32 * 0.5 + point[0] * focal * inverse,
-            size.1 as f32 * 0.5 + point[1] * focal * inverse,
-            inverse,
-        ]
+    const NEAR: f32 = 0.15;
+
+    #[derive(Clone, Copy)]
+    struct Projection {
+        center: [f32; 2],
+        focal: f32,
+    }
+
+    impl Projection {
+        fn new(width: usize, height: usize, step: usize) -> Self {
+            let scale = 1.0 / step as f32;
+            Self {
+                center: [width as f32 * 0.5 * scale, height as f32 * 0.5 * scale],
+                focal: height as f32 * 0.84 * scale,
+            }
+        }
+
+        fn project(self, point: Point) -> Point {
+            let inverse = point[2].recip();
+            [
+                self.center[0] + point[0] * self.focal * inverse,
+                self.center[1] + point[1] * self.focal * inverse,
+                inverse,
+            ]
+        }
+    }
+
+    fn clip_near(triangle: [Point; 3]) -> ([Point; 4], usize) {
+        let mut output = [[0.0; 3]; 4];
+        let mut count = 0;
+        let mut previous = triangle[2];
+        for next in triangle {
+            let inside = next[2] >= NEAR;
+            if inside != (previous[2] >= NEAR) {
+                let t = (NEAR - previous[2]) / (next[2] - previous[2]);
+                output[count] = [
+                    previous[0] + t * (next[0] - previous[0]),
+                    previous[1] + t * (next[1] - previous[1]),
+                    NEAR,
+                ];
+                count += 1;
+            }
+            if inside {
+                output[count] = next;
+                count += 1;
+            }
+            previous = next;
+        }
+        (output, count)
     }
 
     fn edge(a: Point, b: Point, x: f32, y: f32) -> f32 {
@@ -594,6 +639,7 @@ pub mod volume {
     struct Raster<'a, F> {
         size: (usize, usize),
         depth: &'a mut [f32],
+        projection: Projection,
         pixel: F,
     }
 
@@ -640,24 +686,37 @@ pub mod volume {
         }
 
         fn mesh(&mut self, part: BoxPart, root: Transform, light: f32) {
-            let focal = self.size.1 as f32 * 0.84;
             let vertices: [Point; 8] = std::array::from_fn(|index| {
                 root.apply(std::array::from_fn(|axis| {
                     part.center[axis]
                         + part.half[axis] * if index & (1 << axis) == 0 { -1.0 } else { 1.0 }
                 }))
             });
-            if vertices.iter().any(|point| point[2] <= 0.15) {
-                return;
-            }
-            let vertices = vertices.map(|point| project(point, self.size, focal));
+            let all_visible = vertices.iter().all(|p| p[2] >= NEAR);
+            let projected = if all_visible {
+                vertices.map(|point| self.projection.project(point))
+            } else {
+                [[0.0; 3]; 8]
+            };
             for (face, shade) in FACES.into_iter().zip(SHADE) {
-                let [a, b, c, d] = face.map(|index| vertices[index]);
                 let tint = part
                     .color
                     .map(|c| (f32::from(c) * shade + light).min(255.0) as u8);
-                self.triangle([a, b, c], tint);
-                self.triangle([a, c, d], tint);
+                let [a, b, c, d] = face;
+                for indices in [[a, b, c], [a, c, d]] {
+                    if all_visible {
+                        self.triangle(indices.map(|index| projected[index]), tint);
+                    } else {
+                        let (polygon, count) = clip_near(indices.map(|index| vertices[index]));
+                        for i in 2..count {
+                            self.triangle(
+                                [polygon[0], polygon[i - 1], polygon[i]]
+                                    .map(|point| self.projection.project(point)),
+                                tint,
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -681,7 +740,12 @@ pub mod volume {
                 }
             }
         };
-        let mut raster = Raster { size, depth, pixel };
+        let mut raster = Raster {
+            size,
+            depth,
+            projection: Projection::new(width, view_height, step),
+            pixel,
+        };
         let transform = root(&pose);
         let light = pose.recoil * 48.0;
         for (index, mut hand) in HANDS.into_iter().enumerate() {
@@ -731,10 +795,58 @@ pub mod volume {
                 motion: [0.1, 0.2],
             });
             let sight = transform.apply([0.0, 0.0, 2.18]);
-            for size in [(160, 94), (160, 87), (160, 88)] {
-                let [x, y, _] = project(sight, size, size.1 as f32 * 0.84);
-                assert_eq!((x, y), (size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+            for (width, height, step) in
+                [(320, 188, 2), (640, 348, 4), (960, 528, 6), (641, 347, 4)]
+            {
+                let projection = Projection::new(width, height, step);
+                let rear = transform.apply([0.0, 0.0, 1.29]);
+                for point in [sight, rear] {
+                    let [x, y, _] = projection.project(point);
+                    assert_eq!(
+                        (x * step as f32, y * step as f32),
+                        (width as f32 * 0.5, height as f32 * 0.5)
+                    );
+                }
             }
+        }
+
+        #[test]
+        fn front_sight_is_visible_through_the_rear_notch() {
+            for (width, height) in [(320, 188), (640, 348), (960, 528)] {
+                let mut rgb = vec![0; width * height * 3];
+                draw(
+                    &mut rgb,
+                    width,
+                    height,
+                    &mut Vec::new(),
+                    Pose {
+                        ads: 1.0,
+                        sprint: 0.0,
+                        sliding: false,
+                        recoil: 0.0,
+                        shake: 0.0,
+                        reload: 0,
+                        switching: 0,
+                        motion: [0.0; 2],
+                    },
+                );
+                let y = height / 2;
+                let offset = (y * width + width / 2) * 3;
+                let sight = &rgb[offset..offset + 3];
+                assert!(sight[1] > 150 && sight[0] > sight[2], "{width}: {sight:?}");
+            }
+        }
+
+        #[test]
+        fn near_plane_keeps_the_visible_part_of_a_triangle() {
+            let back = [0.0, 0.0, -NEAR];
+            let right = [2.0, 0.0, NEAR * 3.0];
+            let bottom = [0.0, 2.0, NEAR * 3.0];
+            let (polygon, count) = clip_near([back, right, bottom]);
+            assert_eq!(count, 4);
+            assert_eq!(polygon, [[0.0, 1.0, NEAR], [1.0, 0.0, NEAR], right, bottom]);
+            assert_eq!(clip_near([back; 3]).1, 0);
+            assert_eq!(clip_near([right, bottom, [1.0, 1.0, NEAR]]).1, 3);
         }
 
         #[test]
@@ -744,6 +856,7 @@ pub mod volume {
             let mut raster = Raster {
                 size: (4, 4),
                 depth: &mut depth,
+                projection: Projection::new(4, 4, 1),
                 pixel: |x: usize, y: usize, value| color[y * 4 + x] = value,
             };
             raster.triangle(
