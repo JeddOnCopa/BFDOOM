@@ -29,6 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           target=x86_64-pc-windows-msvc
+          mkdir -p build
           printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/nightfall-crt.cmake"
           export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/nightfall-crt.cmake")"
           python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario kinetic-lab --output build/kinetic-nightfall-rifle-lab.bf
