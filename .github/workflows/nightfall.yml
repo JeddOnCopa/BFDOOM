@@ -2,6 +2,8 @@ name: Operation Nightfall Windows validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [validation/bfengine-v0.10.4-nightfall]
 
 permissions:
   contents: read
@@ -61,6 +63,21 @@ jobs:
           for artifact in kinetic-nightfall-rifle-lab kinetic-spatial-continuous-campaign; do
             ./bfsdl.exe --native --fps 60 --no-mouse --seconds 2 "$artifact.bf"
           done
+      - name: Measure SDL dummy display profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p nightfall-evidence
+          cd unpacked/BFEngine-v0.10.4-Nightfall-x86_64-pc-windows-msvc
+          for spec in 320x200:60:5 640x360:60:5 960x540:60:5 320x200:120:5 320x200:60:61; do
+            IFS=: read -r resolution fps duration <<< "$spec"
+            ./bfsdl.exe --native --resolution "$resolution" --fps "$fps" --no-mouse --seconds "$duration" kinetic-nightfall-rifle-lab.bf 2>&1 | tee "../../nightfall-evidence/${resolution}-${fps}-${duration}.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightfall-sdl-dummy-evidence
+          path: nightfall-evidence
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: BFEngine-v0.10.4-Nightfall-x86_64-pc-windows-msvc
