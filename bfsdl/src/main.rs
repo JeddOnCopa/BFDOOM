@@ -446,6 +446,14 @@ fn run(args: Args) -> Result<()> {
     });
     let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
+    if let Some(layout) = &layout {
+        let world = layout.snapshot(vm.tape.bytes())?;
+        bindings.set_context_weapon(
+            world.precise_vertical.then_some(world.hud[1]),
+            &mut input,
+            &mut packets,
+        );
+    }
     let mut hitboxes = false;
     let mut weapon_motion = native::WeaponMotion::default();
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
@@ -623,70 +631,90 @@ fn run(args: Args) -> Result<()> {
         if !finished {
             let due = clock.add(now.duration_since(last));
             last = now;
-            if due != 0 {
-                packets.extend([128, due]);
-            }
-            if !packets.is_empty() {
-                pipe.bytes.extend(packets.drain(..));
-                let started = Instant::now();
-                let stop = if args.native {
-                    let mut queries = 0;
-                    loop {
-                        let stop = vm.resume(&program, &mut pipe, 5_000_000, &mut ())?;
-                        if stop != Stop::WaitingForInput
-                            || !spatial_protocol::is_host_request(&pipe.output)
-                        {
-                            break stop;
+            // Consume one tick at a time while the contextual action is held.
+            // A switch committed by BFVM can then remap the button before the next tick.
+            let batches = if bindings.context_held() {
+                due.max(1)
+            } else {
+                1
+            };
+            let batch_ticks = if batches > 1 { 1 } else { due };
+            for _ in 0..batches {
+                if batch_ticks != 0 {
+                    packets.extend([128, batch_ticks]);
+                }
+                if !packets.is_empty() {
+                    pipe.bytes.extend(packets.drain(..));
+                    let started = Instant::now();
+                    let stop = if args.native {
+                        let mut queries = 0;
+                        loop {
+                            let stop = vm.resume(&program, &mut pipe, 5_000_000, &mut ())?;
+                            if stop != Stop::WaitingForInput
+                                || !spatial_protocol::is_host_request(&pipe.output)
+                            {
+                                break stop;
+                            }
+                            queries += 1;
+                            if queries > 32 {
+                                return Err(
+                                    "Native core exceeded its per-batch spatial query limit".into(),
+                                );
+                            }
+                            let spatial_started = Instant::now();
+                            let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
+                            let reply = spatial_actors.service(&pipe.output, &world);
+                            native_spatial.push(spatial_started.elapsed());
+                            pipe.output.clear();
+                            pipe.bytes.push_front(reply);
                         }
-                        queries += 1;
-                        if queries > 32 {
-                            return Err(
-                                "Native core exceeded its per-batch spatial query limit".into()
-                            );
-                        }
-                        let spatial_started = Instant::now();
-                        let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
-                        let reply = spatial_actors.service(&pipe.output, &world);
-                        native_spatial.push(spatial_started.elapsed());
-                        pipe.output.clear();
-                        pipe.bytes.push_front(reply);
+                    } else {
+                        vm.run(&program, &mut pipe)?
+                    };
+                    if stop == Stop::QuantumExpired {
+                        return Err("Native core exceeded its per-batch dispatch limit".into());
                     }
-                } else {
-                    vm.run(&program, &mut pipe)?
-                };
-                if stop == Stop::QuantumExpired {
-                    return Err("Native core exceeded its per-batch dispatch limit".into());
-                }
-                if !args.native
-                    && (pipe.output.starts_with(b"BFN\x01")
-                        || pipe.output.starts_with(b"BFN\x02")
-                        || pipe.output.starts_with(b"BFN\x03"))
-                {
-                    return Err("This artifact requires --native".into());
-                }
-                finished = stop == Stop::Finished;
-                if args.native && !finished && !pipe.output.is_empty() {
-                    return Err(
-                        "Native core emitted unexpected output outside startup or ending".into(),
-                    );
-                }
-                if due != 0 {
-                    update.push(started.elapsed());
-                }
-                if args.native && !finished {
-                    let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
-                    let sampled_at = Instant::now();
-                    planar_camera.observe(&world, sampled_at);
-                    enemy_motion.observe(&world, sampled_at);
-                }
-                ticks += u64::from(due);
-                if !args.native {
-                    window_ticks += due;
+                    if !args.native
+                        && (pipe.output.starts_with(b"BFN\x01")
+                            || pipe.output.starts_with(b"BFN\x02")
+                            || pipe.output.starts_with(b"BFN\x03"))
+                    {
+                        return Err("This artifact requires --native".into());
+                    }
+                    finished = stop == Stop::Finished;
+                    if args.native && !finished && !pipe.output.is_empty() {
+                        return Err(
+                            "Native core emitted unexpected output outside startup or ending"
+                                .into(),
+                        );
+                    }
+                    if batch_ticks != 0 {
+                        update.push(started.elapsed());
+                    }
+                    if args.native && !finished {
+                        let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
+                        bindings.set_context_weapon(
+                            (world.precise_vertical || spatial_actors.active())
+                                .then_some(world.hud[1]),
+                            &mut input,
+                            &mut packets,
+                        );
+                        let sampled_at = Instant::now();
+                        planar_camera.observe(&world, sampled_at);
+                        enemy_motion.observe(&world, sampled_at);
+                    }
+                    ticks += u64::from(batch_ticks);
+                    if !args.native {
+                        window_ticks += batch_ticks;
+                    }
+                    if finished {
+                        finished_at = Some(Instant::now());
+                        display.capture(false);
+                        display.draw(&frame::decode(&pipe.output))?;
+                    }
                 }
                 if finished {
-                    finished_at = Some(Instant::now());
-                    display.capture(false);
-                    display.draw(&frame::decode(&pipe.output))?;
+                    break;
                 }
             }
             let presentation = (!finished && args.native)

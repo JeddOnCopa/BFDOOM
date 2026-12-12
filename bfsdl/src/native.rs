@@ -866,9 +866,18 @@ fn kinetic_viewmodel(
     } else {
         0.0
     };
+    let perspective = world
+        .precise_vertical
+        .then(|| crate::viewmodel::Perspective::new(slot, ads));
+    let grip = perspective.map_or(0.0, |projection| projection.grip_offset) * (1.0 - sprint);
+    let lateral_motion = if world.precise_vertical {
+        (bob * 2.0 + sway_x * f64::from(scale)) * (1.0 - ads) + ring * f64::from(scale)
+    } else {
+        bob * 2.0 + (sway_x * (1.0 - ads * 0.8) + ring) * f64::from(scale)
+    };
     let center = width as f64 * (0.50 + sprint * 0.20 + swing * 0.14)
-        + bob * 2.0
-        + (sway_x * (1.0 - ads * 0.8) + ring) * f64::from(scale);
+        + grip * f64::from(scale)
+        + lateral_motion;
     let lift = if slot == 1 { 5.0 } else { 3.0 };
     let reload_ticks = match slot {
         1 => 60.0,
@@ -889,7 +898,10 @@ fn kinetic_viewmodel(
                     0.0
                 });
     let project = |u: i32, v: i32| {
-        let (u, v) = (f64::from(u * scale), f64::from(v * scale));
+        let (u, v) = perspective.map_or((f64::from(u), f64::from(v)), |projection| {
+            projection.point(u, v)
+        });
+        let (u, v) = (u * f64::from(scale), v * f64::from(scale));
         (
             (center + u * cos - v * sin).round() as i32,
             (bottom + u * sin + v * cos).round() as i32,

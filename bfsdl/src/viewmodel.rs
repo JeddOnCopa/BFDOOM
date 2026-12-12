@@ -305,6 +305,39 @@ fn draw(
     }
 }
 
+/// Project layers from the dominant hand toward the sight line.
+#[derive(Clone, Copy)]
+pub struct Perspective {
+    pub grip_offset: f64,
+    reach: f64,
+    ads: f64,
+}
+
+impl Perspective {
+    pub fn new(slot: u8, ads: f64) -> Self {
+        let (offset, reach) = match slot {
+            0 => (22.0, 37.0),
+            1 => (27.0, 53.0),
+            2 => (24.0, 43.0),
+            _ => (29.0, 58.0),
+        };
+        Self {
+            grip_offset: offset * (1.0 - ads),
+            reach,
+            ads,
+        }
+    }
+
+    pub fn point(self, u: i32, v: i32) -> (f64, f64) {
+        let v = f64::from(v);
+        let depth = (-v / self.reach).clamp(0.0, 1.15);
+        let taper = 1.0 - depth * 0.23;
+        let x = f64::from(u) * taper - self.grip_offset * depth * 0.83;
+        let y = v * (0.74 + 0.07 * self.ads) + depth * depth * self.reach * 0.12;
+        (x, y)
+    }
+}
+
 pub struct Pose {
     pub slot: u8,
     pub support: f64,
@@ -433,5 +466,16 @@ mod tests {
         assert!(!pixels(2, 0, 0.8, false)
             .iter()
             .any(|(_, _, rgb)| *rgb == [255, 247, 192]));
+    }
+    #[test]
+    fn projected_grip_and_muzzle_converge_on_ads_center() {
+        for (slot, reach) in [(0, 37), (1, 53), (2, 43), (3, 58)] {
+            let idle = Perspective::new(slot, 0.0);
+            let aimed = Perspective::new(slot, 1.0);
+            let muzzle = idle.point(0, -reach);
+            assert!(muzzle.0 < 0.0 && muzzle.1 < 0.0 && muzzle.1 > -f64::from(reach));
+            assert_eq!(aimed.grip_offset, 0.0);
+            assert_eq!(aimed.point(0, -reach).0, 0.0);
+        }
     }
 }

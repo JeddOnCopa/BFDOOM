@@ -18,12 +18,13 @@ shotgun=edge,2
 knife=edge,3
 rifle=edge,4
 jump=edge,space
-guard=hold,mouse:right
+guard=hold
+context=hold,mouse:right
 crouch=hold,c,left ctrl
 sprint=hold,left shift
 ads=hold,left alt";
 
-const ACTIONS: [&str; 19] = [
+const ACTIONS: [&str; 20] = [
     "forward",
     "backward",
     "strafe-left",
@@ -43,6 +44,7 @@ const ACTIONS: [&str; 19] = [
     "crouch",
     "sprint",
     "ads",
+    "context",
 ];
 
 #[derive(Default)]
@@ -55,14 +57,30 @@ struct Binding {
 
 pub struct Bindings {
     entries: [Binding; ACTIONS.len()],
+    context_weapon: Option<u8>,
 }
 
 impl Bindings {
     pub fn load(overrides: &str) -> Result<Self, String> {
         let mut bindings = Self {
             entries: std::array::from_fn(|_| Binding::default()),
+            context_weapon: None,
         };
         bindings.apply(DEFAULTS)?;
+        // Pre-Genesis binding files may explicitly assign right-click to Guard.
+        if !overrides.lines().any(|line| {
+            line.split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "context")
+        }) && overrides.lines().any(|line| {
+            line.split_once('=').is_some_and(|(key, value)| {
+                key.trim() == "guard"
+                    && value
+                        .split(',')
+                        .any(|source| source.trim().eq_ignore_ascii_case("mouse:right"))
+            })
+        }) {
+            bindings.entries[19].sources.clear();
+        }
         bindings.apply(overrides)?;
         let mut seen = HashSet::new();
         for binding in &bindings.entries {
@@ -102,8 +120,8 @@ impl Bindings {
                 _ => return Err(format!("invalid binding mode for {action}")),
             };
             let sources: Vec<_> = values.map(str::to_ascii_lowercase).collect();
-            if !(1..=2).contains(&sources.len()) || sources.iter().any(String::is_empty) {
-                return Err(format!("expected one or two bindings for {action}"));
+            if sources.len() > 2 || sources.iter().any(String::is_empty) {
+                return Err(format!("expected at most two bindings for {action}"));
             }
             self.entries[index] = Binding {
                 sources,
@@ -134,6 +152,31 @@ impl Bindings {
             }
         }
         Ok(())
+    }
+
+    pub fn set_context_weapon(
+        &mut self,
+        weapon: Option<u8>,
+        controls: &mut Controls,
+        bytes: &mut Vec<u8>,
+    ) {
+        if weapon != self.context_weapon {
+            self.context_weapon = weapon;
+            self.refresh_aim_guard(weapon.is_some(), controls, bytes);
+        }
+    }
+
+    pub fn context_held(&self) -> bool {
+        self.context_weapon.is_some() && self.entries[19].active
+    }
+
+    fn refresh_aim_guard(&self, spatial: bool, controls: &mut Controls, bytes: &mut Vec<u8>) {
+        let context = self.entries[19].active;
+        let context_aim = context && self.context_weapon.is_some_and(|slot| slot != 2);
+        let guard = self.entries[15].active || (context && !context_aim);
+        let aim =
+            context_aim || (self.entries[18].active && spatial && self.context_weapon != Some(2));
+        controls.aim_guard(aim, guard, bytes);
     }
 
     pub fn event(
@@ -176,9 +219,9 @@ impl Bindings {
                 0..=6 => controls.key(b"wsadqef"[action] as char, active, bytes),
                 7 => controls.mouse(active, bytes),
                 8..=14 => controls.key(b"ro1234 "[action - 8] as char, active, bytes),
-                15..=16 => controls.stance(1 << (action - 15), active, bytes),
+                16 => controls.stance(2, active, bytes),
                 17 if native => controls.stance(4, active, bytes),
-                18 if spatial => controls.stance(8, active, bytes),
+                15 | 18 | 19 => self.refresh_aim_guard(spatial, controls, bytes),
                 _ => {}
             }
             return;
@@ -189,6 +232,64 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contextual_press_tracks_the_committed_weapon_and_never_sets_both_bits() {
+        let mut bindings = Bindings::load("").unwrap();
+        let mut controls = Controls::new(true);
+        let mut bytes = Vec::new();
+        controls.focus(true, &mut bytes);
+        bindings.set_context_weapon(Some(0), &mut controls, &mut bytes);
+        bindings.event("mouse:right", true, &mut controls, &mut bytes, true, true);
+        bindings.event("left alt", true, &mut controls, &mut bytes, true, true);
+        assert_eq!(bytes, [137, 8]);
+        assert!(bindings.context_held());
+        bindings.set_context_weapon(Some(1), &mut controls, &mut bytes);
+        bindings.set_context_weapon(Some(2), &mut controls, &mut bytes);
+        bindings.set_context_weapon(Some(3), &mut controls, &mut bytes);
+        bindings.event("mouse:right", false, &mut controls, &mut bytes, true, true);
+        assert_eq!(bytes, [137, 8, 137, 1, 137, 8]);
+        bindings.event("left alt", false, &mut controls, &mut bytes, true, true);
+        assert_eq!(&bytes[6..], [137, 0]);
+    }
+
+    #[test]
+    fn contextual_press_releases_on_pause_or_focus_loss() {
+        for lose_focus in [false, true] {
+            let mut bindings = Bindings::load("").unwrap();
+            let mut controls = Controls::new(true);
+            let mut bytes = Vec::new();
+            controls.focus(true, &mut bytes);
+            bindings.set_context_weapon(Some(2), &mut controls, &mut bytes);
+            bindings.event("mouse:right", true, &mut controls, &mut bytes, true, true);
+            if lose_focus {
+                controls.focus(false, &mut bytes);
+                controls.focus(true, &mut bytes);
+            } else {
+                controls.pause(&mut bytes);
+            }
+            bindings.reset();
+            controls.pause(&mut bytes);
+            assert!(!bindings.context_held());
+            assert!(bytes.windows(2).any(|packet| packet == [137, 0]));
+            bytes.clear();
+            bindings.set_context_weapon(Some(0), &mut controls, &mut bytes);
+            assert!(bytes.is_empty());
+        }
+    }
+
+    #[test]
+    fn historical_and_explicit_guard_bindings_are_preserved() {
+        for (config, slot) in [("", None), ("guard=hold,mouse:right", Some(0))] {
+            let mut bindings = Bindings::load(config).unwrap();
+            let mut controls = Controls::new(true);
+            let mut bytes = Vec::new();
+            controls.focus(true, &mut bytes);
+            bindings.set_context_weapon(slot, &mut controls, &mut bytes);
+            bindings.event("mouse:right", true, &mut controls, &mut bytes, true, true);
+            assert_eq!(bytes, [137, 1]);
+        }
+    }
 
     #[test]
     fn first_look_example_preserves_crouch_slide_packet() {

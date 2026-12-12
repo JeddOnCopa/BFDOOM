@@ -20,7 +20,9 @@ Puede reducir efectos con --reduced-effects o la vibración con
 WASD mueve al jugador y el ratón orienta la cámara. Q/E giran sin ratón.
 Shift izquierdo activa sprint. C agacha o inicia un slide durante sprint.
 Ctrl izquierdo es alternativo. Espacio salta. Clic izquierdo o F dispara.
-Clic derecho activa guardia y Alt izquierdo ADS. R recarga y O interactúa.
+En los perfiles espaciales, clic derecho apunta con armas de fuego o
+activa guardia con el cuchillo. Alt izquierdo conserva ADS alternativo.
+El ejecutable hist?rico de Nightfall conserva su control original. R recarga y O interactúa.
 1 selecciona pistola, 2 escopeta tras recogerla, 3 cuchillo y 4 rifle
 automático en el laboratorio. Esc pausa. F8 muestra hitboxes, M alterna
 minimapa, F11 alterna pantalla completa y X sale.

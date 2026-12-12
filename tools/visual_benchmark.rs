@@ -1,10 +1,16 @@
 //! Headless native benchmark and captures from the production rasterizer.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../bfsdl/src/bindings.rs"]
+mod bindings;
 #[path = "../bfsdl/src/bridge.rs"]
 mod bridge;
 #[path = "../bfvm/src/compiler.rs"]
 mod compiler;
+#[cfg(test)]
+#[path = "../bfsdl/src/controls.rs"]
+mod controls;
 #[path = "../bfvm/src/diagnostics.rs"]
 mod diagnostics;
 #[path = "../bfsdl/src/hybrid.rs"]
@@ -390,6 +396,61 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod integration {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the Genesis BFN v3 lab"]
+    fn contextual_mouse_routes_ads_and_guard_through_brainfuck() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&directory).join("genesis-ceiling-jump550.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let mut machine = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe::default();
+        assert_eq!(
+            machine.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, machine.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let mut actors = spatial_protocol::SpatialActors::default();
+        let mut controls = controls::Controls::new(true);
+        let mut bindings = bindings::Bindings::load("").unwrap();
+        let mut pending = Vec::new();
+        controls.focus(true, &mut pending);
+        bindings.set_context_weapon(Some(0), &mut controls, &mut pending);
+        bindings.event("mouse:right", true, &mut controls, &mut pending, true, true);
+        let step = |machine: &mut vm::Vm,
+                    pipe: &mut Pipe,
+                    actors: &mut spatial_protocol::SpatialActors,
+                    pending: &mut Vec<u8>| {
+            pipe.input.extend(pending.drain(..));
+            pipe.input.extend([128, 1]);
+            assert_eq!(
+                pump_native(machine, &program, pipe, &layout, actors).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+        };
+        step(&mut machine, &mut pipe, &mut actors, &mut pending);
+        assert!(actors.ads_visual > 0.0);
+        assert_eq!(layout.snapshot(machine.tape.bytes()).unwrap().hud[3], 0);
+        pending.extend([132, 32]);
+        for _ in 0..23 {
+            step(&mut machine, &mut pipe, &mut actors, &mut pending);
+            let world = layout.snapshot(machine.tape.bytes()).unwrap();
+            bindings.set_context_weapon(Some(world.hud[1]), &mut controls, &mut pending);
+        }
+        let world = layout.snapshot(machine.tape.bytes()).unwrap();
+        assert_eq!((world.hud[1], world.hud[3], actors.ads_visual), (2, 1, 0.0));
+        bindings.event(
+            "mouse:right",
+            false,
+            &mut controls,
+            &mut pending,
+            true,
+            true,
+        );
+        step(&mut machine, &mut pipe, &mut actors, &mut pending);
+        assert_eq!(layout.snapshot(machine.tape.bytes()).unwrap().hud[3], 0);
+    }
 
     #[test]
     #[ignore = "requires the generated Genesis low-ceiling lab"]

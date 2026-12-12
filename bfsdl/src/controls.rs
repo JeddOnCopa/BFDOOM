@@ -68,15 +68,29 @@ impl Controls {
         self.stance(2, self.crouch_sources != 0, bytes);
     }
 
+    pub fn aim_guard(&mut self, aim: bool, guard: bool, bytes: &mut Vec<u8>) {
+        self.update_stance(
+            9,
+            if guard {
+                1
+            } else if aim {
+                8
+            } else {
+                0
+            },
+            bytes,
+        );
+    }
+
     pub fn stance(&mut self, bit: u8, down: bool, bytes: &mut Vec<u8>) {
+        self.update_stance(bit, if down { bit } else { 0 }, bytes);
+    }
+
+    fn update_stance(&mut self, mask: u8, value: u8, bytes: &mut Vec<u8>) {
         if !self.combat_input || !self.focused || self.paused {
             return;
         }
-        let next = if down {
-            self.stance | bit
-        } else {
-            self.stance & !bit
-        };
+        let next = (self.stance & !mask) | value;
         if next != self.stance {
             self.stance = next;
             bytes.extend([137, next]);
