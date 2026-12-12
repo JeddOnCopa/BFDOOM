@@ -23,6 +23,12 @@ mod native;
 mod optimizer;
 #[path = "../bfvm/src/parser.rs"]
 mod parser;
+#[cfg(test)]
+#[path = "../bfsdl/src/spatial.rs"]
+mod spatial;
+#[cfg(test)]
+#[path = "../bfsdl/src/spatial_protocol.rs"]
+mod spatial_protocol;
 #[path = "../bfvm/src/vm.rs"]
 mod vm;
 
@@ -227,6 +233,39 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod integration {
     use super::*;
+
+    #[test]
+    fn spatial_round_trip_resumes_brainfuck_with_the_authorized_reply() {
+        let mut source = Vec::new();
+        for byte in b"BFS\x01\x01\x01\x20\x00\x00\x00" {
+            source.extend_from_slice(b"[-]");
+            source.extend(std::iter::repeat_n(b'+', usize::from(*byte)));
+            source.push(b'.');
+        }
+        source.extend_from_slice(b",.");
+        let program = compiler::compile(&source).unwrap();
+        let mut machine = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe::default();
+        assert_eq!(
+            machine.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let request = spatial_protocol::Request::decode(&pipe.output).unwrap();
+        let mut bodies = [Some(spatial::Body {
+            center: spatial::Point { x: 240, y: 128 },
+            half_width: 24,
+            height: 192,
+        })];
+        let reply = spatial_protocol::dispatch(request, &mut bodies, |_, _| false, []).unwrap();
+        pipe.output.clear();
+        pipe.input.push_back(reply);
+        assert_eq!(
+            machine.run(&program, &mut pipe).unwrap(),
+            vm::Stop::Finished
+        );
+        assert_eq!(pipe.output, [1]);
+        assert_eq!(bodies[0].unwrap().center.x, 272);
+    }
 
     #[test]
     fn campaign_endings_and_tape_agree_at_different_render_schedules() {

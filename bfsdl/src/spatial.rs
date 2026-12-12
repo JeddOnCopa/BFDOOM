@@ -18,15 +18,12 @@ pub struct Body {
 
 impl Body {
     fn fits(self, map: &impl Fn(i32, i32) -> bool) -> bool {
-        let extent = i32::from(self.half_width);
-        if extent == 0 {
+        let [(left, right), (top, bottom), _] = self.volume();
+        if left >= right || top >= bottom {
             return false;
         }
-        let left = (i64::from(self.center.x) - i64::from(extent)).div_euclid(i64::from(TILE));
-        let right = (i64::from(self.center.x) + i64::from(extent) - 1).div_euclid(i64::from(TILE));
-        let top = (i64::from(self.center.y) - i64::from(extent)).div_euclid(i64::from(TILE));
-        let bottom = (i64::from(self.center.y) + i64::from(extent) - 1).div_euclid(i64::from(TILE));
-        (top..=bottom).all(|y| (left..=right).all(|x| !map(x as i32, y as i32)))
+        let tile = |unit: i64| unit.div_euclid(i64::from(TILE)) as i32;
+        (tile(top)..=tile(bottom - 1)).all(|y| (tile(left)..=tile(right - 1)).all(|x| !map(x, y)))
     }
 
     /// Sweep a bounded per-tick delta along X then Y, retaining wall sliding.
@@ -66,6 +63,76 @@ impl Body {
     }
 }
 
+/// Exact segment parameter. Ratios are compared without rounding.
+#[derive(Clone, Copy, Debug)]
+struct Fraction(i64, i64);
+
+impl Fraction {
+    fn cmp(self, other: Self) -> std::cmp::Ordering {
+        (i128::from(self.0) * i128::from(other.1)).cmp(&(i128::from(other.0) * i128::from(self.1)))
+    }
+}
+
+/// Intersect a bounded segment with a volume, including its height.
+/// A tangent with no interior overlap is rejected.
+fn segment_entry(start: [i32; 3], end: [i32; 3], volume: [(i64, i64); 3]) -> Option<Fraction> {
+    let (mut enter, mut leave) = (Fraction(0, 1), Fraction(1, 1));
+    for ((start, end), (low, high)) in start.into_iter().zip(end).zip(volume) {
+        if low >= high {
+            return None;
+        }
+        let start = i64::from(start);
+        let delta = i64::from(end) - start;
+        let (first, last) = match delta.cmp(&0) {
+            std::cmp::Ordering::Equal => {
+                if !(low..high).contains(&start) {
+                    return None;
+                }
+                continue;
+            }
+            std::cmp::Ordering::Greater => {
+                (Fraction(low - start, delta), Fraction(high - start, delta))
+            }
+            std::cmp::Ordering::Less => (
+                Fraction(start - high, -delta),
+                Fraction(start - low, -delta),
+            ),
+        };
+        if first.cmp(enter).is_gt() {
+            enter = first;
+        }
+        if last.cmp(leave).is_lt() {
+            leave = last;
+        }
+        if !enter.cmp(leave).is_lt() {
+            return None;
+        }
+    }
+    Some(enter)
+}
+
+/// Return the closest visible entity ID, with deterministic ties.
+/// An obstacle at the same distance as an entity wins.
+pub fn query_hit(
+    start: [i32; 3],
+    end: [i32; 3],
+    bodies: impl IntoIterator<Item = (u8, Body)>,
+    obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
+) -> Option<u8> {
+    let wall = obstacles
+        .into_iter()
+        .filter_map(|volume| segment_entry(start, end, volume))
+        .min_by(|a, b| a.cmp(*b));
+    bodies
+        .into_iter()
+        .filter_map(|(id, body)| {
+            segment_entry(start, end, body.volume()).map(|distance| (id, distance))
+        })
+        .filter(|(_, distance)| wall.is_none_or(|wall| distance.cmp(wall).is_lt()))
+        .min_by(|(a_id, a), (b_id, b)| a.cmp(*b).then_with(|| a_id.cmp(b_id)))
+        .map(|(id, _)| id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +167,35 @@ mod tests {
         let mut actor = body(48, 350);
         actor.advance(-40, 0, |x, _| x < 0);
         assert_eq!(actor.center.x, 48);
+    }
+    #[test]
+    fn hit_queries_share_body_bounds_and_reject_above_and_beside() {
+        let target = body(380, 256);
+        assert_eq!(
+            query_hit([0, 256, 199], [500, 256, 199], [(1, target)], []),
+            Some(1)
+        );
+        assert_eq!(
+            query_hit([0, 256, 200], [500, 256, 200], [(1, target)], []),
+            None
+        );
+        assert_eq!(
+            query_hit([0, 304, 90], [500, 304, 90], [(1, target)], []),
+            None
+        );
+    }
+
+    #[test]
+    fn wall_occludes_and_entity_ties_follow_stable_ids() {
+        let target = body(380, 256);
+        let wall = [(332, 360), (0, 512), (0, 256)];
+        let start = [0, 256, 100];
+        let end = [500, 256, 100];
+        assert_eq!(
+            query_hit(start, end, [(4, target), (2, target)], []),
+            Some(2)
+        );
+        assert_eq!(query_hit(start, end, [(2, target)], [wall]), None);
+        assert_eq!(query_hit(end, start, [(2, target)], [wall]), Some(2));
     }
 }
