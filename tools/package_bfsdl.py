@@ -83,18 +83,29 @@ NIGHTFALL_FILES = {
 }
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False):
+FIRST_LOOK_FILES = {
+    "genesis-lab-450.bf": (16_141_632, "2cd75da2dfe1ed58d63cf0c81848fb15d81927598320e755bc62b1d96c048321"),
+    "genesis-lab-550.bf": (16_156_171, "5207768ee5555e160c3c41141fe0bb61a5ae4b136cb53f29a405d43f53dc6f32"),
+    "genesis-lab-650.bf": (16_170_773, "dd8c22893480a3e25d38b293b86a4e55a980c505e449f8cfe195e22d22d1129f"),
+    "kinetic-spatial-continuous-campaign.bf": NIGHTFALL_FILES["kinetic-spatial-continuous-campaign.bf"],
+}
+FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
+
+
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False):
     name, signature, extension = TARGETS[target]
-    if genesis:
+    if genesis or first_look:
         if target != "x86_64-pc-windows-msvc":
             raise ValueError("the Genesis distribution requires Windows x64 MSVC")
         name = "ArithmeticWarfare.exe"
     with binary.open("rb") as stream:
         if binary.name != name or stream.read(len(signature)) != signature:
             raise ValueError(f"expected the linked {target} executable named {name}")
-    multiple = visual or native or nightfall or genesis
+    multiple = visual or native or nightfall or genesis or first_look
     artifacts = {"realtime.bf": (None, ARTIFACT_SHA256)}
-    if nightfall or genesis:
+    if first_look:
+        artifacts = FIRST_LOOK_FILES
+    elif nightfall or genesis:
         artifacts = NIGHTFALL_FILES
     elif native:
         artifacts = NATIVE_FILES
@@ -114,6 +125,8 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
         raise ValueError("expected static MSVC runtime linkage")
     version = "0.10.4-Nightfall" if nightfall else "0.10.3" if native else "0.10.1" if visual else VERSION
     release = f"ArithmeticWarfare-v0.10.5-{target}" if genesis else f"BFEngine-v{version}-{target}"
+    if first_look:
+        release = FIRST_LOOK_NAME
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
@@ -123,6 +136,9 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     instructions = "bfsdl-nightfall-run.md" if nightfall else "bfsdl-native-run.md" if native else "bfsdl-visual-run.md" if visual else "bfsdl-release-run.md"
     if genesis:
         instructions = "arithmetic-warfare-run.md"
+    if first_look:
+        instructions = "genesis-first-look-run.md"
+        shutil.copyfile(ROOT / "docs" / "genesis-bindings.example.txt", stage / "bindings.example.txt")
     shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     if multiple:
         shutil.copyfile(ROOT / "bfsdl" / "ASSETS.md", stage / "ASSETS.md")
@@ -164,13 +180,14 @@ def main():
     mode.add_argument("--native", action="store_true")
     mode.add_argument("--nightfall", action="store_true")
     mode.add_argument("--genesis", action="store_true")
+    mode.add_argument("--first-look", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual, args.native, args.nightfall, args.genesis))
+                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look))
 
 
 if __name__ == "__main__":

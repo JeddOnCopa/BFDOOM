@@ -47,6 +47,7 @@ struct Pipe {
     input: VecDeque<u8>,
     output: Vec<u8>,
     first_output: Option<Instant>,
+    spatial_ns: u128,
 }
 
 impl io::Device for Pipe {
@@ -81,12 +82,31 @@ fn pump_native(
         if stop != vm::Stop::WaitingForInput || !spatial_protocol::is_host_request(&pipe.output) {
             return Ok(stop);
         }
+        let started = Instant::now();
         let world = layout.snapshot(vm.tape.bytes())?;
         let reply = actors.service(&pipe.output, &world);
+        pipe.spatial_ns += started.elapsed().as_nanos();
         pipe.output.clear();
         pipe.input.push_front(reply);
     }
     Err("too many spatial requests in one batch".into())
+}
+
+fn scripted_lab_input(tick: usize) -> &'static [u8] {
+    match tick % 240 {
+        0 => &[132, 128, 137, 4, 129, 1],
+        4 => &[137, 6],
+        12 => &[129, 0, 137, 0],
+        36 => &[131, 1],
+        62 => &[131, 0, 132, 2, 129, 2],
+        77 => &[129, 0],
+        125 => &[132, 8],
+        146 => &[132, 1],
+        162 => &[132, 2],
+        213 => &[132, 32],
+        232 => &[132, 1],
+        _ => &[],
+    }
 }
 
 fn measure(label: &str, values: &mut [u128]) {
@@ -141,6 +161,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if paced && native_rays.is_none() {
         return Err("paced mode requires Native and renders one frame per tick".into());
     }
+    let high_refresh = paced && std::env::var_os("BFENGINE_BENCH_120").is_some();
+    let scripted = paced && std::env::var_os("BFENGINE_BENCH_SCRIPTED").is_some();
+    let trace_path = std::env::var_os("BFENGINE_BENCH_TRACE");
     let count: usize = args[3].parse()?;
     if count == 0 {
         return Err("FRAMES must be positive".into());
@@ -185,7 +208,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (mut projection, mut protocol) = (Vec::new(), Vec::new());
     let (mut casting, mut snapshot, mut viewmodel) = (Vec::new(), Vec::new(), Vec::new());
     let start = Instant::now();
-    let period = Duration::from_nanos(16_666_667);
+    let period = Duration::from_nanos(if high_refresh { 8_333_333 } else { 16_666_667 });
+    let mut ticks = 0;
+    let mut spatial = Vec::with_capacity(count);
+    let mut actor_raster = Vec::with_capacity(count);
+    let mut trace = Vec::with_capacity(count);
+    let mut growth_frames = 0;
     let mut late = 0;
     let mut frame_start_delay = Vec::new();
     let show_hitboxes = std::env::var_os("BFENGINE_BENCH_HITBOXES").is_some();
@@ -200,7 +228,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             late += usize::from(delay >= period);
         }
         let frame_started = Instant::now();
-        pipe.input.extend([128, if paced { 1 } else { 2 }]);
+        let before = (buffer.capacity(), renderer.buffer_capacities());
+        pipe.spatial_ns = 0;
+        let due = if !paced {
+            2
+        } else {
+            u8::from(!high_refresh || frame % 2 == 0)
+        };
+        if due != 0 {
+            if scripted {
+                pipe.input.extend(scripted_lab_input(ticks));
+            }
+            pipe.input.extend([128, due]);
+            ticks += usize::from(due);
+        }
         let stop = if let Some((layout, _, _)) = &native {
             pump_native(&mut vm, &program, &mut pipe, layout, &mut spatial_actors)?
         } else {
@@ -247,10 +288,30 @@ fn main() -> Result<(), Box<dyn Error>> {
                     BASIC_FONTS.get(ch)
                 })
             };
+            let render_elapsed = started.elapsed();
+            let changed = before != (buffer.capacity(), renderer.buffer_capacities());
+            growth_frames += usize::from(changed);
+            spatial.push(pipe.spatial_ns);
+            actor_raster.push(renderer.actor_raster_time().as_nanos());
             casting.push(dda.as_nanos());
             viewmodel.push(renderer.viewmodel_time().as_nanos());
-            raster.push(started.elapsed().saturating_sub(dda).as_nanos());
+            raster.push(render_elapsed.saturating_sub(dda).as_nanos());
             total.push(frame_started.elapsed().as_nanos());
+            if trace_path.is_some() {
+                trace.push([
+                    frame as u128,
+                    frame_start_delay.last().copied().unwrap_or(0),
+                    *update.last().unwrap(),
+                    pipe.spatial_ns,
+                    *snapshot.last().unwrap(),
+                    dda.as_nanos(),
+                    *actor_raster.last().unwrap(),
+                    *viewmodel.last().unwrap(),
+                    *raster.last().unwrap(),
+                    *total.last().unwrap(),
+                    u128::from(changed),
+                ]);
+            }
             continue;
         }
         let started = Instant::now();
@@ -289,6 +350,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         if paced {
             measure("frame_start_delay", &mut frame_start_delay);
         }
+        println!("ticks={ticks} buffer_growth_frames={growth_frames}");
+        measure("spatial_host", &mut spatial);
+        measure("actor_raster", &mut actor_raster);
         measure("native_snapshot", &mut snapshot);
         measure("native_dda", &mut casting);
         measure("viewmodel", &mut viewmodel);
@@ -309,6 +373,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     measure("total", &mut total);
+    if let Some(path) = trace_path {
+        use std::io::Write;
+        let mut file = std::io::BufWriter::new(fs::File::create(path)?);
+        writeln!(file, "frame,start_delay_ns,simulation_ns,spatial_ns,snapshot_ns,dda_ns,actor_raster_ns,viewmodel_ns,raster_ns,total_ns,buffer_growth")?;
+        for [f, delay, sim, spatial, snapshot, dda, actor, viewmodel, raster, total, growth] in
+            trace
+        {
+            writeln!(file, "{f},{delay},{sim},{spatial},{snapshot},{dda},{actor},{viewmodel},{raster},{total},{growth}")?;
+        }
+        file.flush()?;
+    }
     Ok(())
 }
 

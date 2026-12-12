@@ -175,6 +175,7 @@ impl EnemyPose {
 #[derive(Default)]
 pub struct Renderer {
     viewmodel_time: Duration,
+    actor_raster_time: Duration,
     depths: Vec<f64>,
     hits: Vec<Option<Hit>>,
     sprites: Vec<Sprite>,
@@ -461,6 +462,19 @@ fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
 }
 
 impl Renderer {
+    pub fn actor_raster_time(&self) -> Duration {
+        self.actor_raster_time
+    }
+
+    pub fn buffer_capacities(&self) -> [usize; 4] {
+        [
+            self.depths.capacity(),
+            self.hits.capacity(),
+            self.sprites.capacity(),
+            self.map.capacity(),
+        ]
+    }
+
     pub fn viewmodel_time(&self) -> Duration {
         self.viewmodel_time
     }
@@ -579,6 +593,7 @@ impl Renderer {
                 }
             }
         }
+        let actor_started = Instant::now();
         self.sprites.clear();
         let sprites = &mut self.sprites;
         let mut register = |x, y, material, phase, pose| {
@@ -630,6 +645,7 @@ impl Renderer {
         for sprite in &self.sprites {
             self.sprite(*sprite, lens, horizon, eye, view, rgb, options.effects);
         }
+        self.actor_raster_time = actor_started.elapsed();
         if hitboxes {
             for (actor, position) in world.actors.into_iter().zip(enemies) {
                 if actor.hp > 0 {

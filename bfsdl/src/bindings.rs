@@ -191,6 +191,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn first_look_example_preserves_crouch_slide_packet() {
+        let example = include_str!("../../docs/genesis-bindings.example.txt");
+        let mut bindings = Bindings::load(example).unwrap();
+        let mut controls = Controls::new(true);
+        let mut bytes = Vec::new();
+        controls.focus(true, &mut bytes);
+        for (key, down) in [
+            ("left shift", true),
+            ("c", true),
+            ("left ctrl", true),
+            ("c", false),
+            ("left ctrl", false),
+        ] {
+            bindings.event(key, down, &mut controls, &mut bytes, true, true);
+        }
+        assert_eq!(bytes, [137, 4, 137, 6, 137, 4]);
+    }
+
+    #[test]
     fn alternate_toggle_bindings_and_conflicts() {
         assert!(Bindings::load("crouch=hold,w").is_err());
         assert!(Bindings::load("jump=toggle,space").is_err());

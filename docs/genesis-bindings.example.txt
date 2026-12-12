@@ -1,0 +1,11 @@
+# Copie este archivo y use --bindings .\mis-controles.txt.
+# Cambie las teclas a la derecha. El resto conserva los valores predeterminados.
+forward=hold,w,up
+backward=hold,s,down
+crouch=hold,c,left ctrl
+sprint=hold,left shift
+ads=hold,left alt
+guard=hold,mouse:right
+fire=edge,f
+automatic-fire=hold,mouse:left
+reload=edge,r

@@ -1,0 +1,94 @@
+name: Genesis First Look Windows validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [validation/arithmetic-warfare-genesis-first-look]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      SDL_VIDEODRIVER: dummy
+      SDL_RENDER_DRIVER: software
+      BFENGINE_NATIVE_FIXTURES: ${{ github.workspace }}/build
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Generate fixtures and build static SDL
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-pc-windows-msvc
+          mkdir -p build
+          printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/nightfall-crt.cmake"
+          export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/nightfall-crt.cmake")"
+          python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario kinetic-lab --output build/kinetic-nightfall-rifle-lab.bf
+          python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario campaign --output build/kinetic-spatial-continuous-campaign.bf
+          python -m bfdoom.build --map native-evolution --scenario campaign
+          python -c 'from pathlib import Path; from bfdoom.combat_routes import MISS_VICTORY; from bfdoom.expansion_routes import DEFEAT; Path("build/victory.input").write_bytes(MISS_VICTORY); Path("build/defeat.input").write_bytes(DEFEAT)'
+          for ms in 450 550 650; do
+            python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario kinetic-lab --jump-ms "$ms" --output "build/genesis-lab-$ms.bf"
+            cp "build/genesis-lab-$ms.bf" "build/genesis-ceiling-jump$ms.bf"
+          done
+          python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario kinetic-lab --jump-ms 550 --ceiling-subunits 320 --output build/genesis-low-ceiling.bf
+          python tools/genesis_range_fixtures.py build
+          python tools/verify_native_history.py
+          python -m unittest tests.test_native_core tests.test_kinetic_core -v
+          cargo +stable test --locked --release --manifest-path bfvm/Cargo.toml --target "$target"
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" -- --include-ignored
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare --message-format=json-render-diagnostics > nightfall-build.jsonl
+          python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("nightfall-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
+          cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
+          cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
+      - name: Collect Windows linkage
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'MSVC dumpbin not found' }
+          & $dumpbin /DEPENDENTS build/ArithmeticWarfare.exe | Tee-Object -FilePath native-linkage.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and smoke-test extracted entries
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-pc-windows-msvc
+          name="ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
+          python tools/package_bfsdl.py --first-look --artifact build --binary build/ArithmeticWarfare.exe --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage native-linkage.txt
+          (cd dist && sha256sum -c "$name.zip.sha256")
+          python -m zipfile -e "dist/$name.zip" unpacked
+          cd "unpacked/$name"
+          sha256sum -c SHA256SUMS
+          for artifact in genesis-lab-450 genesis-lab-550 genesis-lab-650 kinetic-spatial-continuous-campaign; do
+            ./ArithmeticWarfare.exe --native --fps 60 --no-mouse --bindings bindings.example.txt --seconds 2 "$artifact.bf"
+          done
+      - name: Measure packaged profiles in SDL dummy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p first-look-evidence
+          cd unpacked/ArithmeticWarfare-Genesis-FirstLook-Windows-x64
+          for spec in 320x200:60 640x360:60 960x540:60 320x200:120; do
+            IFS=: read -r resolution fps <<< "$spec"
+            ./ArithmeticWarfare.exe --native --resolution "$resolution" --fps "$fps" --no-mouse --seconds 61 genesis-lab-550.bf 2>&1 | tee "../../first-look-evidence/${resolution}-${fps}.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: genesis-first-look-sdl-dummy
+          path: first-look-evidence
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ArithmeticWarfare-Genesis-FirstLook-Windows-x64
+          path: dist/*.zip*
+          if-no-files-found: error

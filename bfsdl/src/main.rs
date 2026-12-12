@@ -456,6 +456,9 @@ fn run(args: Args) -> Result<()> {
     let mut native_snapshot = Samples::default();
     let mut native_dda = Samples::default();
     let mut native_raster = Samples::default();
+    let mut native_viewmodel = Samples::default();
+    let mut native_actor_raster = Samples::default();
+    let mut native_spatial = Samples::default();
     let mut frame_interval = Samples::default();
     let mut last_presented: Option<Instant> = None;
     let mut last = start;
@@ -641,8 +644,10 @@ fn run(args: Args) -> Result<()> {
                                 "Native core exceeded its per-batch spatial query limit".into()
                             );
                         }
+                        let spatial_started = Instant::now();
                         let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
                         let reply = spatial_actors.service(&pipe.output, &world);
+                        native_spatial.push(spatial_started.elapsed());
                         pipe.output.clear();
                         pipe.bytes.push_front(reply);
                     }
@@ -734,6 +739,8 @@ fn run(args: Args) -> Result<()> {
                 let elapsed = started.elapsed();
                 native_dda.push(dda);
                 native_raster.push(elapsed.saturating_sub(dda));
+                native_actor_raster.push(native_renderer.actor_raster_time());
+                native_viewmodel.push(native_renderer.viewmodel_time());
                 compose.push(elapsed);
                 let capture = (frames == 0)
                     .then_some(args.capture_frame.as_deref())
@@ -833,6 +840,9 @@ fn run(args: Args) -> Result<()> {
         native_snapshot.report("native_snapshot");
         native_dda.report("native_dda");
         native_raster.report("native_raster");
+        native_actor_raster.report("native_actor_raster");
+        native_viewmodel.report("native_viewmodel");
+        native_spatial.report("native_spatial_query");
         frame_interval.report("frame_interval");
         compose.report("native_render");
         frame_total.report("frame_total");
