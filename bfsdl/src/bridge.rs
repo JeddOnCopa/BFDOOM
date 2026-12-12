@@ -2,7 +2,7 @@
 
 const FIELDS: usize = 26;
 const ACTOR_FIELDS: usize = 6;
-const MAX_ACTORS: usize = 4;
+pub const MAX_ACTORS: usize = 4;
 const ENTRY: usize = 6;
 
 #[derive(Debug)]

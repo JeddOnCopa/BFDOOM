@@ -257,6 +257,10 @@ mod integration {
                     effects: false,
                     monochrome: false,
                 };
+                let mut camera = native::PlanarCamera::default();
+                let mut stance = native::StanceCamera::default();
+                let mut enemies = native::EnemyMotion::default();
+                let start = Instant::now();
                 let mut cursor = 0;
                 let mut packets = 0;
                 while cursor < replay.len() {
@@ -270,9 +274,23 @@ mod integration {
                     if vm.run(&program, &mut pipe).unwrap() == vm::Stop::Finished {
                         break;
                     }
+                    let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                    let stamp = start + std::time::Duration::from_millis(packets * 8);
+                    camera.observe(&world, stamp);
+                    enemies.observe(&world, stamp);
                     if packets % cadence == 0 {
-                        let world = layout.snapshot(vm.tape.bytes()).unwrap();
-                        renderer.draw(&world, lens, opts, &mut pixels, |_| None);
+                        renderer.draw_with_pose(
+                            &world,
+                            lens,
+                            opts,
+                            &mut pixels,
+                            |_| None,
+                            native::RenderPose {
+                                origin: camera.origin(&world, stamp),
+                                eye_subunits: stance.eye(&world, stamp),
+                                enemies: enemies.positions(stamp),
+                            },
+                        );
                     }
                     packets += 1;
                 }

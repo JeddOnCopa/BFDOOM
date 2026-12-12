@@ -1,7 +1,7 @@
 //! Native DDA and rasterization. No mutable access to the gameplay tape.
 
 use crate::{
-    bridge::World,
+    bridge::{Actor, World, MAX_ACTORS},
     hybrid::{self, put, Options},
     materials,
 };
@@ -253,6 +253,97 @@ impl PlanarCamera {
     }
 }
 
+/// Smooth only the part of a move inside the current authoritative tile.
+/// The hit-test still covers the tile published by Brainfuck.
+#[derive(Default)]
+pub struct EnemyMotion {
+    tracks: [EnemyTrack; MAX_ACTORS],
+    level: Option<u8>,
+}
+
+#[derive(Default)]
+struct EnemyTrack {
+    actor: Actor,
+    segment: Option<((f64, f64), Instant)>,
+}
+
+const ENEMY_SETTLE_SECONDS: f64 = 0.12;
+
+fn enemy_width(kind: u8) -> f64 {
+    if kind == b'Z' {
+        0.68
+    } else {
+        0.42
+    }
+}
+
+fn center(actor: Actor) -> (f64, f64) {
+    (f64::from(actor.x) + 0.5, f64::from(actor.y) + 0.5)
+}
+
+impl EnemyTrack {
+    fn observe(&mut self, actor: Actor, continuous: bool, clear: bool, now: Instant) {
+        let old = std::mem::replace(&mut self.actor, actor);
+        if !continuous || old.hp == 0 || actor.hp == 0 || old.kind != actor.kind || !clear {
+            self.segment = None;
+            return;
+        }
+        let dx = i16::from(actor.x) - i16::from(old.x);
+        let dy = i16::from(actor.y) - i16::from(old.y);
+        match dx.abs() + dy.abs() {
+            0 => {}
+            1 => {
+                let (x, y) = center(actor);
+                let travel = (1.0 - enemy_width(actor.kind)) * 0.5;
+                self.segment = Some((
+                    (x - f64::from(dx) * travel, y - f64::from(dy) * travel),
+                    now,
+                ));
+            }
+            _ => self.segment = None,
+        }
+    }
+
+    fn position(&self, now: Instant) -> (f64, f64) {
+        let end = center(self.actor);
+        let Some((start, at)) = self.segment else {
+            return end;
+        };
+        let t = (now.saturating_duration_since(at).as_secs_f64() / ENEMY_SETTLE_SECONDS).min(1.0);
+        let blend = t * (2.0 - t);
+        (
+            start.0 + (end.0 - start.0) * blend,
+            start.1 + (end.1 - start.1) * blend,
+        )
+    }
+}
+
+impl EnemyMotion {
+    pub fn observe(&mut self, world: &World<'_>, now: Instant) {
+        let level = world.hud[7];
+        let continuous = self.level.replace(level) == Some(level) && world.hud[4] == 0;
+        let clear = |actor: Actor| {
+            !matches!(
+                world.tile(i32::from(actor.x), i32::from(actor.y)),
+                b'#' | b'D' | b'X'
+            )
+        };
+        for (track, actor) in self.tracks.iter_mut().zip(world.actors) {
+            track.observe(actor, continuous, clear(track.actor) && clear(actor), now);
+        }
+    }
+
+    pub fn positions(&self, now: Instant) -> [(f64, f64); MAX_ACTORS] {
+        std::array::from_fn(|index| self.tracks[index].position(now))
+    }
+}
+
+pub struct RenderPose {
+    pub origin: (f64, f64),
+    pub eye_subunits: f64,
+    pub enemies: [(f64, f64); MAX_ACTORS],
+}
+
 fn camera(yaw: u8) -> (f64, f64) {
     let angle = f64::from(yaw) * std::f64::consts::TAU / 256.0;
     let x = (64.0 * angle.cos()).round();
@@ -285,10 +376,11 @@ impl Renderer {
             options,
             rgb,
             font,
-            (
-                (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
-                f64::from(world.eye),
-            ),
+            RenderPose {
+                origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
+                eye_subunits: f64::from(world.eye),
+                enemies: world.actors.map(center),
+            },
         )
     }
 
@@ -299,7 +391,11 @@ impl Renderer {
         options: Options,
         rgb: &mut Vec<u8>,
         font: impl Fn(char) -> Option<[u8; 8]>,
-        (origin, eye_subunits): ((f64, f64), f64),
+        RenderPose {
+            origin,
+            eye_subunits,
+            enemies,
+        }: RenderPose,
     ) -> Duration {
         let (width, height) = lens.size;
         let view = height - 12;
@@ -391,11 +487,11 @@ impl Renderer {
                 });
             }
         };
-        for actor in world.actors {
+        for (actor, (x, y)) in world.actors.into_iter().zip(enemies) {
             if actor.hp != 0 || actor.timer != 0 {
                 register(
-                    f64::from(actor.x) + 0.5,
-                    f64::from(actor.y) + 0.5,
+                    x,
+                    y,
                     actor.kind,
                     if actor.timer == 0 { 0 } else { actor.phase },
                 );
@@ -446,8 +542,8 @@ impl Renderer {
     ) {
         let width = lens.size.0;
         let (height, wide, material) = match sprite.material {
-            b'Z' => (1.24, 0.68, b'C'),
-            b'E' | b'S' | b'T' => (0.78, 0.42, b'S'),
+            b'Z' => (1.24, enemy_width(sprite.material), b'C'),
+            b'E' | b'S' | b'T' => (0.78, enemy_width(sprite.material), b'S'),
             b'C' => (0.135, 0.19, b'A'),
             material => (0.135, 0.19, material),
         };
@@ -685,5 +781,58 @@ mod planar_camera_tests {
         assert!(camera.position(now).is_some());
         camera.update(sample(51, 48, 5, 1), true, now);
         assert_eq!(camera.position(now), None);
+    }
+}
+
+#[cfg(test)]
+mod enemy_motion_tests {
+    use super::*;
+
+    fn actor(x: u8, y: u8) -> Actor {
+        Actor {
+            x,
+            y,
+            hp: 1,
+            kind: b'E',
+            ..Actor::default()
+        }
+    }
+
+    #[test]
+    fn settle_stays_inside_authorized_tile_and_uses_elapsed_time() {
+        let now = Instant::now();
+        let mut track = EnemyTrack::default();
+        track.observe(actor(2, 3), false, true, now);
+        track.observe(actor(3, 3), true, true, now);
+        let start = track.position(now);
+        assert!(start.0 - enemy_width(b'E') / 2.0 >= 3.0);
+        let later = now + Duration::from_millis(60);
+        track.observe(actor(3, 3), true, true, later);
+        assert!(track.position(later).0 > start.0 && track.position(later).0 < 3.5);
+        assert_eq!(track.position(now + Duration::from_millis(120)), (3.5, 3.5));
+    }
+
+    #[test]
+    fn snaps_on_obstacles_discontinuities_long_steps_and_death() {
+        let now = Instant::now();
+        let mut track = EnemyTrack::default();
+        track.observe(actor(2, 3), false, true, now);
+        for (next, continuous, clear) in [
+            (actor(3, 3), true, false),
+            (actor(4, 3), false, true),
+            (actor(6, 3), true, true),
+            (actor(7, 4), true, true),
+            (
+                Actor {
+                    hp: 0,
+                    ..actor(8, 4)
+                },
+                true,
+                true,
+            ),
+        ] {
+            track.observe(next, continuous, clear, now);
+            assert_eq!(track.position(now), center(next));
+        }
     }
 }
