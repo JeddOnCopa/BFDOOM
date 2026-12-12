@@ -409,6 +409,7 @@ fn run(args: Args) -> Result<()> {
     });
     let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
+    let mut planar_camera = native::PlanarCamera::default();
     let mut stance_camera = native::StanceCamera::default();
     let mut native_snapshot = Samples::default();
     let mut native_dda = Samples::default();
@@ -582,6 +583,10 @@ fn run(args: Args) -> Result<()> {
                 if due != 0 {
                     update.push(started.elapsed());
                 }
+                if args.native && !finished {
+                    let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
+                    planar_camera.observe(&world, Instant::now());
+                }
                 ticks += u64::from(due);
                 if !args.native {
                     window_ticks += due;
@@ -603,13 +608,15 @@ fn run(args: Args) -> Result<()> {
                 native_snapshot.push(started.elapsed());
                 let started = Instant::now();
                 let eye = stance_camera.eye(&world, started);
-                let dda = native_renderer.draw_with_eye(
+                planar_camera.observe(&world, started);
+                let origin = planar_camera.origin(&world, started);
+                let dda = native_renderer.draw_with_pose(
                     &world,
                     lens.unwrap(),
                     graphical,
                     &mut pixels,
                     |ch| BASIC_FONTS.get(ch),
-                    eye,
+                    (origin, eye),
                 );
                 let elapsed = started.elapsed();
                 native_dda.push(dda);

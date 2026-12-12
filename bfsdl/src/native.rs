@@ -188,6 +188,71 @@ impl StanceCamera {
     }
 }
 
+/// Local presentation of consecutive, authorized movement samples.
+#[derive(Default)]
+pub struct PlanarCamera {
+    previous: Option<PlanarSample>,
+    segment: Option<(PlanarSample, PlanarSample, Instant)>,
+}
+
+#[derive(Clone, Copy)]
+struct PlanarSample {
+    x: u16,
+    y: u16,
+    tick: u16,
+    level: u8,
+}
+
+impl PlanarCamera {
+    pub fn observe(&mut self, world: &World<'_>, now: Instant) {
+        self.update(
+            PlanarSample {
+                x: world.x,
+                y: world.y,
+                tick: world.tick,
+                level: world.hud[7],
+            },
+            world.hud[4] != 0,
+            now,
+        );
+    }
+
+    fn update(&mut self, next: PlanarSample, paused: bool, now: Instant) {
+        let before = self.previous.replace(next);
+        if paused {
+            self.segment = None;
+        } else if let Some(before) = before {
+            if before.level != next.level || before.tick != next.tick {
+                let dx = before.x.abs_diff(next.x);
+                let dy = before.y.abs_diff(next.y);
+                // Beyond resolves X and Y separately. A diagonal shortcut
+                // across a tile boundary may cut an obstructed corner.
+                let safe_path = dx == 0
+                    || dy == 0
+                    || (before.x / 16 == next.x / 16 && before.y / 16 == next.y / 16);
+                self.segment = (before.level == next.level
+                    && before.tick.wrapping_add(1) == next.tick
+                    && dx <= 2
+                    && dy <= 2
+                    && safe_path)
+                    .then_some((before, next, now));
+            }
+        }
+    }
+
+    pub fn origin(&self, world: &World<'_>, now: Instant) -> (f64, f64) {
+        self.position(now)
+            .unwrap_or((f64::from(world.x) / 16.0, f64::from(world.y) / 16.0))
+    }
+
+    fn position(&self, now: Instant) -> Option<(f64, f64)> {
+        let (before, next, started) = self.segment?;
+        let alpha = (now.saturating_duration_since(started).as_secs_f64() * 60.0).min(1.0);
+        let blend = |a, b| (f64::from(a) + (f64::from(b) - f64::from(a)) * alpha) / 16.0;
+        Some((blend(before.x, next.x), blend(before.y, next.y)))
+    }
+}
+
 fn camera(yaw: u8) -> (f64, f64) {
     let angle = f64::from(yaw) * std::f64::consts::TAU / 256.0;
     let x = (64.0 * angle.cos()).round();
@@ -214,23 +279,32 @@ impl Renderer {
         rgb: &mut Vec<u8>,
         font: impl Fn(char) -> Option<[u8; 8]>,
     ) -> Duration {
-        self.draw_with_eye(world, lens, options, rgb, font, f64::from(world.eye))
+        self.draw_with_pose(
+            world,
+            lens,
+            options,
+            rgb,
+            font,
+            (
+                (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
+                f64::from(world.eye),
+            ),
+        )
     }
 
-    pub fn draw_with_eye(
+    pub fn draw_with_pose(
         &mut self,
         world: &World<'_>,
         lens: Lens,
         options: Options,
         rgb: &mut Vec<u8>,
         font: impl Fn(char) -> Option<[u8; 8]>,
-        eye_subunits: f64,
+        (origin, eye_subunits): ((f64, f64), f64),
     ) -> Duration {
         let (width, height) = lens.size;
         let view = height - 12;
         rgb.resize(width * height * 3, 0);
         self.depths.resize(lens.rays, f64::INFINITY);
-        let origin = (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0);
         let eye = eye_subunits / 16.0;
         let (fx, fy) = camera(world.yaw);
         let horizon = view as f64 / 2.0 + (f64::from(world.pitch) - 8.0) * lens.focal / 8.0;
@@ -570,5 +644,46 @@ mod stance_tests {
         assert_eq!(camera.sample(0, 12, 0, false, midway), 9.5);
         assert_eq!(camera.sample(1, 7, 0, false, midway), 7.0);
         assert_eq!(camera.sample(1, 12, 0, true, midway), 12.0);
+    }
+}
+
+#[cfg(test)]
+mod planar_camera_tests {
+    use super::*;
+
+    fn sample(x: u16, y: u16, tick: u16, level: u8) -> PlanarSample {
+        PlanarSample { x, y, tick, level }
+    }
+
+    #[test]
+    fn interpolates_one_tick_with_wrap_and_clamps_to_authorized_endpoint() {
+        let now = Instant::now();
+        let mut camera = PlanarCamera::default();
+        camera.update(sample(47, 47, u16::MAX, 0), false, now);
+        camera.update(sample(48, 47, 0, 0), false, now);
+        assert_eq!(camera.position(now), Some((47.0 / 16.0, 47.0 / 16.0)));
+        let midway = camera.position(now + Duration::from_millis(8)).unwrap();
+        assert!(midway.0 > 47.0 / 16.0 && midway.0 < 3.0);
+        assert_eq!(
+            camera.position(now + Duration::from_millis(30)),
+            Some((3.0, 47.0 / 16.0))
+        );
+    }
+
+    #[test]
+    fn skips_corner_shortcuts_gaps_level_changes_and_pause() {
+        let now = Instant::now();
+        let mut camera = PlanarCamera::default();
+        camera.update(sample(47, 47, 0, 0), false, now);
+        camera.update(sample(48, 48, 1, 0), false, now);
+        assert_eq!(camera.position(now), None);
+        camera.update(sample(49, 48, 3, 0), false, now);
+        assert_eq!(camera.position(now), None);
+        camera.update(sample(50, 48, 4, 1), false, now);
+        assert_eq!(camera.position(now), None);
+        camera.update(sample(51, 48, 5, 1), false, now);
+        assert!(camera.position(now).is_some());
+        camera.update(sample(51, 48, 5, 1), true, now);
+        assert_eq!(camera.position(now), None);
     }
 }
