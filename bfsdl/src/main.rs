@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use bfsdl::pacing::{FramePacer, NativeFps};
 use bfsdl::{bridge, controls::Controls, frame, hybrid, native};
 use bfvm::{
     compiler::compile,
@@ -44,6 +45,7 @@ struct Args {
     native: bool,
     fov: Option<f64>,
     rays: Option<usize>,
+    fps: Option<NativeFps>,
 }
 
 fn options() -> Result<Option<Args>> {
@@ -52,7 +54,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360] [--fov N] [--rays N] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: bfsdl [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--no-mouse") => args.mouse_off = true,
@@ -65,6 +67,11 @@ fn options() -> Result<Option<Args>> {
                         .and_then(|v| v.to_str()?.parse().ok())
                         .ok_or("--fov requires an angle in degrees")?,
                 );
+            }
+            Some("--fps") => {
+                args.fps = Some(NativeFps::parse(
+                    raw.next().as_deref().and_then(|value| value.to_str()),
+                )?);
             }
             Some("--rays") => {
                 args.rays = Some(
@@ -122,6 +129,9 @@ fn options() -> Result<Option<Args>> {
     }
     if args.native && args.hybrid {
         return Err("choose either --native or --hybrid".into());
+    }
+    if !args.native && args.fps.is_some() {
+        return Err("--fps requires --native".into());
     }
     if !args.native && (args.fov.is_some() || args.rays.is_some() || args.size == Some((640, 360)))
     {
@@ -392,8 +402,12 @@ fn run(args: Args) -> Result<()> {
     let benchmark_60 = args.native
         && args.seconds.is_some()
         && std::env::var_os("BFENGINE_SDL_BENCH_60").as_deref() == Some(std::ffi::OsStr::new("1"));
-    let frame_period = Duration::from_nanos(if benchmark_60 { 16_666_667 } else { 33_333_333 });
-    let mut next_frame = start;
+    let target_fps = args.fps.unwrap_or(if benchmark_60 {
+        NativeFps::Sixty
+    } else {
+        NativeFps::Thirty
+    });
+    let mut pacer = FramePacer::new(start, target_fps);
     let mut dropped_frames = 0;
     let mut native_snapshot = Samples::default();
     let mut native_dda = Samples::default();
@@ -577,12 +591,12 @@ fn run(args: Args) -> Result<()> {
                     display.draw(&frame::decode(&pipe.output))?;
                 }
             }
-            if !finished && args.native && now >= next_frame {
+            let presentation = (!finished && args.native)
+                .then(|| pacer.poll(Instant::now()))
+                .flatten();
+            if let Some(skipped) = presentation {
                 let frame_started = Instant::now();
-                let elapsed =
-                    (now.duration_since(next_frame).as_nanos() / frame_period.as_nanos()) as u64;
-                dropped_frames += elapsed;
-                next_frame += frame_period * (elapsed.min(u64::from(u32::MAX - 1)) as u32 + 1);
+                dropped_frames += skipped;
                 let started = Instant::now();
                 let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
                 native_snapshot.push(started.elapsed());
@@ -699,7 +713,7 @@ fn run(args: Args) -> Result<()> {
         upload.report("texture_upload");
         eprintln!(
             "native_fov={fov} native_rays={rays} dropped_frames={dropped_frames} target_fps={}",
-            if benchmark_60 { 60 } else { 30 }
+            target_fps.hz()
         );
     }
     if args.seconds.is_some() && frames == 0 {
