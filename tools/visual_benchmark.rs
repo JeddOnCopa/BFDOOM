@@ -183,7 +183,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut payload = 0;
     let (mut projection, mut protocol) = (Vec::new(), Vec::new());
-    let (mut casting, mut snapshot) = (Vec::new(), Vec::new());
+    let (mut casting, mut snapshot, mut viewmodel) = (Vec::new(), Vec::new(), Vec::new());
     let start = Instant::now();
     let period = Duration::from_nanos(16_666_667);
     let mut late = 0;
@@ -248,6 +248,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 })
             };
             casting.push(dda.as_nanos());
+            viewmodel.push(renderer.viewmodel_time().as_nanos());
             raster.push(started.elapsed().saturating_sub(dda).as_nanos());
             total.push(frame_started.elapsed().as_nanos());
             continue;
@@ -290,6 +291,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         measure("native_snapshot", &mut snapshot);
         measure("native_dda", &mut casting);
+        measure("viewmodel", &mut viewmodel);
     } else {
         measure("render_and_protocol", &mut render);
         measure("brainfuck_projection", &mut projection);

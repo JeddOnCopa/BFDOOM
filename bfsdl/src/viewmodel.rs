@@ -85,6 +85,172 @@ const ROUND: Layer = Layer {
     rows: &[" p ", " p ", "aaa", "aAa", "aaa"],
 };
 
+const SHOTGUN: Layer = Layer {
+    anchor: (-9, -53),
+    rows: &[
+        "        F",
+        "       oSo",
+        "      oSShMo",
+        "      oSShMo",
+        "      oSShMo",
+        "      oSShMo",
+        "      oSShMo",
+        "      oSShMo",
+        "      oSShMo",
+        "     ooSShMoo",
+        "    ooSSShMMoo",
+        "    owwSSMWWoo",
+        "    owwSSMWWoo",
+        "   owwwSSMWWWoo",
+        "   owwWSSMWWWoo",
+        "   owWWSSMWwWoo",
+        "   owwWSSMWWWoo",
+        "   owWWSSMWwWoo",
+        "   owwWSSMWWWoo",
+        "    owWSSMWwoo",
+        "     oWWSSWoo",
+        "     ooSSMoo",
+        "    oSSSSMMoo",
+        "    oSShSMMoo",
+        "    oShSSMMoo",
+        "    oSSSMMRoo",
+        "    oSSMRMMoo",
+        "    oSSMRMMoo",
+        "    oRRFMRRoo",
+        "    oRRMMRRoo",
+        "     owWwWoo",
+        "     owWwWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "      oWWoo",
+        "       ooo",
+    ],
+};
+const RIFLE: Layer = Layer {
+    anchor: (-11, -58),
+    rows: &[
+        "         oFFo",
+        "         oRRo",
+        "        oRMMRo",
+        "        oSMMSoo",
+        "        oSMMSo",
+        "       oRSMMSRo",
+        "       oRSMMSRo",
+        "       oRSMMSRo",
+        "      ooRShMSRoo",
+        "     oTTTRhMRTTToo",
+        "    oTTTTRhMRTQVTo",
+        "    oTVVTRhMRTVVTo",
+        "    oTTTTRhMRTTTTo",
+        "    oTVVTRhMRTVVTo",
+        "    oTTTTRhMRTTTTo",
+        "    oTVVTRhMRTVVTo",
+        "    oTTTTRhMRTTTTo",
+        "    oTVVTRhMRTVVTo",
+        "    oTTTTRhMRTTTTo",
+        "    oTVVTRhMRTVVTo",
+        "    oTTTTShMTTTToo",
+        "    ooTTTSMMTTToo",
+        "     oRRSFMTRRoo",
+        "    oSSSSSMMRRoo",
+        "    oSSShSMMRRooo",
+        "    oSSShSMMRRMMoo",
+        "    oSSShSMMRRMMMoo",
+        "    oSSShSMMRRMMMoo",
+        "    oSSShSMMRRMMoo",
+        "    oSSSSSMMRRMMoo",
+        "    oRRSSSMMRRMMoo",
+        "    oRRFMMMMRRMMoo",
+        "     oRRMMRRRMMoo",
+        "     oRRMMRRRMMoo",
+        "      oRRRRRMMoo",
+        "      oTTTTMMoo",
+        "      oTTTVMoo",
+        "      oTVTMoo",
+        "      oTVTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "      oTTTMo",
+        "       oooo",
+    ],
+};
+const KNIFE: Layer = Layer {
+    anchor: (-6, -43),
+    rows: &[
+        "   E",
+        "   EE",
+        "   EZE",
+        "   EZZE",
+        "   EZZYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZZYYE",
+        "   EZYYE",
+        "   EZYYE",
+        "  ooEEEEoo",
+        " ooRRRRRRoo",
+        "   oTTTTo",
+        "   oTVVTo",
+        "   oTTTTo",
+        "   oTVVTo",
+        "   oTTTTo",
+        "   oTVVTo",
+        "   oTTTTo",
+        "   oTVVTo",
+        "   oTTTTo",
+        "    oRRRo",
+        "     ooo",
+    ],
+};
+const SHELL: Layer = Layer {
+    anchor: (0, 0),
+    rows: &[
+        " ppp ", "pwwwp", "pwwwp", "pwwwp", "pwwwp", "pwwwp", "aaaaa", "aAAAa",
+    ],
+};
+const RIFLE_MAGAZINE: Layer = Layer {
+    anchor: (0, 0),
+    rows: &[
+        "RRRR", "oMMo", "oMTo", "oMTo", "oMTo", "oMTo", "oMTo", "oMTo", " oMTo", " oMTo", "  oMMo",
+        "  oRRo",
+    ],
+};
+
 fn palette(paint: u8) -> Option<[u8; 3]> {
     Some(match paint {
         b's' => [32, 55, 57],
@@ -103,6 +269,14 @@ fn palette(paint: u8) -> Option<[u8; 3]> {
         b'a' => [194, 153, 79],
         b'A' => [227, 184, 105],
         b'p' => [160, 99, 59],
+        b'w' => [137, 76, 53],
+        b'W' => [85, 49, 39],
+        b'T' => [47, 58, 62],
+        b'V' => [31, 41, 45],
+        b'Q' => [81, 123, 113],
+        b'E' => [159, 184, 190],
+        b'Z' => [232, 238, 228],
+        b'Y' => [132, 151, 157],
         _ => return None,
     })
 }
@@ -131,48 +305,74 @@ fn draw(
     }
 }
 
-pub struct PistolPose {
-    pub one_arm: bool,
+pub struct Pose {
+    pub slot: u8,
+    pub support: f64,
     pub reload_ticks: u8,
+    pub reserve: u8,
     pub flash: f64,
+    pub swing: u8,
     pub tick: u16,
 }
 
-pub fn pistol(pose: PistolPose, pixel: &mut impl FnMut(i32, i32, [u8; 3])) {
+pub fn draw_weapon(pose: Pose, pixel: &mut impl FnMut(i32, i32, [u8; 3])) {
+    let (asset, muzzle, spread, support_reach) = match pose.slot {
+        0 => (&PISTOL, -40, 5_i32, 0),
+        1 => (&SHOTGUN, -55, 8, -10),
+        2 => (&KNIFE, 0, 0, 0),
+        _ => (&RIFLE, -60, 5, -13),
+    };
     let light = (pose.flash * 42.0) as u8;
-    draw(&SLEEVE, (0, 1), true, light / 2, pixel);
-    if !pose.one_arm {
-        let offset = if pose.reload_ticks == 0 {
-            (0, 0)
-        } else {
-            (-4, 4)
-        };
+    let kick = match pose.slot {
+        0 => (pose.flash * 4.0).round() as i32,
+        1 => (pose.flash * 6.0).round() as i32,
+        2 => -i32::from(pose.swing.min(12)) / 3,
+        _ => (pose.flash * 2.0).round() as i32,
+    };
+    draw(&SLEEVE, (0, 1 + kick), true, light / 2, pixel);
+    let reload = f64::from(pose.reload_ticks);
+    let feed = if pose.reload_ticks == 0 {
+        0
+    } else {
+        (reload * 0.08).sin().abs().mul_add(10.0, 0.0).round() as i32
+    };
+    let support_shift = ((1.0 - pose.support) * 20.0).round() as i32;
+    if pose.slot != 2 && support_shift < 20 {
+        let offset = (
+            -feed - support_shift,
+            support_reach + feed + support_shift + kick,
+        );
         draw(&SLEEVE, offset, false, light / 2, pixel);
         draw(&GLOVE, offset, false, light / 2, pixel);
     }
-    draw(&GLOVE, (3, 0), true, light / 2, pixel);
-    let slide = if pose.flash > 0.55 { 3 } else { 0 };
-    draw(&PISTOL, (0, slide), false, light, pixel);
+    draw(&GLOVE, (3, kick), true, light / 2, pixel);
+    draw(asset, (0, kick), false, light, pixel);
 
-    if (7..=36).contains(&pose.reload_ticks) {
-        let elapsed = i32::from(36 - pose.reload_ticks);
+    let reload_part = match pose.slot {
+        0 if (7..=36).contains(&pose.reload_ticks) => Some((&MAGAZINE, 36)),
+        1 if (9..=48).contains(&pose.reload_ticks) => Some((&SHELL, 48)),
+        3 if (8..=44).contains(&pose.reload_ticks) => Some((&RIFLE_MAGAZINE, 44)),
+        _ => None,
+    };
+    if let Some((layer, start)) = reload_part {
+        let elapsed = i32::from(start - pose.reload_ticks);
         let offset = (
-            12 - elapsed / 4,
-            -20 + elapsed.min(14) / 3 - (elapsed - 14).max(0) / 2,
+            15 - elapsed / 4,
+            -24 + elapsed.min(14) / 3 - (elapsed - 14).max(0) / 2,
         );
-        draw(&MAGAZINE, offset, false, 0, pixel);
-        if pose.reload_ticks < 23 {
+        draw(layer, offset, false, 0, pixel);
+        if pose.slot != 1 && pose.reserve != 0 && elapsed > 13 {
             draw(&ROUND, (offset.0 + 1, offset.1 - 4), false, 0, pixel);
         }
     }
-    if pose.flash > 0.4 {
+    if spread > 0 && pose.flash > 0.4 {
         let flare = i32::from(pose.tick % 3) - 1;
-        for dy in -5_i32..=5 {
-            for dx in -5_i32..=5 {
-                if dx.abs() + dy.abs() <= 6 && (dx.abs() <= 1 || dy.abs() <= 1) {
+        for dy in -spread..=spread {
+            for dx in -spread..=spread {
+                if dx.abs() + dy.abs() <= spread + 1 && (dx.abs() <= 1 || dy.abs() <= 1) {
                     pixel(
                         dx + flare,
-                        -40 + dy + slide,
+                        muzzle + dy + kick,
                         if dx.abs() + dy.abs() < 3 {
                             [255, 247, 192]
                         } else {
@@ -189,11 +389,14 @@ pub fn pistol(pose: PistolPose, pixel: &mut impl FnMut(i32, i32, [u8; 3])) {
 mod tests {
     use super::*;
 
-    fn pixels(reload_ticks: u8, flash: f64, one_arm: bool) -> Vec<(i32, i32, [u8; 3])> {
+    fn pixels(slot: u8, reload_ticks: u8, flash: f64, one_arm: bool) -> Vec<(i32, i32, [u8; 3])> {
         let mut pixels = Vec::new();
-        pistol(
-            PistolPose {
-                one_arm,
+        draw_weapon(
+            Pose {
+                slot,
+                support: if one_arm { 0.0 } else { 1.0 },
+                reserve: 5,
+                swing: 0,
                 reload_ticks,
                 flash,
                 tick: 1,
@@ -207,14 +410,28 @@ mod tests {
 
     #[test]
     fn state_controls_flash_reload_layers_and_support_hand() {
-        let idle = pixels(0, 0.0, false);
-        let sprint = pixels(0, 0.0, true);
-        let reload = pixels(20, 0.0, false);
-        let firing = pixels(0, 0.8, false);
+        let idle = pixels(0, 0, 0.0, false);
+        let sprint = pixels(0, 0, 0.0, true);
+        let reload = pixels(0, 20, 0.0, false);
+        let firing = pixels(0, 0, 0.8, false);
         assert!(sprint.len() < idle.len());
         assert!(reload.iter().any(|(_, _, rgb)| *rgb == [194, 153, 79]));
         assert!(!idle.iter().any(|(_, _, rgb)| *rgb == [255, 247, 192]));
         assert!(firing.iter().any(|(_, _, rgb)| *rgb == [255, 247, 192]));
-        assert_eq!(idle, pixels(0, 0.0, false));
+        assert_eq!(idle, pixels(0, 0, 0.0, false));
+    }
+    #[test]
+    fn silhouettes_are_distinct_and_knife_never_emits_a_flash() {
+        let idle: Vec<_> = (0..4).map(|slot| pixels(slot, 0, 0.0, false)).collect();
+        for (index, pose) in idle.iter().enumerate() {
+            assert!(!pose.is_empty());
+            for other in &idle[..index] {
+                assert_ne!(pose, other);
+            }
+        }
+        assert_eq!(idle[2], pixels(2, 20, 0.0, false));
+        assert!(!pixels(2, 0, 0.8, false)
+            .iter()
+            .any(|(_, _, rgb)| *rgb == [255, 247, 192]));
     }
 }

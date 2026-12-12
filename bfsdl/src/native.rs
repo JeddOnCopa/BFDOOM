@@ -122,14 +122,59 @@ pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hi
 
 #[derive(Clone, Copy)]
 struct Sprite {
+    pose: EnemyPose,
     depth: f64,
     side: f64,
     material: u8,
     phase: u8,
 }
 
+#[derive(Clone, Copy, Default)]
+struct EnemyPose {
+    stride: f64,
+    brace: f64,
+    recoil: f64,
+}
+
+impl EnemyPose {
+    fn from_actor(actor: Actor) -> Self {
+        let remaining = f64::from(actor.timer.min(10));
+        match actor.phase {
+            1 if actor.timer != 0 => Self {
+                stride: ((10.0 - remaining) * std::f64::consts::TAU / 10.0).sin() * 0.065,
+                ..Self::default()
+            },
+            2 => Self {
+                brace: remaining / 10.0,
+                ..Self::default()
+            },
+            3 => Self {
+                recoil: remaining / 10.0,
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+
+    fn visible(self, u: f64, v: f64) -> bool {
+        if v < 0.26 {
+            let edge = self.recoil * 0.025;
+            (0.27 + edge..0.73 - edge).contains(&u)
+        } else if v < 0.68 {
+            let shoulder = if v < 0.50 { self.brace * 0.03 } else { 0.0 };
+            (0.08 - shoulder..0.92 + shoulder).contains(&u)
+        } else {
+            let stagger = self.stride * (v - 0.68) / 0.32;
+            let left = (0.15 + stagger..0.42 + stagger).contains(&u);
+            let right = (0.58 - stagger..0.85 - stagger).contains(&u);
+            left || right
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Renderer {
+    viewmodel_time: Duration,
     depths: Vec<f64>,
     hits: Vec<Option<Hit>>,
     sprites: Vec<Sprite>,
@@ -416,6 +461,10 @@ fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
 }
 
 impl Renderer {
+    pub fn viewmodel_time(&self) -> Duration {
+        self.viewmodel_time
+    }
+
     pub fn draw(
         &mut self,
         world: &World<'_>,
@@ -532,12 +581,13 @@ impl Renderer {
         }
         self.sprites.clear();
         let sprites = &mut self.sprites;
-        let mut register = |x, y, material, phase| {
+        let mut register = |x, y, material, phase, pose| {
             let (dx, dy) = (x - origin.0, y - origin.1);
             let depth = dx * fx + dy * fy;
             if depth >= NEAR {
                 let side = dy * fx - dx * fy;
                 sprites.push(Sprite {
+                    pose,
                     depth,
                     side,
                     material,
@@ -552,6 +602,11 @@ impl Renderer {
                     y,
                     actor.kind,
                     if actor.timer == 0 { 0 } else { actor.phase },
+                    if world.precise_vertical {
+                        EnemyPose::from_actor(actor)
+                    } else {
+                        EnemyPose::default()
+                    },
                 );
             }
         }
@@ -560,7 +615,13 @@ impl Renderer {
             for x in 0..map_w {
                 let tile = world.tile(x as i32, y as i32);
                 if b"ACGHK".contains(&tile) {
-                    register(x as f64 + 0.5, y as f64 + 0.5, tile, 0);
+                    register(
+                        x as f64 + 0.5,
+                        y as f64 + 0.5,
+                        tile,
+                        0,
+                        EnemyPose::default(),
+                    );
                 }
             }
         }
@@ -577,11 +638,13 @@ impl Renderer {
                 }
             }
         }
+        let viewmodel_started = Instant::now();
         if let Some(pose) = kinetic_weapon {
             kinetic_viewmodel(world, width, view, rgb, pose, options.effects);
         } else {
             weapon(world, width, view, rgb, options.effects);
         }
+        self.viewmodel_time = viewmodel_started.elapsed();
         self.map.clear();
         let (px, py) = (usize::from(world.x / 16), usize::from(world.y / 16));
         let arrow = b">v<^"[usize::from(world.yaw.wrapping_add(32) / 64)];
@@ -683,12 +746,7 @@ impl Renderer {
                 let v = ((y as f64 + 0.5 - top) / (height * scale)).clamp(0.0, 0.999);
                 let visible = match sprite.material {
                     b'Z' | b'E' | b'S' | b'T' if sprite.phase == 4 => v > 0.80,
-                    b'Z' | b'E' | b'S' | b'T' => {
-                        (v < 0.26 && (0.27..0.73).contains(&u))
-                            || ((0.26..0.68).contains(&v) && (0.08..0.92).contains(&u))
-                            || (v >= 0.68
-                                && ((0.15..0.42).contains(&u) || (0.58..0.85).contains(&u)))
-                    }
+                    b'Z' | b'E' | b'S' | b'T' => sprite.pose.visible(u, v),
                     b'K' => {
                         ((u - 0.33).abs() + (v - 0.40).abs() < 0.30)
                             || ((0.38..0.90).contains(&u) && (0.38..0.58).contains(&v))
@@ -709,6 +767,9 @@ impl Renderer {
                         && ((0.32..0.43).contains(&u) || (0.57..0.68).contains(&u))
                     {
                         color = [242, 116, 73];
+                    }
+                    if effects && sprite.pose.recoil > 0.0 {
+                        color[0] = color[0].saturating_add((sprite.pose.recoil * 44.0) as u8);
                     }
                     put(rgb, width, x, y, shade(color, sprite.depth));
                 }
@@ -770,7 +831,20 @@ fn kinetic_viewmodel(
     } else {
         -0.78 * sprint
     };
-    let (sin, cos) = (tilt + sway_x * 0.018 + ring * 0.02).sin_cos();
+    let posture = if world.precise_vertical {
+        let eye = world.spatial_eye() - world.vertical_position;
+        let crouch = (1.0 - f64::from(eye) / 192.0).clamp(0.0, 1.0);
+        let airborne = f64::from(world.vertical_velocity) / 24.0;
+        let drop = if effects {
+            airborne.clamp(-1.0, 1.0) * 2.0
+        } else {
+            0.0
+        };
+        (crouch * 4.0 - drop, airborne.clamp(-1.0, 1.0) * 0.05)
+    } else {
+        (0.0, 0.0)
+    };
+    let (sin, cos) = (tilt + sway_x * 0.018 + ring * 0.02 + posture.1).sin_cos();
     let swing = if slot == 2 {
         f64::from(world.swing) / 12.0
     } else {
@@ -792,7 +866,7 @@ fn kinetic_viewmodel(
         13.0 * transition(world.hud[5], reload_ticks) + 10.0 * transition(world.switching, 15.0);
     let bottom = view as f64
         - f64::from(scale)
-            * (lift + sprint * 3.0 + shot * 4.0 - bob - sway_y + ads * 4.0 - lower
+            * (lift + sprint * 3.0 + shot * 4.0 - bob - sway_y + ads * 4.0 - lower - posture.0
                 + if slot == 3 && effects {
                     rifle_recoil * 5.0
                 } else {
@@ -815,12 +889,15 @@ fn kinetic_viewmodel(
             }
         }
     };
-    if world.precise_vertical && slot == 0 {
-        crate::viewmodel::pistol(
-            crate::viewmodel::PistolPose {
-                one_arm: sliding || sprint > 0.6,
+    if world.precise_vertical {
+        crate::viewmodel::draw_weapon(
+            crate::viewmodel::Pose {
+                slot,
+                support: if sliding { 0.0 } else { 1.0 - sprint },
                 reload_ticks: world.hud[5],
+                reserve: world.hud[10],
                 flash: shot,
+                swing: world.swing,
                 tick: world.tick,
             },
             &mut pixel,
@@ -1022,6 +1099,7 @@ mod tests {
         };
         let mut pixels = vec![0; 320 * 200 * 3];
         let enemy = Sprite {
+            pose: EnemyPose::default(),
             depth: 3.0,
             side: 0.0,
             material: b'E',
@@ -1185,5 +1263,28 @@ mod weapon_motion_tests {
         assert_eq!(weapon_vibration(0, 1.0, 1.0), 2.0);
         assert_eq!(weapon_vibration(1, 1.0, 1.0), -2.0);
         assert_eq!(weapon_vibration(1, 0.0, 1.0), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod enemy_pose_tests {
+    use super::*;
+
+    #[test]
+    fn movement_uses_simulation_timer_and_stays_in_bounds() {
+        let actor = Actor {
+            phase: 1,
+            timer: 8,
+            ..Actor::default()
+        };
+        let pose = EnemyPose::from_actor(actor);
+        let opposite = EnemyPose::from_actor(Actor { timer: 3, ..actor });
+        assert!(pose.stride > 0.0 && opposite.stride < 0.0);
+        assert!(!pose.visible(0.0, 0.95));
+        assert!(!pose.visible(0.99, 0.95));
+        assert_eq!(
+            EnemyPose::from_actor(Actor { timer: 0, ..actor }).stride,
+            0.0
+        );
     }
 }
