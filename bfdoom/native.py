@@ -48,9 +48,29 @@ class NativeCampaign(VisualCampaign):
         return header + b"".join(cell.to_bytes(2, "little") for cell in (*addresses, *actors))
 
 
-def generate_native(scenario="lab"):
+class KineticCampaign(NativeCampaign):
+    def motion_delta(self, vector, remainder, divisor=8):
+        bf = self.bf
+        # Scale the signed heading component before adding the existing
+        # remainder so stance changes preserve the same fixed-point units.
+        with bf.nonzero(self.crouching):
+            with bf.scratch(4) as magnitude:
+                negative, half, discarded = range(magnitude + 1, magnitude + 4)
+                self.math.signed_byte(vector, magnitude, negative)
+                self.math.split(magnitude, 2, half, discarded)
+                bf.clear(vector)
+                with bf.zero(negative):
+                    bf.copy(half, vector)
+                with bf.nonzero(negative):
+                    with bf.loop(half):
+                        bf.add(half, -1)
+                        bf.add(vector, -1)
+        super().motion_delta(vector, remainder, divisor)
+
+
+def generate_native(scenario="lab", *, kinetic=False):
     levels = (LAB,) if scenario == "lab" else (GAME_FEEL_LAB,) if scenario == "game-feel" else SCENARIOS[scenario]
-    game = NativeCampaign(levels)
+    game = (KineticCampaign if kinetic else NativeCampaign)(levels)
     game.bf.literal(game.descriptor())
     game.packet_loop()
     return game.bf.source()

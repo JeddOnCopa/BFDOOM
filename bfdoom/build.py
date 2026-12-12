@@ -62,7 +62,7 @@ def main():
     directory = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Generate a Brainfuck program.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", "beyond-256", "visual-evolution", "perspective-scale", "native-evolution", *MAPS))
+    source.add_argument("--map", choices=("campaign", "cardinal", "angular-optimized", "angular-demo", "engine-demo", "realtime", "glyph", "immersion", "expansion", "combat-momentum", "beyond-256", "visual-evolution", "perspective-scale", "native-evolution", "kinetic-evolution", *MAPS))
     source.add_argument("--config", type=Path, help="assemble a campaign from a JSON file")
     parser.add_argument("--fov", type=int, help="horizontal degrees for the angular renderer")
     profiled = ("glyph", "immersion", "expansion", "combat-momentum", "beyond-256")
@@ -76,13 +76,13 @@ def main():
         parser.error("--profile requires a renderer with configurable dimensions")
     if args.world_size and args.map != "beyond-256":
         parser.error("--world-size requires --map beyond-256")
-    if (args.visual_mode or args.scenario) and args.map not in ("visual-evolution", "perspective-scale", "native-evolution"):
+    if (args.visual_mode or args.scenario) and args.map not in ("visual-evolution", "perspective-scale", "native-evolution", "kinetic-evolution"):
         parser.error("--visual-mode and --scenario require a visual renderer")
-    if args.scenario == "lab" and args.map not in ("perspective-scale", "native-evolution"):
-        parser.error("lab is supported by Perspective & Scale and Native Evolution")
-    if args.scenario == "game-feel" and args.map != "native-evolution":
-        parser.error("game-feel requires --map native-evolution")
-    if args.map == "native-evolution" and (args.fov is not None or args.visual_mode):
+    if args.scenario == "lab" and args.map not in ("perspective-scale", "native-evolution", "kinetic-evolution"):
+        parser.error("lab requires Perspective & Scale, Native Evolution or Kinetic Evolution")
+    if args.scenario == "game-feel" and args.map not in ("native-evolution", "kinetic-evolution"):
+        parser.error("game-feel requires Native Evolution or Kinetic Evolution")
+    if args.map in ("native-evolution", "kinetic-evolution") and (args.fov is not None or args.visual_mode):
         parser.error("Native FOV and mode are selected by the frontend")
     profile = args.profile or ("medium" if args.map in profiled[1:] else "legacy")
     try:
@@ -91,11 +91,11 @@ def main():
             from .config import read_config
 
             levels = read_config(args.config)
-        if args.map == "native-evolution":
+        if args.map in ("native-evolution", "kinetic-evolution"):
             from .native import generate_native
 
             scenario = args.scenario or "lab"
-            artifact = generate_native(scenario)
+            artifact = generate_native(scenario, kinetic=args.map == "kinetic-evolution")
         elif args.map == "perspective-scale":
             from .perspective import DEFAULT_FOV, generate_perspective
 
@@ -117,8 +117,8 @@ def main():
         parser.error(str(error))
     output = args.output
     if output is None:
-        if args.map == "native-evolution":
-            output = directory / "build" / f"native-evolution-{scenario}.bf"
+        if args.map in ("native-evolution", "kinetic-evolution"):
+            output = directory / "build" / f"{args.map}-{scenario}.bf"
             output.parent.mkdir(exist_ok=True)
         elif args.map == "perspective-scale":
             label = "lab" if scenario == "lab" and mode == "hybrid" else mode
