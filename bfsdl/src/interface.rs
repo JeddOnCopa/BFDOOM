@@ -48,6 +48,103 @@ pub enum Screen {
     Credits,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Setting {
+    Resolution,
+    FrameLimit,
+    Effects,
+    Pistol,
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Preferences {
+    resolution: usize,
+    frame_limit: usize,
+    pub reduced_effects: bool,
+    pub layered_viewmodel: bool,
+}
+
+impl Preferences {
+    const SIZES: [(usize, usize); 3] = [(320, 200), (640, 360), (960, 540)];
+    const FPS: [u64; 3] = [60, 30, 120];
+
+    pub fn size(self) -> (usize, usize) {
+        Self::SIZES[self.resolution]
+    }
+
+    pub fn fps(self) -> u64 {
+        Self::FPS[self.frame_limit]
+    }
+
+    fn cycle(&mut self, setting: Setting) {
+        match setting {
+            Setting::Resolution => self.resolution = (self.resolution + 1) % Self::SIZES.len(),
+            Setting::FrameLimit => self.frame_limit = (self.frame_limit + 1) % Self::FPS.len(),
+            Setting::Effects => self.reduced_effects = !self.reduced_effects,
+            Setting::Pistol => self.layered_viewmodel = !self.layered_viewmodel,
+            Setting::Reset => *self = Self::default(),
+        }
+    }
+
+    pub fn encode(self) -> String {
+        format!(
+            "1 {} {} {} {}\n",
+            self.resolution,
+            self.frame_limit,
+            u8::from(self.reduced_effects),
+            u8::from(self.layered_viewmodel)
+        )
+    }
+
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut fields = text.split_ascii_whitespace();
+        if fields.next()? != "1" {
+            return None;
+        }
+        let resolution = fields.next()?.parse().ok()?;
+        let frame_limit = fields.next()?.parse().ok()?;
+        let boolean = |field| match field {
+            "0" => Some(false),
+            "1" => Some(true),
+            _ => None,
+        };
+        let reduced_effects = boolean(fields.next()?)?;
+        let layered_viewmodel = boolean(fields.next()?)?;
+        if resolution >= Self::SIZES.len()
+            || frame_limit >= Self::FPS.len()
+            || fields.next().is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            resolution,
+            frame_limit,
+            reduced_effects,
+            layered_viewmodel,
+        })
+    }
+
+    /// Write a new file completely before replacing the previous preferences.
+    pub fn save(self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::{fs, io::Write};
+        let staged = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        let result = file
+            .write_all(self.encode().as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let result = result.and_then(|()| fs::rename(&staged, path));
+        if result.is_err() {
+            let _ = fs::remove_file(staged);
+        }
+        result
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Play,
@@ -62,6 +159,7 @@ pub enum Action {
     Back,
     Settings,
     Credits,
+    Change(Setting),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,7 +249,15 @@ pub fn entries(screen: Screen) -> &'static [(&'static str, Action)] {
             ("Restart", A::Depart(D::Restart)),
             ("Exit", A::Depart(D::Exit)),
         ],
-        S::Settings(_) | S::Credits | S::LoadError(_) => &[("Back", A::Back)],
+        S::Settings(_) => &[
+            ("Resolution", A::Change(Setting::Resolution)),
+            ("FPS limit", A::Change(Setting::FrameLimit)),
+            ("Effects", A::Change(Setting::Effects)),
+            ("Pistol viewmodel", A::Change(Setting::Pistol)),
+            ("Restore defaults", A::Change(Setting::Reset)),
+            ("Back", A::Back),
+        ],
+        S::Credits | S::LoadError(_) => &[("Back", A::Back)],
         S::Playing(_) | S::Loading(_) => &[],
     }
 }
@@ -160,6 +266,7 @@ pub fn entries(screen: Screen) -> &'static [(&'static str, Action)] {
 pub struct Navigation {
     screen: Screen,
     selected: usize,
+    pub preferences: Preferences,
 }
 
 impl Navigation {
@@ -193,6 +300,10 @@ impl Navigation {
     }
 
     pub fn dispatch(&mut self, action: Action) -> Effect {
+        if let (Screen::Settings(_), Action::Change(setting)) = (self.screen, action) {
+            self.preferences.cycle(setting);
+            return Effect::None;
+        }
         let previous = self.screen;
         let effect = self.screen.apply(action);
         if self.screen != previous {
@@ -202,9 +313,212 @@ impl Navigation {
     }
 }
 
+/// Fixed character grid fitted by the same renderer used for hit testing.
+pub const MENU_WIDTH: usize = 46;
+pub const FIRST_OPTION: usize = 7;
+pub fn menu_rows(
+    nav: &Navigation,
+    message: &str,
+    pressed: Option<usize>,
+) -> Vec<Vec<crate::frame::Cell>> {
+    use crate::frame::Cell;
+    let title = match nav.screen() {
+        Screen::Main => "MAIN MENU",
+        Screen::Scenarios => "SELECT SCENARIO",
+        Screen::Paused(_) => "PAUSED",
+        Screen::Confirm(_, _) => "DISCARD THIS SESSION?",
+        Screen::Ended(_, true) => "VICTORY",
+        Screen::Ended(_, false) => "DEFEAT",
+        Screen::Loading(_) => "LOADING",
+        Screen::LoadError(_) => "SCENARIO COULD NOT START",
+        Screen::Settings(_) => "SETTINGS",
+        Screen::Credits => "CREDITS",
+        Screen::Playing(_) => "",
+    };
+    let mut rows = vec![vec![Cell { byte: b' ', ink: 7 }; MENU_WIDTH]; 16];
+    let mut line = |y: usize, text: &str, ink| {
+        for (cell, byte) in rows[y].iter_mut().skip(2).zip(text.bytes()) {
+            *cell = Cell {
+                byte: if byte.is_ascii_graphic() { byte } else { b' ' },
+                ink,
+            };
+        }
+    };
+    line(1, "ARITHMETIC WARFARE", 14);
+    line(2, "Eight Instructions Studios", 7);
+    line(4, title, 15);
+    for (index, (label, action)) in entries(nav.screen()).iter().enumerate() {
+        let preferences = nav.preferences;
+        let detail = match action {
+            Action::Change(Setting::Resolution) => {
+                let (w, h) = preferences.size();
+                format!("  {w}x{h}{}", if w == 960 { " experimental" } else { "" })
+            }
+            Action::Change(Setting::FrameLimit) => format!(
+                "  {}{}",
+                preferences.fps(),
+                if preferences.fps() == 120 {
+                    " experimental"
+                } else {
+                    ""
+                }
+            ),
+            Action::Change(Setting::Effects) => if preferences.reduced_effects {
+                "  Reduced"
+            } else {
+                "  Standard"
+            }
+            .into(),
+            Action::Change(Setting::Pistol) => if preferences.layered_viewmodel {
+                "  Layered"
+            } else {
+                "  3D experimental"
+            }
+            .into(),
+            _ => String::new(),
+        };
+        let selected = nav.selected() == Some(index);
+        let color = if pressed == Some(index) {
+            11
+        } else if selected {
+            14
+        } else {
+            7
+        };
+        line(
+            FIRST_OPTION + index,
+            &format!("{} {label}{detail}", if selected { ">" } else { " " }),
+            color,
+        );
+    }
+    if matches!(nav.screen(), Screen::Settings(Some(_))) {
+        line(13, "Changes apply to the next session.", 11);
+    }
+    if nav.screen() == Screen::Credits {
+        line(9, "Engineered differently. Naturally designed.", 14);
+    }
+    for (y, part) in message
+        .as_bytes()
+        .chunks(MENU_WIDTH - 2)
+        .take(2)
+        .enumerate()
+    {
+        line(13 + y, &String::from_utf8_lossy(part), 11);
+    }
+    rows
+}
+
+pub fn menu_hit(
+    rows: &[Vec<crate::frame::Cell>],
+    screen: Screen,
+    window: (u32, u32),
+    point: (f32, f32),
+) -> Option<usize> {
+    let fit = crate::frame::fit(rows, window)?;
+    let x = (point.0 - fit.left) / fit.scale;
+    let y = (point.1 - fit.top) / fit.scale;
+    if !(0.0..(MENU_WIDTH * 8) as f32).contains(&x) || y < 0.0 || !y.is_finite() {
+        return None;
+    }
+    let row = (y as usize / 9).checked_sub(FIRST_OPTION)?;
+    (row < entries(screen).len()).then_some(row)
+}
+
+impl Navigation {
+    pub fn hover(&mut self, row: usize) {
+        if row < entries(self.screen).len() {
+            self.selected = row;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preference_write_preserves_previous_data_if_staging_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "arithmetic-warfare-preferences-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("preferences.txt");
+        let original = Preferences::default();
+        original.save(&path).unwrap();
+        let mut changed = original;
+        changed.cycle(Setting::Pistol);
+        let staged = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&staged, "incomplete").unwrap();
+        assert!(changed.save(&path).is_err());
+        assert_eq!(
+            Preferences::decode(&std::fs::read_to_string(&path).unwrap()),
+            Some(original)
+        );
+        std::fs::remove_file(staged).unwrap();
+        changed.save(&path).unwrap();
+        assert_eq!(
+            Preferences::decode(&std::fs::read_to_string(&path).unwrap()),
+            Some(changed)
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn repeated_sessions_start_at_fresh_focus() {
+        let mut nav = Navigation::default();
+        for scenario in Scenario::ALL.into_iter().cycle().take(32) {
+            assert_eq!(nav.selected(), Some(0));
+            nav.activate();
+            nav.dispatch(Action::Select(scenario));
+            nav.dispatch(Action::Loaded);
+            nav.dispatch(Action::Pause);
+            nav.select_row(2);
+            assert_eq!(nav.select_row(1), Effect::Load(scenario));
+            nav.dispatch(Action::Loaded);
+            nav.dispatch(Action::End(true));
+            assert_eq!(nav.activate(), Effect::DropSession);
+            assert_eq!(nav.screen(), Screen::Main);
+        }
+    }
+
+    #[test]
+    fn settings_validate_and_round_trip() {
+        let mut nav = Navigation::default();
+        nav.dispatch(Action::Settings);
+        nav.dispatch(Action::Change(Setting::Resolution));
+        nav.dispatch(Action::Change(Setting::Effects));
+        assert_eq!(nav.preferences.size(), (640, 360));
+        assert!(nav.preferences.reduced_effects);
+        assert_eq!(
+            Preferences::decode(&nav.preferences.encode()),
+            Some(nav.preferences)
+        );
+        for invalid in ["", "2 0 0 0 0", "1 3 0 0 0", "1 0 0 4 0", "1 0 0 0 0 extra"] {
+            assert_eq!(Preferences::decode(invalid), None, "{invalid}");
+        }
+        nav.dispatch(Action::Change(Setting::Reset));
+        assert_eq!(nav.preferences, Preferences::default());
+    }
+
+    #[test]
+    fn hit_test_tracks_letterbox_and_hover_does_not_activate() {
+        let mut nav = Navigation::default();
+        let rows = menu_rows(&nav, "", None);
+        let fit = crate::frame::fit(&rows, (1000, 580)).unwrap();
+        let y = fit.top + (FIRST_OPTION + 1) as f32 * 9.0 * fit.scale + 1.0;
+        assert_eq!(
+            menu_hit(&rows, nav.screen(), (1000, 580), (fit.left - 1.0, y)),
+            None
+        );
+        let hit = menu_hit(&rows, nav.screen(), (1000, 580), (fit.left + 1.0, y));
+        assert_eq!(hit, Some(1));
+        nav.hover(hit.unwrap());
+        assert_eq!(nav.screen(), Screen::Main);
+        nav.activate();
+        assert_eq!(nav.screen(), Screen::Settings(None));
+    }
 
     #[test]
     fn keyboard_and_pointer_share_order_and_confirmation_defaults_to_cancel() {

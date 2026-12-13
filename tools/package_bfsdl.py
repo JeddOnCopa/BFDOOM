@@ -89,10 +89,12 @@ FIRST_LOOK_FILES = {
     "genesis-lab-650.bf": (16_170_773, "dd8c22893480a3e25d38b293b86a4e55a980c505e449f8cfe195e22d22d1129f"),
     "kinetic-spatial-continuous-campaign.bf": NIGHTFALL_FILES["kinetic-spatial-continuous-campaign.bf"],
 }
+OVERDRIVE_NAME = "ArithmeticWarfare-Genesis-Overdrive-Preview-Windows-x64"
 FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False):
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False):
+    first_look = first_look or overdrive
     name, signature, extension = TARGETS[target]
     if genesis or first_look:
         if target != "x86_64-pc-windows-msvc":
@@ -126,7 +128,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     version = "0.10.4-Nightfall" if nightfall else "0.10.3" if native else "0.10.1" if visual else VERSION
     release = f"ArithmeticWarfare-v0.10.5-{target}" if genesis else f"BFEngine-v{version}-{target}"
     if first_look:
-        release = FIRST_LOOK_NAME
+        release = OVERDRIVE_NAME if overdrive else FIRST_LOOK_NAME
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
@@ -137,7 +139,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     if genesis:
         instructions = "arithmetic-warfare-run.md"
     if first_look:
-        instructions = "genesis-first-look-run.md"
+        instructions = "genesis-overdrive-ii-run.md" if overdrive else "genesis-first-look-run.md"
         shutil.copyfile(ROOT / "docs" / "genesis-bindings.example.txt", stage / "bindings.example.txt")
     shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     if multiple:
@@ -181,13 +183,14 @@ def main():
     mode.add_argument("--nightfall", action="store_true")
     mode.add_argument("--genesis", action="store_true")
     mode.add_argument("--first-look", action="store_true")
+    mode.add_argument("--overdrive", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look))
+                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look, args.overdrive))
 
 
 if __name__ == "__main__":

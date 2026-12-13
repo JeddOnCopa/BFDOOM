@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use bfsdl::bindings::Bindings;
+use bfsdl::interface::{self, Action, Effect, Navigation};
 use bfsdl::pacing::{FramePacer, NativeFps};
 use bfsdl::{bridge, controls::Controls, frame, hybrid, native, spatial_protocol};
 use bfvm::{
@@ -340,7 +341,103 @@ impl Samples {
     }
 }
 
-fn run(args: Args) -> Result<()> {
+fn menu(
+    display: &mut Display,
+    events: &mut sdl3::EventPump,
+    nav: &mut Navigation,
+    message: &str,
+) -> Result<Effect> {
+    display.capture(false);
+    let mut pressed = None;
+    let mut dirty = true;
+    loop {
+        let rows = interface::menu_rows(nav, message, pressed);
+        if dirty {
+            display.draw(&rows)?;
+        }
+        dirty = false;
+        let window = display.canvas.window().size();
+        for event in events.poll_iter().take(256) {
+            let effect = match event {
+                Event::Quit { .. }
+                | Event::Window {
+                    win_event: WindowEvent::CloseRequested,
+                    ..
+                } => {
+                    return Ok(Effect::Exit);
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } => {
+                    pressed = None;
+                    Effect::None
+                }
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat: false,
+                    ..
+                } => {
+                    pressed = None;
+                    match key {
+                        Keycode::Up => {
+                            nav.move_focus(-1);
+                            Effect::None
+                        }
+                        Keycode::Down => {
+                            nav.move_focus(1);
+                            Effect::None
+                        }
+                        Keycode::Return | Keycode::Space => nav.activate(),
+                        Keycode::Escape if nav.screen() == interface::Screen::Main => {
+                            return Ok(Effect::Exit)
+                        }
+                        Keycode::Escape => nav.dispatch(Action::Back),
+                        _ => Effect::None,
+                    }
+                }
+                Event::MouseMotion { x, y, .. } => {
+                    if let Some(row) = interface::menu_hit(&rows, nav.screen(), window, (x, y)) {
+                        nav.hover(row);
+                    }
+                    Effect::None
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    pressed = interface::menu_hit(&rows, nav.screen(), window, (x, y));
+                    Effect::None
+                }
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let row = interface::menu_hit(&rows, nav.screen(), window, (x, y));
+                    match pressed
+                        .take()
+                        .filter(|&pressed_row| row == Some(pressed_row))
+                    {
+                        Some(row) => nav.select_row(row),
+                        None => Effect::None,
+                    }
+                }
+                _ => Effect::None,
+            };
+            if effect != Effect::None {
+                return Ok(effect);
+            }
+            dirty = true;
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+}
+
+fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let source = args
         .source
         .as_ref()
@@ -485,7 +582,34 @@ fn run(args: Args) -> Result<()> {
         Samples::default(),
         Samples::default(),
     );
+    let mut outcome = Effect::Exit;
+    let mut menu_requested = false;
+    if let Some(nav) = nav.as_deref_mut() {
+        nav.dispatch(Action::Loaded);
+    }
     'session: loop {
+        if menu_requested {
+            let model = nav.as_deref_mut().expect("interactive session");
+            match menu(&mut display, &mut events, model, "")? {
+                Effect::ResumeInput => {
+                    input.focus(display.canvas.window().has_input_focus(), &mut packets);
+                    if input.paused {
+                        input.pause(&mut packets);
+                    }
+                    bindings.reset();
+                    weapon_motion = native::WeaponMotion::default();
+                    last = Instant::now();
+                    pacer = FramePacer::new(last, target_fps);
+                    last_presented = None;
+                    display.capture(!args.mouse_off && input.focused);
+                }
+                result => {
+                    outcome = result;
+                    break;
+                }
+            }
+            menu_requested = false;
+        }
         let now = Instant::now();
         if args
             .seconds
@@ -540,7 +664,13 @@ fn run(args: Args) -> Result<()> {
                 Event::Window {
                     win_event: WindowEvent::FocusLost,
                     ..
-                } => input.focus(false, &mut packets),
+                } => {
+                    if nav.is_some() && !input.paused {
+                        packets.clear();
+                        packets.extend([137, 0]);
+                    }
+                    input.focus(false, &mut packets);
+                }
                 Event::Window {
                     win_event:
                         WindowEvent::Resized(_, _)
@@ -554,7 +684,21 @@ fn run(args: Args) -> Result<()> {
                     keycode: Some(Keycode::Escape),
                     repeat: false,
                     ..
-                } if input.focused => input.pause(&mut packets),
+                } if input.focused && !finished => {
+                    if let Some(model) = nav.as_deref_mut() {
+                        if !input.paused {
+                            packets.clear();
+                            packets.extend([137, 0]);
+                            input.pause(&mut packets);
+                        }
+                        bindings.reset();
+                        display.capture(false);
+                        model.dispatch(Action::Pause);
+                        menu_requested = true;
+                        break;
+                    }
+                    input.pause(&mut packets);
+                }
                 Event::KeyDown {
                     keycode: Some(key),
                     repeat: false,
@@ -622,13 +766,25 @@ fn run(args: Args) -> Result<()> {
                 _ => {}
             }
             if paused != input.paused || focused != input.focused {
+                if !finished && input.paused {
+                    if let Some(model) = nav.as_deref_mut() {
+                        model.dispatch(Action::Pause);
+                        menu_requested = true;
+                    }
+                }
                 bindings.reset();
                 weapon_motion = native::WeaponMotion::default();
                 display.capture(!finished && !args.mouse_off && input.focused && !input.paused);
             }
+            if menu_requested {
+                break;
+            }
             if packets.len() != before {
                 latency_start.get_or_insert_with(Instant::now);
             }
+        }
+        if menu_requested {
+            continue;
         }
         if !finished {
             let due = clock.add(now.duration_since(last));
@@ -712,7 +868,12 @@ fn run(args: Args) -> Result<()> {
                     if finished {
                         finished_at = Some(Instant::now());
                         display.capture(false);
-                        display.draw(&frame::decode(&pipe.output))?;
+                        if let Some(model) = nav.as_deref_mut() {
+                            model.dispatch(Action::End(pipe.output.ends_with(b"VICTORY\n")));
+                            menu_requested = true;
+                        } else {
+                            display.draw(&frame::decode(&pipe.output))?;
+                        }
                     }
                 }
                 if finished {
@@ -886,12 +1047,123 @@ fn run(args: Args) -> Result<()> {
     if args.seconds.is_some() && frames == 0 {
         return Err("no frames presented".into());
     }
-    Ok(())
+    Ok(outcome)
+}
+
+fn preferences_path() -> Option<PathBuf> {
+    let root = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+    }?;
+    Some(root.join("ArithmeticWarfare").join("preferences.txt"))
+}
+
+fn save_preferences(path: Option<&std::path::Path>, preferences: interface::Preferences) {
+    let Some(path) = path else { return };
+    let result = fs::create_dir_all(path.parent().expect("preferences directory"))
+        .and_then(|()| preferences.save(path));
+    if let Err(error) = result {
+        eprintln!("Could not save game preferences: {error}");
+    }
+}
+
+fn launcher() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let assets = exe.parent().ok_or("Cannot locate the game installation")?;
+    let mut nav = Navigation::default();
+    let mut message = String::new();
+    let path = preferences_path();
+    if let Some(path) = &path {
+        match fs::read_to_string(path) {
+            Ok(text) => match interface::Preferences::decode(&text) {
+                Some(preferences) => nav.preferences = preferences,
+                None => message = "Invalid preferences. Using defaults.".into(),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("Could not read game preferences: {error}");
+                message = "Preferences unavailable. Using defaults.".into();
+            }
+        }
+    }
+    let mut pending = Effect::None;
+    loop {
+        let previous = nav.preferences;
+        let effect = match pending {
+            Effect::Load(_) => pending,
+            Effect::Exit => return Ok(()),
+            _ => {
+                let sdl = sdl3::init()?;
+                let video = sdl.video()?;
+                let window = video
+                    .window("Arithmetic Warfare", 1000, 580)
+                    .resizable()
+                    .position_centered()
+                    .build()?;
+                let mut events = sdl.event_pump()?;
+                let mut display = Display {
+                    canvas: create_renderer(window, None)?,
+                    mouse: sdl.mouse(),
+                    captured: false,
+                };
+                menu(&mut display, &mut events, &mut nav, &message)?
+            }
+        };
+        if previous != nav.preferences {
+            save_preferences(path.as_deref(), nav.preferences);
+        }
+        match effect {
+            Effect::Exit => return Ok(()),
+            Effect::Load(scenario) => {
+                let source = assets.join(scenario.filename());
+                let bindings = assets.join("bindings.example.txt");
+                let args = Args {
+                    source: Some(source),
+                    bindings: bindings.is_file().then_some(bindings),
+                    native: true,
+                    size: Some(nav.preferences.size()),
+                    fps: Some(NativeFps::parse(Some(&nav.preferences.fps().to_string()))?),
+                    reduced_effects: nav.preferences.reduced_effects,
+                    layered_viewmodel: nav.preferences.layered_viewmodel,
+                    ..Args::default()
+                };
+                let previous = nav.preferences;
+                let result = run(args, Some(&mut nav));
+                if previous != nav.preferences {
+                    save_preferences(path.as_deref(), nav.preferences);
+                }
+                match result {
+                    Ok(effect) => {
+                        pending = effect;
+                        message.clear();
+                    }
+                    Err(error) => {
+                        eprintln!("Cannot start or continue {}: {error}", scenario.filename());
+                        let preferences = nav.preferences;
+                        nav = Navigation::default();
+                        nav.preferences = preferences;
+                        nav.dispatch(Action::Play);
+                        nav.dispatch(Action::Select(scenario));
+                        nav.dispatch(Action::LoadFailed);
+                        pending = Effect::None;
+                        message = format!("Check the installation: {}", scenario.filename());
+                    }
+                }
+            }
+            _ => pending = Effect::None,
+        }
+    }
 }
 
 pub(crate) fn main() -> Result<()> {
+    if std::env::args_os().len() == 1 {
+        return launcher();
+    }
     if let Some(args) = options()? {
-        run(args)?;
+        run(args, None)?;
     }
     Ok(())
 }
@@ -901,6 +1173,30 @@ mod tests {
     use super::*;
     use bfvm::io::Stream;
     use std::io::Cursor;
+
+    #[test]
+    #[ignore = "requires a graphical SDL driver or SDL dummy"]
+    fn launcher_menu_presents_with_sdl() {
+        let sdl = sdl3::init().unwrap();
+        let video = sdl.video().unwrap();
+        let window = video
+            .window("Arithmetic Warfare", 640, 360)
+            .build()
+            .unwrap();
+        let mut display = Display {
+            canvas: create_renderer(window, None).unwrap(),
+            mouse: sdl.mouse(),
+            captured: false,
+        };
+        let mut nav = Navigation::default();
+        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        nav.dispatch(Action::Play);
+        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        nav.dispatch(Action::Select(interface::Scenario::Genesis550));
+        nav.dispatch(Action::Loaded);
+        nav.dispatch(Action::Pause);
+        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+    }
 
     #[test]
     fn visual_campaign_native_replays() {
