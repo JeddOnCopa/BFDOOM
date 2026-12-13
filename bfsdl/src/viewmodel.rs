@@ -686,19 +686,65 @@ pub mod volume {
         }
     }
 
+    struct ReloadPose {
+        lift: f32,
+        roll: f32,
+        prop: Option<BoxPart>,
+    }
+
+    fn reload_pose(weapon: Weapon, remaining: u8) -> ReloadPose {
+        let (duration, lift, roll) = match weapon {
+            Weapon::Pistol => (45, 0.14, 0.28),
+            Weapon::Shotgun => (60, 0.27, -0.16),
+            Weapon::Rifle => (54, 0.21, 0.34),
+            Weapon::Knife => (1, 0.0, 0.0),
+        };
+        let progress = f32::from(duration - remaining.min(duration)) / f32::from(duration);
+        let envelope = (std::f32::consts::PI * progress).sin().max(0.0);
+        let prop = if (0.16..0.82).contains(&progress) && weapon != Weapon::Knife {
+            let t = ((progress - 0.16) / 0.66).clamp(0.0, 1.0);
+            Some(match weapon {
+                Weapon::Shotgun => tapered(
+                    [-0.21 + 0.11 * t, 0.36 - 0.16 * t, 2.07],
+                    [0.036, 0.036, 0.084],
+                    [155, 86, 54],
+                    0.84,
+                ),
+                Weapon::Rifle => tapered(
+                    [-0.22 + 0.14 * t, 0.54 - 0.25 * t, 1.85],
+                    [0.070, 0.119, 0.094],
+                    POLYMER,
+                    0.78,
+                ),
+                _ => part(
+                    [-0.18 + 0.12 * t, 0.48 - 0.18 * t, 1.34],
+                    [0.057, 0.113, 0.064],
+                    DARK_STEEL,
+                ),
+            })
+        } else {
+            None
+        };
+        ReloadPose {
+            lift: envelope * lift,
+            roll: envelope * roll,
+            prop,
+        }
+    }
+
     fn root(pose: &Pose) -> Transform {
         let knife = pose.weapon == Weapon::Knife;
         let hip = if knife { 1.0 } else { 1.0 - pose.ads };
         let attack = if knife { pose.swing } else { 0.0 };
         let guard = if knife && pose.guard { 1.0 } else { 0.0 };
-        let reload = (std::f32::consts::PI * f32::from(pose.reload) / 45.0).sin();
+        let reload = reload_pose(pose.weapon, pose.reload);
         let switching = (std::f32::consts::PI * f32::from(pose.switching) / 15.0).sin();
         Transform {
             shift: [
                 hip * (0.36 + 0.19 * pose.sprint + pose.motion[0]) + pose.shake
                     - attack * 0.42
                     - guard * 0.17,
-                hip * (0.16 + pose.motion[1]) + 0.21 * reload + 0.27 * switching
+                hip * (0.16 + pose.motion[1]) + reload.lift + 0.27 * switching
                     - pose.recoil * 0.04
                     - attack * 0.24
                     - guard * 0.16,
@@ -709,7 +755,7 @@ pub mod volume {
                 0.35
             } else {
                 -0.42 * pose.sprint
-            } + reload * 0.20
+            } + reload.roll
                 + attack * 0.40
                 - guard * 0.33,
         }
@@ -899,6 +945,7 @@ pub mod volume {
         };
         let transform = root(&pose);
         let model = pose.weapon.profile();
+        let reload = reload_pose(pose.weapon, pose.reload);
         let light = pose.recoil * 48.0;
         for (index, mut hand) in HANDS.into_iter().enumerate() {
             if index >= 2 && (pose.sprint > 0.65 || pose.sliding || model.muzzle.is_none()) {
@@ -908,40 +955,42 @@ pub mod volume {
                 for (center, offset) in hand.center.iter_mut().zip(model.support) {
                     *center += offset;
                 }
-                if pose.reload != 0 {
-                    hand.center[1] += 0.10;
+                if let Some(prop) = reload.prop {
+                    let grip = if index == 2 {
+                        [-0.04, 0.07, -0.06]
+                    } else {
+                        [-0.13, 0.20, -0.31]
+                    };
+                    for ((center, position), offset) in
+                        hand.center.iter_mut().zip(prop.center).zip(grip)
+                    {
+                        *center = position + offset;
+                    }
                 }
             }
             raster.mesh(hand, transform, light * 0.55);
+            if index % 2 == 0 {
+                let [x, y, z] = hand.center;
+                let cuff = tapered(
+                    [x, y + 0.075, z - 0.11],
+                    [0.082, 0.075, 0.094],
+                    [31, 56, 57],
+                    0.83,
+                );
+                raster.mesh(cuff, transform, light * 0.45);
+            }
         }
         for (index, mut gun) in model.mesh.iter().copied().enumerate() {
+            if pose.weapon == Weapon::Rifle && index == 5 && reload.prop.is_some() {
+                continue;
+            }
             if index == model.cycle {
                 gun.center[2] -= pose.recoil * 0.10;
             }
             raster.mesh(gun, transform, light);
         }
-        if (7..=36).contains(&pose.reload) && model.muzzle.is_some() {
-            let phase = f32::from(36 - pose.reload) / 29.0;
-            let magazine = match pose.weapon {
-                Weapon::Shotgun => tapered(
-                    [0.19 - phase * 0.13, 0.47 - phase * 0.17, 1.85],
-                    [0.036, 0.036, 0.084],
-                    [155, 86, 54],
-                    0.84,
-                ),
-                Weapon::Rifle => tapered(
-                    [0.23 - phase * 0.16, 0.50 - phase * 0.22, 1.88],
-                    [0.070, 0.119, 0.094],
-                    POLYMER,
-                    0.78,
-                ),
-                _ => part(
-                    [0.24 - phase * 0.18, 0.49 - phase * 0.20, 1.34],
-                    [0.057, 0.113, 0.064],
-                    DARK_STEEL,
-                ),
-            };
-            raster.mesh(magazine, transform, 0.0);
+        if let Some(prop) = reload.prop {
+            raster.mesh(prop, transform, 0.0);
         }
         if let Some(z) = model.muzzle.filter(|_| pose.recoil > 0.50) {
             let spread = if pose.weapon == Weapon::Shotgun {
@@ -957,6 +1006,27 @@ pub mod volume {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn reload_curves_follow_the_authoritative_weapon_timers() {
+            let mut rolls = Vec::new();
+            for (weapon, duration) in [
+                (Weapon::Pistol, 45),
+                (Weapon::Shotgun, 60),
+                (Weapon::Rifle, 54),
+            ] {
+                for timer in [0, duration] {
+                    let state = reload_pose(weapon, timer);
+                    assert_eq!(state.lift, 0.0);
+                    assert!(state.prop.is_none());
+                }
+                let middle = reload_pose(weapon, duration / 2);
+                assert!(middle.prop.is_some());
+                assert!(!rolls.contains(&middle.roll));
+                rolls.push(middle.roll);
+            }
+            assert!(reload_pose(Weapon::Knife, 20).prop.is_none());
+        }
 
         fn pose(weapon: Weapon) -> Pose {
             Pose {

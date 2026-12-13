@@ -92,6 +92,101 @@ pub fn is_host_request(bytes: &[u8]) -> bool {
     )
 }
 
+#[derive(Clone, Copy)]
+struct SpreadProfile {
+    rest: u8,
+    impulse: u8,
+    recovery: u8,
+}
+
+const SPREAD: [SpreadProfile; 4] = [
+    SpreadProfile {
+        rest: 5,
+        impulse: 8,
+        recovery: 2,
+    },
+    SpreadProfile {
+        rest: 26,
+        impulse: 12,
+        recovery: 3,
+    },
+    SpreadProfile {
+        rest: 0,
+        impulse: 0,
+        recovery: 1,
+    },
+    SpreadProfile {
+        rest: 4,
+        impulse: 9,
+        recovery: 1,
+    },
+];
+
+#[derive(Default)]
+struct Precision {
+    last: Option<(u8, u16, u16, u16)>,
+    motion: u8,
+    bloom: [u8; 4],
+    serial: u32,
+}
+
+impl Precision {
+    fn tick(&mut self, level: u8, tick: u16, x: u16, y: u16) {
+        if let Some((previous_level, previous_tick, px, py)) = self.last {
+            if level != previous_level {
+                *self = Self::default();
+            } else {
+                let elapsed = tick.wrapping_sub(previous_tick);
+                if elapsed == 0 {
+                    return;
+                }
+                let distance = u32::from(x.abs_diff(px)) + u32::from(y.abs_diff(py));
+                let target = (distance * 5 / u32::from(elapsed)).min(15) as u8;
+                let change = elapsed.saturating_mul(3).min(15) as u8;
+                self.motion = target.clamp(
+                    self.motion.saturating_sub(change),
+                    self.motion.saturating_add(change),
+                );
+                for (bloom, profile) in self.bloom.iter_mut().zip(SPREAD) {
+                    *bloom = bloom.saturating_sub(
+                        elapsed.saturating_mul(u16::from(profile.recovery)).min(255) as u8,
+                    );
+                }
+            }
+        }
+        self.last = Some((level, tick, x, y));
+    }
+
+    fn radius(&self, slot: usize, airborne: bool, sliding: bool, crouched: bool, ads: bool) -> u8 {
+        let base = SPREAD[slot].rest.saturating_add(self.bloom[slot]);
+        let penalty = self.motion + 8 * u8::from(airborne) + 6 * u8::from(sliding);
+        let radius = (base + penalty).saturating_sub(3 * u8::from(crouched));
+        if ads {
+            radius / 2
+        } else {
+            radius
+        }
+    }
+
+    fn fire(&mut self, slot: usize, radius: u8) -> (i32, i32) {
+        self.serial = self.serial.wrapping_add(1);
+        self.bloom[slot] = self.bloom[slot]
+            .saturating_add(SPREAD[slot].impulse)
+            .min(36);
+        // Fixed integer sequence. The distribution is a virtual ellipse in view space.
+        let state = self.serial.wrapping_mul(0x9e37_79b9) ^ (slot as u32).wrapping_mul(0x85eb_ca6b);
+        let state = (state ^ (state >> 16)).wrapping_mul(0x7feb_352d);
+        let mut x = (state & 255) as i32 - 128;
+        let mut y = ((state >> 24) & 255) as i32 - 128;
+        if x * x + y * y > 128 * 128 {
+            x /= 2;
+            y /= 2;
+        }
+        let radius = i32::from(radius);
+        (radius * x / 128, radius * y / 64)
+    }
+}
+
 #[derive(Default)]
 pub struct SpatialActors {
     level: Option<u8>,
@@ -99,6 +194,9 @@ pub struct SpatialActors {
     pub sliding: bool,
     pub ads_visual: f64,
     rifle_recoil: u8,
+    gunplay_preview: bool,
+    precision_ads: bool,
+    precision: Precision,
     pub extended_knife: bool,
     bodies: [Option<Body>; crate::bridge::MAX_ACTORS],
 }
@@ -117,11 +215,39 @@ fn actor_body(actor: crate::bridge::Actor) -> Body {
 }
 
 impl SpatialActors {
+    pub fn enable_gunplay_preview(&mut self, enabled: bool) {
+        self.gunplay_preview = enabled;
+    }
+
+    pub fn gunplay_reticle(&self, world: &crate::bridge::World<'_>) -> Option<u8> {
+        (self.gunplay_preview && world.precise_vertical).then(|| {
+            self.precision.radius(
+                usize::from(world.hud[1]),
+                world.vertical_position > 0,
+                self.sliding,
+                world.spatial_eye().saturating_sub(world.vertical_position) < 192,
+                self.precision_ads,
+            )
+        })
+    }
+
+    fn firearm(&mut self, world: &crate::bridge::World<'_>, legacy: (i32, i32)) -> u8 {
+        let offsets = match self.gunplay_reticle(world) {
+            Some(radius) => self.precision.fire(usize::from(world.hud[1]), radius),
+            None => legacy,
+        };
+        attack_reply(world, self, false, offsets)
+    }
+
     pub fn rifle_recoil(&self) -> f64 {
         f64::from(self.rifle_recoil) / 16.0
     }
 
     pub fn tick(&mut self, world: &crate::bridge::World<'_>) {
+        if self.gunplay_preview && world.precise_vertical {
+            self.precision
+                .tick(world.hud[7], world.tick, world.x, world.y);
+        }
         if world.tick % 2 == 0 {
             self.rifle_recoil = self.rifle_recoil.saturating_sub(1);
         }
@@ -187,7 +313,8 @@ impl SpatialActors {
                 0
             }
             [b'B', b'F', b'S', 1, 4, active, recovery, tail @ ..] => {
-                let aim = if tail.first() == Some(&1) { 1.0 } else { 0.0 };
+                self.precision_ads = tail.first() == Some(&1);
+                let aim = f64::from(u8::from(self.precision_ads));
                 self.ads_visual += (aim - self.ads_visual).clamp(-0.16, 0.16);
                 self.sliding = *active == 2;
                 let transition = if *active != 0 {
@@ -203,12 +330,12 @@ impl SpatialActors {
                 self.tick(world);
                 0
             }
-            FIREARM_QUERY => attack_reply(world, self, false, (0, 0)),
+            FIREARM_QUERY => self.firearm(world, (0, 0)),
             KNIFE_QUERY => attack_reply(world, self, true, (0, 0)),
             [b'B', b'F', b'S', 1, 8, serial, ads] if world.hud[1] == 3 => {
                 let offsets = rifle_offsets(*serial, self.rifle_recoil, *ads == 1);
                 self.rifle_recoil = self.rifle_recoil.saturating_add(5).min(16);
-                attack_reply(world, self, false, offsets)
+                self.firearm(world, offsets)
             }
             [b'B', b'F', b'S', 1, 8, _, _] => 0,
             [b'B', b'F', b'S', 1, 5, id] => self.contact_side(*id, world),
@@ -414,6 +541,38 @@ fn attack_reply(
 mod tests {
     use super::*;
     use crate::spatial::Point;
+
+    #[test]
+    fn experimental_dispersion_is_bounded_and_recovers_per_simulation_tick() {
+        let shoot = |cadence: u16| {
+            let mut p = Precision::default();
+            let mut samples = Vec::new();
+            p.tick(1, 0, 32, 64);
+            for tick in 1..=80 {
+                p.tick(1, tick, 32 + tick.min(12), 64);
+                if tick % cadence == 0 {
+                    let _ = p.radius(3, false, false, false, false);
+                }
+                if tick <= 12 {
+                    let r = p.radius(3, false, false, false, false);
+                    let (x, y) = p.fire(3, r);
+                    assert!(x.abs() <= i32::from(r));
+                    assert!(y.abs() <= 2 * i32::from(r));
+                    let r = i32::from(r);
+                    assert!(4 * x * x + y * y <= 4 * r * r);
+                    samples.push((x, y));
+                }
+            }
+            assert_eq!(p.radius(3, false, false, false, false), SPREAD[3].rest);
+            assert!(
+                p.radius(1, false, false, false, false) > p.radius(0, false, false, false, false)
+            );
+            p.tick(2, 81, 100, 100);
+            assert_eq!(p.serial, 0);
+            samples
+        };
+        assert_eq!(shoot(1), shoot(3));
+    }
 
     #[test]
     fn decoded_requests_move_and_query_the_same_slot() {

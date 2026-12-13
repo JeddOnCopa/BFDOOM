@@ -112,7 +112,7 @@ pub fn compose(
             put(rgb, width, x, y, color);
         }
     }
-    overlay(frame, (width, height), options, rgb, font);
+    overlay(frame, (width, height), options, rgb, font, true);
 }
 
 pub(crate) fn overlay_frame<'a>(
@@ -137,6 +137,7 @@ pub(crate) fn overlay(
     options: Options,
     rgb: &mut [u8],
     font: impl Fn(char) -> Option<[u8; 8]>,
+    classic_reticle: bool,
 ) {
     let view = height - 12;
     rgb[view * width * 3..].fill(15);
@@ -188,9 +189,11 @@ pub(crate) fn overlay(
             }
         }
     }
-    let (cx, cy) = (width / 2, view / 2);
-    for (x, y) in [(cx - 2, cy), (cx + 2, cy), (cx, cy - 2), (cx, cy + 2)] {
-        put(rgb, width, x, y, [215, 238, 239]);
+    if classic_reticle {
+        let (cx, cy) = (width / 2, view / 2);
+        for (x, y) in [(cx - 2, cy), (cx + 2, cy), (cx, cy - 2), (cx, cy + 2)] {
+            put(rgb, width, x, y, [215, 238, 239]);
+        }
     }
     if options.minimap {
         // A fixed screen-space rectangle. Larger maps are sampled more densely.

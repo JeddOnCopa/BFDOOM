@@ -436,6 +436,7 @@ pub struct WeaponPose {
     pub ads: f64,
     pub rifle_recoil: f64,
     pub layered_viewmodel: bool,
+    pub spread: Option<u8>,
 }
 
 pub struct RenderPose {
@@ -658,6 +659,9 @@ impl Renderer {
             }
         }
         let viewmodel_started = Instant::now();
+        let reticle = kinetic_weapon
+            .as_ref()
+            .and_then(|pose| pose.spread.map(|radius| (radius, pose.ads, pose.sprint)));
         if let Some(pose) = kinetic_weapon {
             kinetic_viewmodel(
                 world,
@@ -686,7 +690,12 @@ impl Renderer {
             self.map.push(b'\n');
         }
         let frame = hybrid::overlay_frame(&world.hud, (map_w, map_h), &self.map);
-        hybrid::overlay(&frame, lens.size, options, rgb, font);
+        hybrid::overlay(&frame, lens.size, options, rgb, font, reticle.is_none());
+        if let Some((radius, ads, sprint)) = reticle {
+            if world.hud[4] == 0 && world.hud[5] == 0 && sprint < 0.65 && ads < 0.9 {
+                gunplay_reticle(rgb, lens, world.hud[1], radius);
+            }
+        }
         raycasting
     }
 
@@ -805,6 +814,77 @@ impl Renderer {
     }
 }
 
+fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: u8) {
+    let (width, height) = lens.size;
+    let view = height - 12;
+    let scale = (width / 320).max(1) as isize;
+    let gap = ((lens.focal * f64::from(radius) / 256.0).round() as isize).max(scale * 2);
+    let mut pixel = |dx: isize, dy: isize| {
+        let (x, y) = (width as isize / 2 + dx, view as isize / 2 + dy);
+        if x > 0 && x < width as isize - 1 && y > 0 && y < view as isize - 1 {
+            let (x, y) = (x as usize, y as usize);
+            for (px, py) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                let index = (py * width + px) * 3;
+                if rgb[index..index + 3] != [223, 246, 245] {
+                    put(rgb, width, px, py, [18, 23, 31]);
+                }
+            }
+            put(rgb, width, x, y, [223, 246, 245]);
+        }
+    };
+    pixel(0, 0);
+    if slot == 2 {
+        return;
+    }
+    if slot == 1 {
+        for (x, y) in [(0, 8), (1, 8), (5, 6), (6, 5), (8, 0), (8, 1)] {
+            for sign in [-1, 1] {
+                pixel(sign * gap * x / 8, gap * y / 8);
+                pixel(sign * gap * x / 8, -gap * y / 8);
+            }
+        }
+    } else {
+        for offset in 0..(if slot == 3 { 4 } else { 2 }) * scale {
+            for sign in [-1, 1] {
+                pixel(sign * (gap + offset), 0);
+                if offset < 2 * scale {
+                    pixel(0, sign * (gap + offset));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod gunplay_reticle_tests {
+    use super::*;
+
+    #[test]
+    fn silhouettes_are_distinct_and_radius_expands_outward() {
+        for size in [(320, 200), (640, 360), (960, 540)] {
+            let lens = Lens::new(size, size.0, 90.0).unwrap();
+            let draw = |slot, radius| {
+                let mut rgb = vec![0; size.0 * size.1 * 3];
+                gunplay_reticle(&mut rgb, lens, slot, radius);
+                rgb
+            };
+            let variants = [draw(0, 8), draw(1, 8), draw(2, 0), draw(3, 8)];
+            for (index, image) in variants.iter().enumerate() {
+                assert!(!variants[..index].contains(image));
+            }
+            let extent = |rgb: &[u8]| {
+                rgb.chunks_exact(3)
+                    .enumerate()
+                    .filter(|(_, p)| *p == [223, 246, 245])
+                    .map(|(i, _)| (i % size.0).abs_diff(size.0 / 2))
+                    .max()
+            };
+            assert_eq!(extent(&variants[2]), Some(0));
+            assert!(extent(&draw(3, 32)) > extent(&variants[3]));
+        }
+    }
+}
+
 fn weapon_vibration(tick: u16, shot: f64, intensity: f64) -> f64 {
     let sign = if tick & 1 == 0 { 1.0 } else { -1.0 };
     sign * shot.clamp(0.0, 1.0).powi(2) * intensity * 2.0
@@ -824,6 +904,7 @@ fn kinetic_viewmodel(
         ads,
         rifle_recoil,
         layered_viewmodel,
+        ..
     }: WeaponPose,
     effects: bool,
 ) {

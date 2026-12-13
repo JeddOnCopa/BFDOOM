@@ -260,6 +260,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         pipe.input.extend(fs::read(replay)?);
     }
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
+    spatial_actors.enable_gunplay_preview(std::env::var_os("BFENGINE_BENCH_GUNPLAY").is_some());
     if let Some((layout, _, _)) = &native {
         pump_native(&mut vm, &program, &mut pipe, layout, &mut spatial_actors)?;
     } else {
@@ -349,6 +350,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             rifle_recoil: spatial_actors.rifle_recoil(),
                             vibration: 0.40,
                             layered_viewmodel,
+                            spread: spatial_actors.gunplay_reticle(&world),
                             ..native::WeaponPose::default()
                         }),
                         enemies: spatial_actors.positions(&world),
