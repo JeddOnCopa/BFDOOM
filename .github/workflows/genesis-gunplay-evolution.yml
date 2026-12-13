@@ -1,7 +1,9 @@
-name: Genesis Gunplay Evolution Windows validation
+name: Genesis Gunplay Evolution II Windows validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [validation/arithmetic-warfare-genesis-gunplay-evolution-ii]
 
 permissions:
   contents: read
@@ -27,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           target=x86_64-pc-windows-msvc
-          mkdir -p build
+          mkdir -p build gunplay-evidence
           printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/nightfall-crt.cmake"
           export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/nightfall-crt.cmake")"
           python -m bfdoom.build --map kinetic-evolution --spatial-preview --scenario kinetic-lab --output build/kinetic-nightfall-rifle-lab.bf
@@ -62,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           target=x86_64-pc-windows-msvc
-          name="ArithmeticWarfare-Genesis-Gunplay-Evolution-Preview-Windows-x64"
+          name="ArithmeticWarfare-Genesis-Gunplay-Evolution-II-Preview-Windows-x64"
           python tools/package_bfsdl.py --gunplay-evolution --artifact build --binary build/ArithmeticWarfare.exe --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage native-linkage.txt
           (cd dist && sha256sum -c "$name.zip.sha256")
           python -m zipfile -e "dist/$name.zip" unpacked
@@ -74,9 +76,48 @@ jobs:
           ./ArithmeticWarfare.exe --native --gunplay-preview --resolution 960x540 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
           ./ArithmeticWarfare.exe --native --gunplay-preview --layered-viewmodel --reduced-effects --resolution 640x360 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
           ./ArithmeticWarfare.exe --native --resolution 960x540 --fps 60 --no-mouse --seconds 2 kinetic-spatial-continuous-campaign.bf
+      - name: Measure packaged profiles from a separate working directory
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD 'unpacked/ArithmeticWarfare-Genesis-Gunplay-Evolution-II-Preview-Windows-x64'
+          $exe = Join-Path $root 'ArithmeticWarfare.exe'
+          $lab = Join-Path $root 'gunplay-lab-550.bf'
+          $evidence = (Resolve-Path gunplay-evidence).Path
+          Get-FileHash "$exe","dist/ArithmeticWarfare-Genesis-Gunplay-Evolution-II-Preview-Windows-x64.zip" |
+            Format-List | Out-File "$evidence/hashes.txt"
+          Get-AuthenticodeSignature $exe | Format-List | Out-File "$evidence/authenticode.txt"
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 60)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0x8664) { throw "Expected PE x64, got $machine" }
+          'PE machine: 0x8664' | Out-File "$evidence/architecture.txt"
+          Copy-Item native-linkage.txt "$evidence/native-linkage.txt"
+          foreach ($profile in '320x200:60','640x360:60','960x540:60','320x200:120') {
+            $resolution, $fps = $profile.Split(':')
+            $name = "$resolution-$fps"
+            $arguments = @('--native','--gunplay-preview','--no-mouse','--resolution',$resolution,'--fps',$fps,'--seconds','61',"`"$lab`"")
+            if ($name -eq '320x200-60') { $arguments += @('--capture-frame',"`"$evidence/volumetric-idle.bmp`"") }
+            $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $env:RUNNER_TEMP -WindowStyle Hidden -RedirectStandardError "$evidence/$name.txt" -PassThru
+            $peak = 0L
+            while (!$process.HasExited) {
+              $process.Refresh()
+              $peak = [Math]::Max($peak, $process.PeakWorkingSet64)
+              Start-Sleep -Milliseconds 250
+            }
+            if ($process.ExitCode -ne 0) { throw "$name failed: $($process.ExitCode)" }
+            "peak_working_set_bytes_sampled=$peak" | Add-Content "$evidence/$name.txt"
+          }
+          & $exe --native --gunplay-preview --no-mouse --layered-viewmodel --seconds 2 --capture-frame "$evidence/layered-idle.bmp" $lab
+          if ($LASTEXITCODE) { throw 'Layered viewmodel smoke test failed' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gunplay-ii-validation-evidence
+          path: gunplay-evidence
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Gunplay-Evolution-Preview-Windows-x64
+          name: ArithmeticWarfare-Genesis-Gunplay-Evolution-II-Preview-Windows-x64
           if-no-files-found: error
           path: |
             dist/*.zip

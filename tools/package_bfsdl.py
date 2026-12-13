@@ -89,7 +89,7 @@ FIRST_LOOK_FILES = {
     "genesis-lab-650.bf": (16_170_773, "dd8c22893480a3e25d38b293b86a4e55a980c505e449f8cfe195e22d22d1129f"),
     "kinetic-spatial-continuous-campaign.bf": NIGHTFALL_FILES["kinetic-spatial-continuous-campaign.bf"],
 }
-GUNPLAY_NAME = "ArithmeticWarfare-Genesis-Gunplay-Evolution-Preview-Windows-x64"
+GUNPLAY_NAME = "ArithmeticWarfare-Genesis-Gunplay-Evolution-II-Preview-Windows-x64"
 GUNPLAY_LAB = (16_434_861, "d28a95da226d19967310ec4efc6a7d0af40def31f28435ec2b5fc586579464ca")
 ARSENAL_NAME = "ArithmeticWarfare-Genesis-Arsenal-Evolution-Preview-Windows-x64"
 OVERDRIVE_NAME = "ArithmeticWarfare-Genesis-Overdrive-Preview-Windows-x64"
