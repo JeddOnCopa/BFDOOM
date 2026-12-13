@@ -21,7 +21,7 @@ Los extremos cardinales de los segmentos de la escopeta se proyectan con la foca
 - Fusil. Perfil posterior ampliado con dos piezas y guardamanos con grano de polímero.
 - Cuchillo. Bisel de acero, remate del mango y una pose de guardia con giro propio.
 - Manos y brazos. Palmas y mangas ahusadas, volumen estilizado de dedos, puños y textura de tela. La mano secundaria se acerca a la pieza de recarga y se retira mediante suavizado cúbico. El tiempo de juego define el progreso de cada arma.
-- Materiales. Cuatro patrones procedurales sobre coordenadas baricéntricas, cuatro intensidades calculadas por triángulo y sombreado por caras. Se mantiene el destello con efectos reducidos y el coste de almacenamiento del búfer de profundidad. La rotación raíz se calcula una vez por pose. Los patrones por triángulo pueden mostrar discontinuidades en algunas aristas. La luz sigue siendo estilizada, sin muestreo de iluminación del mundo.
+- Materiales. Cuatro patrones procedurales sobre coordenadas baricéntricas, cuatro intensidades calculadas por triángulo y sombreado por caras. Los efectos reducidos suprimen el destello. El tamaño del búfer de profundidad se conserva. La rotación raíz se calcula una vez por pose. Los patrones por triángulo pueden mostrar discontinuidades en algunas aristas. La luz sigue siendo estilizada, sin muestreo de iluminación del mundo.
 
 La comprobación de continuidad en recarga y encaje de manos incluye fotogramas del motor. El ajuste final de intersecciones y de las poses requiere valoración física y artística.
 
@@ -40,3 +40,11 @@ El replay de Gunplay usa entradas de disparo, ADS, movimiento, recarga, sprint, 
 La referencia de calidad es ISO/IEC 25010:2023, edición 2. La validación Windows conserva el mismo manifiesto de artefactos y añade smoke tests Native de 960 × 540, Nightfall y alternativa 2D con efectos reducidos.
 
 GENESIS-REPLAY-01 sigue abierta. Se mantienen las incidencias de fixtures en CI general, replay Hybrid opcional, PTY Linux y firma pendiente. El estado local permite verificar tipos SDL. El enlace MSVC y la aceptación física requieren un entorno autorizado.
+
+## Cierre de la validación local
+
+Pasaron 62 pruebas Rust de biblioteca, 63 del banco headless con fixtures y cinco pruebas Python de daño Brainfuck. Las suites Rust comparten casos. La galería de 210 capturas compara Arsenal, Gunplay y Gunplay II a 640 × 360 y 960 × 540.
+
+A 960 × 540, el primer pase de 60 segundos registró P95 de 10,594 ms y 15 plazos tardíos. La repetición trazada registró P95 de 10,849 ms y 12 plazos tardíos. El máximo de la repetición fue de 48,929 ms, con 35,380 ms de simulación, 13,103 ms de rasterización y 0,311 ms de viewmodel, incluido en rasterización. No creció el búfer en ese fotograma. Los temporizadores de pared no aíslan la causa del pico. La VM mantuvo 36 904 096 bytes retenidos. No se midieron presentación SDL ni memoria residente del proceso.
+
+Los registros completos están en `build/genesis-gunplay-evolution-ii-evidence`. El candidato conserva los hashes de los artefactos. Windows, el recorrido interactivo empaquetado y la aceptación artística quedan pendientes.
