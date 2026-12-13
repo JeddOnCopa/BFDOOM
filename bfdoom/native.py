@@ -454,9 +454,12 @@ class RifleLabCampaign(SpatialKineticCampaign):
                         self.notice("shot")
                         bf.set(self.flash, 4)
                         self.bounded_add(self.shots, 99, 1)
-                        self.hit_target(1)
+                        self.rifle_hit()
                         bf.set(self.acted, 1)
                         bf.set(self.cooldown, 6)
+
+    def rifle_hit(self):
+        self.hit_target(1)
 
     def start_reload(self):
         bf = self.bf
@@ -493,7 +496,40 @@ class RifleLabCampaign(SpatialKineticCampaign):
                 self.notice("reload")
 
 
-def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jump_ms=None, ceilings=None):
+class GunplayLabCampaign(RifleLabCampaign):
+    """Exact damage in fortieths with the existing integral BFN health view."""
+
+    def allocate_grid(self):
+        self.damage_residue = tuple(self.bf.cells() for _ in self.enemies)
+        return super().allocate_grid()
+
+    def load_level(self, number):
+        super().load_level(number)
+        for cell in self.damage_residue:
+            self.bf.clear(cell)
+
+    def rifle_hit(self):
+        bf = self.bf
+        for index, (residue, (_, hp, _)) in enumerate(
+            zip(self.damage_residue, self.enemies), 1,
+        ):
+            with bf.equal(self.target, index):
+                with bf.nonzero(hp):
+                    bf.add(residue, 1)
+                    with bf.equal(residue, 40):
+                        bf.clear(residue)
+                        with bf.scratch() as above_one:
+                            bf.copy(hp, above_one)
+                            bf.add(above_one, -1)
+                            with bf.nonzero(above_one):
+                                bf.add(hp, -1)
+        # The common operation still owns the final hit, kill and phase notices.
+        self.hit_target(1)
+
+
+def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jump_ms=None, ceilings=None, gunplay_balance=False):
+    if gunplay_balance and (scenario != "kinetic-lab" or jump_ms is None):
+        raise ValueError("gunplay balance requires kinetic-lab and --jump-ms")
     if scenario == "kinetic-lab" and not (kinetic and spatial_preview):
         raise ValueError("Kinetic Lab requires the Kinetic spatial preview")
     labs = {"lab": LAB, "game-feel": GAME_FEEL_LAB, "kinetic-lab": KINETIC_LAB}
@@ -502,7 +538,7 @@ def generate_native(scenario="lab", *, kinetic=False, spatial_preview=False, jum
     if kinetic:
         core = SpatialKineticCampaign if spatial_preview else KineticCampaign
     if scenario == "kinetic-lab":
-        core = RifleLabCampaign
+        core = GunplayLabCampaign if gunplay_balance else RifleLabCampaign
     if jump_ms is not None and (not kinetic or not spatial_preview or jump_ms not in JUMP_PROFILES):
         raise ValueError("jump profiles require the Kinetic spatial preview and 450, 550 or 650 ms")
     if ceilings is not None and jump_ms is None:

@@ -75,7 +75,13 @@ def main():
     parser.add_argument("--jump-ms", type=int, choices=(450, 550, 650), help="experimental jump airtime")
     parser.add_argument("--ceiling-subunits", type=int, action="append",
                         help="ceiling height per level, in units of 1/256 tile; repeat in level order")
+    parser.add_argument("--gunplay-balance", action="store_true",
+                        help="experimental exact rifle damage in Kinetic Lab")
     args = parser.parse_args()
+    if args.gunplay_balance and (
+        args.map != "kinetic-evolution" or args.scenario != "kinetic-lab" or not args.jump_ms
+    ):
+        parser.error("--gunplay-balance requires kinetic-evolution, kinetic-lab and --jump-ms")
     if args.ceiling_subunits and not args.jump_ms:
         parser.error("--ceiling-subunits requires --jump-ms")
     if args.jump_ms and not args.spatial_preview:
@@ -109,7 +115,7 @@ def main():
             scenario = args.scenario or "lab"
             artifact = generate_native(scenario, kinetic=args.map == "kinetic-evolution",
                                        spatial_preview=args.spatial_preview, jump_ms=args.jump_ms,
-                                       ceilings=args.ceiling_subunits)
+                                       ceilings=args.ceiling_subunits, gunplay_balance=args.gunplay_balance)
         elif args.map == "perspective-scale":
             from .perspective import DEFAULT_FOV, generate_perspective
 
