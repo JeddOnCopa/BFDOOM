@@ -626,11 +626,11 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                 | Event::Window {
                     win_event: WindowEvent::CloseRequested,
                     ..
-                }
-                | Event::KeyDown {
+                } => break 'session,
+                Event::KeyDown {
                     keycode: Some(Keycode::X),
                     ..
-                } => break 'session,
+                } if nav.is_none() => break 'session,
                 Event::KeyDown {
                     keycode: Some(key @ (Keycode::F6 | Keycode::F7)),
                     repeat: false,
