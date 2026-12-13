@@ -837,10 +837,14 @@ fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: u8) {
         return;
     }
     if slot == 1 {
-        for (x, y) in [(0, 8), (1, 8), (5, 6), (6, 5), (8, 0), (8, 1)] {
+        for offset in -scale..=scale {
             for sign in [-1, 1] {
-                pixel(sign * gap * x / 8, gap * y / 8);
-                pixel(sign * gap * x / 8, -gap * y / 8);
+                pixel(offset, sign * gap);
+                pixel(sign * gap, offset);
+            }
+            let diagonal = gap * 5 / 7;
+            for (x_sign, y_sign) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+                pixel(x_sign * (diagonal + offset), y_sign * (diagonal - offset));
             }
         }
     } else {
@@ -858,6 +862,23 @@ fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: u8) {
 #[cfg(test)]
 mod gunplay_reticle_tests {
     use super::*;
+
+    #[test]
+    fn shotgun_arc_tracks_the_projected_query_radius_at_each_fov() {
+        for size in [(320, 200), (640, 360), (960, 540)] {
+            for fov in [60.0, 75.0, 90.0, 105.0] {
+                let lens = Lens::new(size, size.0, fov).unwrap();
+                let radius = 26;
+                let expected = (lens.focal * f64::from(radius) / 256.0).round() as usize;
+                let mut rgb = vec![0; size.0 * size.1 * 3];
+                gunplay_reticle(&mut rgb, lens, 1, radius);
+                let mid = (size.1 - 12) / 2 * size.0 + size.0 / 2;
+                for side in [mid - expected, mid + expected] {
+                    assert_eq!(rgb[side * 3..side * 3 + 3], [223, 246, 245]);
+                }
+            }
+        }
+    }
 
     #[test]
     fn silhouettes_are_distinct_and_radius_expands_outward() {

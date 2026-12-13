@@ -486,11 +486,31 @@ pub mod volume {
     type Point = [f32; 3];
 
     #[derive(Clone, Copy)]
+    enum Grain {
+        Metal,
+        Wood,
+        Fabric,
+        Polymer,
+    }
+
+    impl Grain {
+        fn sample(self, u: u8, v: u8) -> usize {
+            usize::from(match self {
+                Self::Metal => (u.wrapping_mul(3) ^ v.wrapping_mul(7)) & 3,
+                Self::Wood => (u.wrapping_add(v >> 2)) & 3,
+                Self::Fabric => ((u & 1) << 1) | (v & 1),
+                Self::Polymer => (u ^ v.rotate_left(1)) & 3,
+            })
+        }
+    }
+
+    #[derive(Clone, Copy)]
     struct BoxPart {
         center: Point,
         half: Point,
         color: [u8; 3],
         taper: f32,
+        grain: Grain,
     }
 
     const fn part(center: Point, half: Point, color: [u8; 3]) -> BoxPart {
@@ -499,6 +519,7 @@ pub mod volume {
             half,
             color,
             taper: 1.0,
+            grain: Grain::Metal,
         }
     }
 
@@ -507,6 +528,11 @@ pub mod volume {
             taper,
             ..part(center, half, color)
         }
+    }
+
+    const fn surface(mut mesh: BoxPart, grain: Grain) -> BoxPart {
+        mesh.grain = grain;
+        mesh
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -580,27 +606,41 @@ pub mod volume {
         ]
     }
 
-    const SHOTGUN: [BoxPart; 10] = {
+    const SHOTGUN: [BoxPart; 12] = {
         let [front, left, right, base] = sight(2.91);
         [
             tapered([0.0, 0.145, 1.63], [0.151, 0.085, 0.46], DARK_STEEL, 0.82),
             part([0.0, 0.077, 2.44], [0.048, 0.047, 0.71], [86, 103, 109]),
             part([0.0, 0.181, 2.36], [0.040, 0.036, 0.60], DARK_STEEL),
-            tapered([0.0, 0.197, 2.12], [0.133, 0.065, 0.30], WOOD, 0.86),
-            tapered([0.0, 0.225, 1.13], [0.113, 0.131, 0.27], WOOD, 0.66),
+            surface(
+                tapered([0.0, 0.197, 2.12], [0.133, 0.065, 0.30], WOOD, 0.86),
+                Grain::Wood,
+            ),
+            surface(
+                tapered([0.0, 0.208, 1.11], [0.104, 0.111, 0.29], WOOD, 0.70),
+                Grain::Wood,
+            ),
             part([0.0, 0.052, 2.91], [0.034, 0.023, 0.07], DARK_STEEL),
+            part([0.0, 0.163, 1.32], [0.118, 0.052, 0.105], [84, 93, 91]),
+            surface(
+                tapered([0.0, 0.221, 0.86], [0.108, 0.116, 0.035], POLYMER, 0.79),
+                Grain::Polymer,
+            ),
             front,
             left,
             right,
             base,
         ]
     };
-    const RIFLE: [BoxPart; 12] = {
+    const RIFLE: [BoxPart; 14] = {
         let [front, left, right, base] = sight(2.89);
         [
             tapered([0.0, 0.148, 1.70], [0.139, 0.091, 0.43], DARK_STEEL, 0.93),
             part([0.0, 0.078, 1.76], [0.103, 0.032, 0.44], [85, 99, 104]),
-            tapered([0.0, 0.11, 2.42], [0.116, 0.070, 0.36], POLYMER, 0.75),
+            surface(
+                tapered([0.0, 0.11, 2.42], [0.116, 0.070, 0.36], POLYMER, 0.75),
+                Grain::Polymer,
+            ),
             part([0.0, 0.089, 2.97], [0.035, 0.035, 0.28], DARK_STEEL),
             part([0.0, 0.089, 3.27], [0.055, 0.054, 0.07], DARK_STEEL),
             tapered(
@@ -611,24 +651,44 @@ pub mod volume {
             ),
             tapered([0.0, 0.262, 1.37], [0.080, 0.116, 0.10], POLYMER, 0.82),
             part([0.0, 0.049, 2.88], [0.037, 0.025, 0.075], DARK_STEEL),
+            tapered([0.0, 0.129, 1.13], [0.073, 0.049, 0.20], DARK_STEEL, 0.88),
+            surface(
+                tapered([0.0, 0.171, 0.96], [0.081, 0.074, 0.091], POLYMER, 0.62),
+                Grain::Polymer,
+            ),
             front,
             left,
             right,
             base,
         ]
     };
-    const KNIFE: [BoxPart; 4] = [
-        tapered([0.0, 0.262, 1.37], [0.052, 0.047, 0.25], POLYMER, 0.80),
+    const KNIFE: [BoxPart; 6] = [
+        surface(
+            tapered([0.0, 0.262, 1.37], [0.052, 0.047, 0.25], POLYMER, 0.80),
+            Grain::Polymer,
+        ),
         part([0.0, 0.255, 1.65], [0.095, 0.024, 0.041], DARK_STEEL),
         tapered([0.0, 0.249, 1.96], [0.074, 0.015, 0.31], BRIGHT_STEEL, 0.65),
         tapered([0.0, 0.249, 2.40], [0.048, 0.010, 0.13], BRIGHT_STEEL, 0.04),
+        tapered(
+            [0.0, 0.239, 1.94],
+            [0.046, 0.012, 0.27],
+            [151, 172, 181],
+            0.68,
+        ),
+        tapered([0.0, 0.257, 1.15], [0.057, 0.049, 0.035], DARK_STEEL, 0.83),
     ];
 
-    const PISTOL: [BoxPart; 10] = [
+    const PISTOL: [BoxPart; 12] = [
         part([0.0, 0.125, 1.69], [0.125, 0.074, 0.52], [75, 89, 95]),
         part([0.0, 0.063, 1.78], [0.112, 0.045, 0.54], [108, 128, 136]),
         part([0.0, 0.092, 2.33], [0.09, 0.058, 0.025], [64, 76, 83]),
-        tapered([0.0, 0.252, 1.29], [0.098, 0.145, 0.131], WOOD, 0.82),
+        surface(
+            tapered([0.0, 0.248, 1.29], [0.096, 0.139, 0.131], WOOD, 0.82),
+            Grain::Wood,
+        ),
+        tapered([0.0, 0.383, 1.285], [0.092, 0.021, 0.124], DARK_STEEL, 0.82),
+        part([0.0, 0.113, 1.57], [0.131, 0.018, 0.085], [83, 101, 103]),
         part([0.0, 0.124, 1.31], [0.144, 0.023, 0.075], DARK_STEEL),
         tapered(
             [0.0, 0.093, 2.23],
@@ -643,10 +703,42 @@ pub mod volume {
         part([0.0, 0.025, 1.29], [0.075, 0.008, 0.036], [42, 54, 61]),
     ];
     const HANDS: [BoxPart; 4] = [
-        part([0.080, 0.298, 1.23], [0.111, 0.093, 0.17], [56, 60, 65]),
-        part([0.20, 0.449, 0.97], [0.138, 0.134, 0.22], [34, 79, 75]),
-        part([-0.100, 0.300, 1.48], [0.101, 0.092, 0.19], [46, 53, 59]),
-        part([-0.26, 0.467, 1.09], [0.128, 0.138, 0.29], [29, 62, 66]),
+        surface(
+            tapered(
+                [0.083, 0.307, 1.23],
+                [0.089, 0.081, 0.127],
+                [64, 69, 72],
+                0.72,
+            ),
+            Grain::Fabric,
+        ),
+        surface(
+            tapered(
+                [0.20, 0.449, 0.95],
+                [0.134, 0.128, 0.25],
+                [36, 84, 79],
+                0.67,
+            ),
+            Grain::Fabric,
+        ),
+        surface(
+            tapered(
+                [-0.105, 0.303, 1.48],
+                [0.082, 0.077, 0.15],
+                [58, 67, 69],
+                0.76,
+            ),
+            Grain::Fabric,
+        ),
+        surface(
+            tapered(
+                [-0.24, 0.454, 1.10],
+                [0.125, 0.124, 0.28],
+                [33, 68, 71],
+                0.65,
+            ),
+            Grain::Fabric,
+        ),
     ];
 
     #[derive(Clone, Copy)]
@@ -667,14 +759,14 @@ pub mod volume {
     #[derive(Clone, Copy)]
     struct Transform {
         shift: Point,
-        yaw: f32,
-        roll: f32,
+        yaw: (f32, f32),
+        roll: (f32, f32),
     }
 
     impl Transform {
         fn apply(self, [x, y, z]: Point) -> Point {
-            let (ys, yc) = self.yaw.sin_cos();
-            let (rs, rc) = self.roll.sin_cos();
+            let (ys, yc) = self.yaw;
+            let (rs, rc) = self.roll;
             let rx = x * rc - y * rs;
             let ry = x * rs + y * rc;
             let relative = z - 1.3;
@@ -690,6 +782,7 @@ pub mod volume {
         lift: f32,
         roll: f32,
         prop: Option<BoxPart>,
+        reach: f32,
     }
 
     fn reload_pose(weapon: Weapon, remaining: u8) -> ReloadPose {
@@ -725,7 +818,16 @@ pub mod volume {
         } else {
             None
         };
+        let reach = if prop.is_some() {
+            let enter = ((progress - 0.16) / 0.15).clamp(0.0, 1.0);
+            let leave = ((0.82 - progress) / 0.15).clamp(0.0, 1.0);
+            let t = enter.min(leave);
+            t * t * (3.0 - 2.0 * t)
+        } else {
+            0.0
+        };
         ReloadPose {
+            reach,
             lift: envelope * lift,
             roll: envelope * roll,
             prop,
@@ -739,25 +841,30 @@ pub mod volume {
         let guard = if knife && pose.guard { 1.0 } else { 0.0 };
         let reload = reload_pose(pose.weapon, pose.reload);
         let switching = (std::f32::consts::PI * f32::from(pose.switching) / 15.0).sin();
+        let (hip_yaw, hip_drop) = match pose.weapon {
+            Weapon::Pistol => (-0.18, 0.16),
+            Weapon::Shotgun => (-0.22, 0.17),
+            Weapon::Rifle => (-0.14, 0.14),
+            Weapon::Knife => (-0.26, 0.13),
+        };
+        let roll = if pose.sliding {
+            0.35
+        } else {
+            -0.42 * pose.sprint
+        };
         Transform {
             shift: [
                 hip * (0.36 + 0.19 * pose.sprint + pose.motion[0]) + pose.shake
                     - attack * 0.42
                     - guard * 0.17,
-                hip * (0.16 + pose.motion[1]) + reload.lift + 0.27 * switching
+                hip * (hip_drop + pose.motion[1]) + reload.lift + 0.27 * switching
                     - pose.recoil * 0.04
                     - attack * 0.24
                     - guard * 0.16,
                 -pose.recoil * 0.07 + attack * 0.12,
             ],
-            yaw: hip * (-0.18 - 0.19 * pose.sprint) - attack * 0.53 - guard * 0.25,
-            roll: if pose.sliding {
-                0.35
-            } else {
-                -0.42 * pose.sprint
-            } + reload.roll
-                + attack * 0.40
-                - guard * 0.33,
+            yaw: (hip * (hip_yaw - 0.19 * pose.sprint) - attack * 0.53 - guard * 0.25).sin_cos(),
+            roll: (roll + reload.roll + attack * 0.40 - guard * 0.33).sin_cos(),
         }
     }
 
@@ -834,7 +941,7 @@ pub mod volume {
     }
 
     impl<F: FnMut(usize, usize, [u8; 3])> Raster<'_, F> {
-        fn triangle(&mut self, [a, b, c]: [Point; 3], color: [u8; 3]) {
+        fn triangle(&mut self, [a, b, c]: [Point; 3], color: [u8; 3], grain: Grain) {
             let area = edge(a, b, c[0], c[1]);
             if area.abs() < 0.001 {
                 return;
@@ -853,6 +960,8 @@ pub mod volume {
                 low as usize..high as usize
             };
             let xs = extent(0, self.size.0);
+            let shades =
+                [0, 3, 6, 10].map(|offset| color.map(|channel| channel.saturating_sub(offset)));
             for y in extent(1, self.size.1) {
                 for x in xs.clone() {
                     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -868,8 +977,8 @@ pub mod volume {
                     let index = y * self.size.0 + x;
                     if inverse > self.depth[index] {
                         self.depth[index] = inverse;
-                        let texel = ((w[1] * 8.0) as u8 ^ (w[2] * 8.0) as u8) & 1;
-                        (self.pixel)(x, y, color.map(|channel| channel.saturating_sub(texel * 5)));
+                        let texel = grain.sample((w[1] * 12.0) as u8, (w[2] * 12.0) as u8);
+                        (self.pixel)(x, y, shades[texel]);
                     }
                 }
             }
@@ -902,7 +1011,7 @@ pub mod volume {
                 let [a, b, c, d] = face;
                 for indices in [[a, b, c], [a, c, d]] {
                     if all_visible {
-                        self.triangle(indices.map(|index| projected[index]), tint);
+                        self.triangle(indices.map(|index| projected[index]), tint, part.grain);
                     } else {
                         let (polygon, count) = clip_near(indices.map(|index| vertices[index]));
                         for i in 2..count {
@@ -910,6 +1019,7 @@ pub mod volume {
                                 [polygon[0], polygon[i - 1], polygon[i]]
                                     .map(|point| self.projection.project(point)),
                                 tint,
+                                part.grain,
                             );
                         }
                     }
@@ -964,7 +1074,7 @@ pub mod volume {
                     for ((center, position), offset) in
                         hand.center.iter_mut().zip(prop.center).zip(grip)
                     {
-                        *center = position + offset;
+                        *center += (position + offset - *center) * reload.reach;
                     }
                 }
             }
@@ -977,7 +1087,15 @@ pub mod volume {
                     [31, 56, 57],
                     0.83,
                 );
-                raster.mesh(cuff, transform, light * 0.45);
+                raster.mesh(surface(cuff, Grain::Fabric), transform, light * 0.45);
+                let sign = if index == 0 { -1.0 } else { 1.0 };
+                let fingers = tapered(
+                    [x + sign * 0.052, y - 0.023, z + 0.088],
+                    [0.042, 0.051, 0.087],
+                    [70, 77, 78],
+                    0.69,
+                );
+                raster.mesh(surface(fingers, Grain::Fabric), transform, light * 0.52);
             }
         }
         for (index, mut gun) in model.mesh.iter().copied().enumerate() {
@@ -1175,10 +1293,12 @@ pub mod volume {
             raster.triangle(
                 [[0.0, 0.0, 0.8], [4.0, 0.0, 0.8], [0.0, 4.0, 0.8]],
                 [100, 0, 0],
+                Grain::Metal,
             );
             raster.triangle(
                 [[0.0, 0.0, 0.3], [4.0, 0.0, 0.3], [0.0, 4.0, 0.3]],
                 [0, 100, 0],
+                Grain::Metal,
             );
             assert!(color[5][0] > 0 && color[5][1] == 0);
         }
