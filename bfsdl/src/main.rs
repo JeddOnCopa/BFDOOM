@@ -237,6 +237,14 @@ impl Display {
     }
 
     fn draw(&mut self, rows: &[Vec<frame::Cell>]) -> Result<bool> {
+        self.draw_menu_capture(rows, None)
+    }
+
+    fn draw_menu_capture(
+        &mut self,
+        rows: &[Vec<frame::Cell>],
+        capture: Option<&std::path::Path>,
+    ) -> Result<bool> {
         const PALETTE: [(u8, u8, u8); 16] = [
             (0, 0, 0),
             (205, 49, 49),
@@ -287,6 +295,9 @@ impl Display {
                 self.canvas.set_draw_color(Color::RGB(r, g, b));
                 self.canvas.fill_rects(&batch)?;
             }
+        }
+        if let Some(path) = capture {
+            self.canvas.read_pixels(None)?.save_bmp(path)?;
         }
         if !self.canvas.present() {
             return Err(sdl3::get_error().into());
@@ -1189,13 +1200,32 @@ mod tests {
             captured: false,
         };
         let mut nav = Navigation::default();
-        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        let directory = std::env::var_os("BFENGINE_MENU_CAPTURES").map(PathBuf::from);
+        let mut present = |nav: &Navigation, name: &str| {
+            let rows = interface::menu_rows(nav, "", None);
+            let started = Instant::now();
+            for _ in 0..60 {
+                assert!(display.draw(&rows).unwrap());
+            }
+            eprintln!(
+                "{name} menu draw and present: {:.3} ms average",
+                started.elapsed().as_secs_f64() * 1000.0 / 60.0
+            );
+            let path = directory
+                .as_ref()
+                .map(|path| path.join(format!("{name}.bmp")));
+            assert!(display.draw_menu_capture(&rows, path.as_deref()).unwrap());
+        };
+        present(&nav, "main-menu");
+        nav.dispatch(Action::Settings);
+        present(&nav, "settings");
+        nav.dispatch(Action::Back);
         nav.dispatch(Action::Play);
-        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        present(&nav, "scenarios");
         nav.dispatch(Action::Select(interface::Scenario::Genesis550));
         nav.dispatch(Action::Loaded);
         nav.dispatch(Action::Pause);
-        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        present(&nav, "pause");
     }
 
     #[test]
