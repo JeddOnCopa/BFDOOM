@@ -33,7 +33,6 @@ class GunplayBalanceTests(unittest.TestCase):
         self.assertEqual(self.simulate(1, 5, target=0), (5, 0))
         self.assertEqual(self.simulate(1, 1), (0, 1))
 
-
     def test_rifle_attack_keeps_a_single_query_and_round(self):
         lab = GunplayLabCampaign((KINETIC_LAB,), jump_profile=JUMP_PROFILES[550])
         hp = lab.enemies[0][1]
@@ -44,3 +43,27 @@ class GunplayBalanceTests(unittest.TestCase):
         self.assertEqual(output, b"BFS\x01\x08\x00\x00")
         self.assertEqual(tape[lab.rifle_mag], lab.rifle_capacity - 1)
         self.assertEqual((tape[hp], tape[lab.damage_residue[0]]), (4, 1))
+
+    def test_residues_are_independent_and_reset_on_level_load(self):
+        lab = GunplayLabCampaign((KINETIC_LAB,), jump_profile=JUMP_PROFILES[550])
+        bf = lab.bf
+        hp_a, hp_b = [enemy[1] for enemy in lab.enemies[:2]]
+        residue_a, residue_b = lab.damage_residue[:2]
+        for hp in (hp_a, hp_b):
+            bf.set(hp, 100)
+        bf.set(lab.target, 1)
+        bf.set(residue_a, 39)
+        lab.rifle_hit()
+        bf.set(lab.target, 2)
+        lab.rifle_hit()
+        lab.hit_target(1)
+        for cell in (hp_a, residue_a, hp_b, residue_b):
+            bf.output(cell)
+        lab.load_level(1)
+        bf.output(residue_a)
+        bf.output(residue_b)
+        output, _, _ = play(compile_source(bf.source()), b"")
+        self.assertEqual(output, bytes([98, 0, 98, 1, 0, 0]))
+
+    def test_carry_at_lethal_boundary_saturates_and_clears_residue(self):
+        self.assertEqual(self.simulate(40, 40), (0, 0))

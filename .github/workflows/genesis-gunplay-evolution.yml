@@ -71,7 +71,9 @@ jobs:
           for artifact in genesis-lab-450 genesis-lab-550 genesis-lab-650 kinetic-spatial-continuous-campaign; do
             ./ArithmeticWarfare.exe --native --fps 60 --no-mouse --bindings bindings.example.txt --seconds 2 "$artifact.bf"
           done
-          ./ArithmeticWarfare.exe --native --gunplay-preview --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
+          ./ArithmeticWarfare.exe --native --gunplay-preview --resolution 960x540 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
+          ./ArithmeticWarfare.exe --native --gunplay-preview --layered-viewmodel --reduced-effects --resolution 640x360 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
+          ./ArithmeticWarfare.exe --native --resolution 960x540 --fps 60 --no-mouse --seconds 2 kinetic-spatial-continuous-campaign.bf
       - uses: actions/upload-artifact@v7
         with:
           name: ArithmeticWarfare-Genesis-Gunplay-Evolution-Preview-Windows-x64

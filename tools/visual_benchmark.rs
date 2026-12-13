@@ -465,6 +465,109 @@ mod integration {
     use super::*;
 
     #[test]
+    #[ignore = "requires the generated experimental Gunplay Lab"]
+    fn gunplay_replay_remains_identical_at_30_60_and_120_presentations() {
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&directory).join("gunplay-lab-550.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let run = |hz| {
+            let mut vm = vm::Vm::new(30_000).unwrap();
+            let mut pipe = Pipe {
+                query_trace: Some(Vec::new()),
+                ..Pipe::default()
+            };
+            assert_eq!(
+                vm.run(&program, &mut pipe).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+            pipe.output.clear();
+            let mut host = spatial_protocol::SpatialActors::default();
+            host.enable_gunplay_preview(true);
+            let mut raster = native::Renderer::default();
+            let lens = native::Lens::new((160, 100), 160, 90.0).unwrap();
+            let mut pixels = Vec::new();
+            let mut radii = Vec::new();
+            let mut snapshots = Vec::new();
+            let mut paused_at = 0;
+            let mut frames = 0;
+            for tick in 0..240 {
+                pipe.input.extend(scripted_lab_input(tick));
+                let extra: &[u8] = match tick {
+                    32 => &[137, 8],
+                    48 => &[134],
+                    54 => &[134, 137, 0],
+                    _ => &[],
+                };
+                pipe.input.extend(extra);
+                pipe.input.extend([128, 1]);
+                assert_eq!(
+                    pump_native(&mut vm, &program, &mut pipe, &layout, &mut host).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+                let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                if tick == 48 {
+                    paused_at = world.tick;
+                }
+                if (49..54).contains(&tick) {
+                    assert_eq!(world.tick, paused_at);
+                }
+                let spread = host.gunplay_reticle(&world);
+                radii.push(spread);
+                snapshots.push((world.hud, world.actors.map(|actor| actor.hp)));
+                let draws = (tick + 1) * hz / 60 - tick * hz / 60;
+                for _ in 0..draws {
+                    raster.draw_with_pose(
+                        &world,
+                        lens,
+                        hybrid::Options {
+                            minimap: true,
+                            effects: true,
+                            monochrome: false,
+                        },
+                        &mut pixels,
+                        |ch| BASIC_FONTS.get(ch),
+                        native::RenderPose {
+                            origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
+                            eye_subunits: world.eye_subunits(),
+                            enemies: host.positions(&world),
+                            hitboxes: false,
+                            kinetic_weapon: Some(native::WeaponPose {
+                                sprint: host.sprint_visual,
+                                sliding: host.sliding,
+                                ads: host.ads_visual,
+                                spread,
+                                ..Default::default()
+                            }),
+                        },
+                    );
+                    frames += 1;
+                }
+            }
+            assert_eq!(frames, hz * 4);
+            let queries = pipe.query_trace.unwrap();
+            assert!(queries
+                .iter()
+                .any(|&(opcode, _)| opcode == 3 || opcode == 8));
+            assert!(radii.windows(2).any(|pair| pair[0] != pair[1]));
+            assert!(snapshots
+                .windows(2)
+                .any(|pair| pair[0].0[9] != pair[1].0[9]));
+            (
+                vm.tape.bytes().to_vec(),
+                vm.tape.pointer(),
+                pipe.output,
+                queries,
+                radii,
+                snapshots,
+            )
+        };
+        let reference = run(60);
+        assert_eq!(reference, run(30));
+        assert_eq!(reference, run(120));
+    }
+
+    #[test]
     #[ignore = "requires the Genesis BFN v3 lab"]
     fn contextual_mouse_routes_ads_and_guard_through_brainfuck() {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
