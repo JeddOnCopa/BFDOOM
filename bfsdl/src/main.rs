@@ -48,6 +48,8 @@ struct Args {
     reduced_effects: bool,
     weapon_vibration: Option<f64>,
     capture_frame: Option<PathBuf>,
+    #[cfg(test)]
+    capture_replay: Option<&'static [u8]>,
     native: bool,
     fov: Option<f64>,
     rays: Option<usize>,
@@ -237,6 +239,14 @@ impl Display {
     }
 
     fn draw(&mut self, rows: &[Vec<frame::Cell>]) -> Result<bool> {
+        self.draw_menu_capture(rows, None)
+    }
+
+    fn draw_menu_capture(
+        &mut self,
+        rows: &[Vec<frame::Cell>],
+        capture: Option<&std::path::Path>,
+    ) -> Result<bool> {
         const PALETTE: [(u8, u8, u8); 16] = [
             (0, 0, 0),
             (205, 49, 49),
@@ -287,6 +297,9 @@ impl Display {
                 self.canvas.set_draw_color(Color::RGB(r, g, b));
                 self.canvas.fill_rects(&batch)?;
             }
+        }
+        if let Some(path) = capture {
+            self.canvas.read_pixels(None)?.save_bmp(path)?;
         }
         if !self.canvas.present() {
             return Err(sdl3::get_error().into());
@@ -503,6 +516,10 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     }
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
+    #[cfg(test)]
+    if let Some(replay) = args.capture_replay {
+        packets.extend_from_slice(replay);
+    }
     let mut display = Display {
         canvas: create_renderer(window, None)?,
         mouse: sdl.mouse(),
@@ -609,6 +626,10 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                 }
             }
             menu_requested = false;
+        }
+        #[cfg(test)]
+        if args.capture_replay.is_some() && frames > 0 {
+            break;
         }
         let now = Instant::now();
         if args
@@ -1189,13 +1210,146 @@ mod tests {
             captured: false,
         };
         let mut nav = Navigation::default();
-        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        let directory = std::env::var_os("BFENGINE_MENU_CAPTURES").map(PathBuf::from);
+        let mut present = |nav: &Navigation, name: &str| {
+            let rows = interface::menu_rows(nav, "", None);
+            let started = Instant::now();
+            for _ in 0..60 {
+                assert!(display.draw(&rows).unwrap());
+            }
+            eprintln!(
+                "{name} menu draw and present: {:.3} ms average",
+                started.elapsed().as_secs_f64() * 1000.0 / 60.0
+            );
+            let path = directory
+                .as_ref()
+                .map(|path| path.join(format!("{name}.bmp")));
+            assert!(display.draw_menu_capture(&rows, path.as_deref()).unwrap());
+        };
+        present(&nav, "main-menu");
+        nav.dispatch(Action::Settings);
+        present(&nav, "settings");
+        nav.dispatch(Action::Back);
         nav.dispatch(Action::Play);
-        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        present(&nav, "scenarios");
         nav.dispatch(Action::Select(interface::Scenario::Genesis550));
         nav.dispatch(Action::Loaded);
         nav.dispatch(Action::Pause);
-        assert!(display.draw(&interface::menu_rows(&nav, "", None)).unwrap());
+        present(&nav, "pause");
+        drop(display);
+        drop(video);
+        drop(sdl);
+        if let (Some(directory), Some(fixtures)) = (
+            directory,
+            std::env::var_os("BFENGINE_NATIVE_FIXTURES").map(PathBuf::from),
+        ) {
+            let views: &[(&str, &[u8])] = &[
+                ("pistola-reposo", &[]),
+                ("pistola-marcha", &[129, 1, 128, 5]),
+                ("pistola-ads", &[137, 8, 128, 8]),
+                ("pistola-accion", &[132, 1]),
+                ("pistola-recarga-18", &[132, 1, 128, 1, 132, 2, 128, 18]),
+                ("pistola-sprint", &[137, 4, 129, 1, 128, 5]),
+                ("pistola-slide", &[137, 4, 129, 1, 128, 5, 137, 6, 128, 2]),
+                (
+                    "escopeta-reposo",
+                    &[129, 1, 128, 58, 129, 0, 132, 16, 128, 16],
+                ),
+                (
+                    "escopeta-marcha",
+                    &[129, 1, 128, 58, 129, 0, 132, 16, 128, 16, 129, 1, 128, 5],
+                ),
+                (
+                    "escopeta-ads",
+                    &[129, 1, 128, 58, 129, 0, 132, 16, 128, 16, 137, 8, 128, 8],
+                ),
+                (
+                    "escopeta-accion",
+                    &[129, 1, 128, 58, 129, 0, 132, 16, 128, 16, 132, 1],
+                ),
+                (
+                    "escopeta-recarga-18",
+                    &[
+                        129, 1, 128, 58, 129, 0, 132, 16, 128, 16, 132, 1, 128, 1, 132, 2, 128, 18,
+                    ],
+                ),
+                (
+                    "escopeta-sprint",
+                    &[
+                        129, 1, 128, 58, 129, 0, 132, 16, 128, 16, 137, 4, 129, 1, 128, 5,
+                    ],
+                ),
+                (
+                    "escopeta-slide",
+                    &[
+                        129, 1, 128, 58, 129, 0, 132, 16, 128, 16, 137, 4, 129, 1, 128, 5, 137, 6,
+                        128, 2,
+                    ],
+                ),
+                ("rifle-reposo", &[132, 128, 128, 16]),
+                ("rifle-marcha", &[132, 128, 128, 16, 129, 1, 128, 5]),
+                ("rifle-ads", &[132, 128, 128, 16, 137, 8, 128, 8]),
+                ("rifle-accion", &[132, 128, 128, 16, 132, 1]),
+                (
+                    "rifle-recarga-18",
+                    &[132, 128, 128, 16, 132, 1, 128, 1, 132, 2, 128, 18],
+                ),
+                ("rifle-sprint", &[132, 128, 128, 16, 137, 4, 129, 1, 128, 5]),
+                (
+                    "rifle-slide",
+                    &[132, 128, 128, 16, 137, 4, 129, 1, 128, 5, 137, 6, 128, 2],
+                ),
+                ("cuchillo-reposo", &[132, 32, 128, 16]),
+                ("cuchillo-marcha", &[132, 32, 128, 16, 129, 1, 128, 5]),
+                ("cuchillo-accion", &[132, 32, 128, 16, 132, 1]),
+                (
+                    "cuchillo-sprint",
+                    &[132, 32, 128, 16, 137, 4, 129, 1, 128, 5],
+                ),
+                (
+                    "cuchillo-slide",
+                    &[132, 32, 128, 16, 137, 4, 129, 1, 128, 5, 137, 6, 128, 2],
+                ),
+                ("cuchillo-guardia", &[132, 32, 128, 16, 137, 1, 128, 3]),
+            ];
+            for &(label, replay) in views {
+                capture_native(&fixtures, &directory, "genesis-lab-550.bf", label, replay);
+            }
+            capture_native(
+                &fixtures,
+                &directory,
+                "kinetic-spatial-continuous-campaign.bf",
+                "nightfall-pistola",
+                &[],
+            );
+        }
+    }
+
+    fn capture_native(
+        fixtures: &std::path::Path,
+        directory: &std::path::Path,
+        artifact: &str,
+        label: &str,
+        replay: &'static [u8],
+    ) {
+        let path = directory.join(format!("{label}.bmp"));
+        run(
+            Args {
+                source: Some(fixtures.join(artifact)),
+                native: true,
+                mouse_off: true,
+                seconds: Some(1),
+                capture_frame: Some(path.clone()),
+                capture_replay: Some(replay),
+                ..Args::default()
+            },
+            None,
+        )
+        .unwrap_or_else(|error| panic!("capture {label}: {error}"));
+        assert!(
+            fs::metadata(path).is_ok_and(|file| file.len() > 54),
+            "{label}"
+        );
     }
 
     #[test]
