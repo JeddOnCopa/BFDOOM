@@ -810,7 +810,7 @@ mod integration {
         let directory = Path::new(&directory);
         let source = fs::read(directory.join("kinetic-spatial-continuous-campaign.bf")).unwrap();
         let program = compiler::compile(&source).unwrap();
-        let run = |cadence, victory| {
+        let run = |hz: u16, victory, layered_viewmodel| {
             let name = if victory {
                 "victory.input"
             } else {
@@ -843,7 +843,8 @@ mod integration {
                 &[132, 1, 128, 1][..]
             };
             let replay = initial.iter().chain(&replay).copied();
-            for (index, byte) in replay.enumerate() {
+            let mut last_tick = 0u16;
+            for byte in replay {
                 pipe.input.push_back(byte);
                 loop {
                     if vm.run(&program, &mut pipe).unwrap() == vm::Stop::Finished {
@@ -875,8 +876,13 @@ mod integration {
                     pipe.output.clear();
                     pipe.input.push_front(reply);
                 }
-                if index % cadence == 0 {
-                    let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                let world = layout.snapshot(vm.tape.bytes()).unwrap();
+                let previous = u32::from(last_tick) * u32::from(hz) / 60;
+                let current = u32::from(world.tick) * u32::from(hz) / 60;
+                last_tick = world.tick;
+                // Replay packets can advance several simulation ticks at once.
+                // Present at the sampled state when at least one slot elapsed.
+                for _ in 0..current.saturating_sub(previous).min(2) {
                     renderer.draw_with_pose(
                         &world,
                         lens,
@@ -891,6 +897,7 @@ mod integration {
                             kinetic_weapon: Some(native::WeaponPose {
                                 sprint: actors.sprint_visual,
                                 sliding: actors.sliding,
+                                layered_viewmodel,
                                 ..native::WeaponPose::default()
                             }),
                         },
@@ -900,7 +907,7 @@ mod integration {
             panic!("replay did not finish");
         };
         for victory in [false, true] {
-            let frequent = run(1, victory);
+            let frequent = run(60, victory, false);
             assert!(frequent.4.len() > 1);
             assert!(
                 frequent.4.iter().flatten().any(|&(x, y)| {
@@ -908,7 +915,9 @@ mod integration {
                 }),
                 "expected an actor to move off the middle of its tile"
             );
-            assert_eq!(frequent, run(7, victory));
+            for (hz, layered) in [(30, false), (120, false), (60, true)] {
+                assert_eq!(frequent, run(hz, victory, layered));
+            }
         }
     }
 

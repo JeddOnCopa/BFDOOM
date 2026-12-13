@@ -253,7 +253,7 @@ pub fn entries(screen: Screen) -> &'static [(&'static str, Action)] {
             ("Resolution", A::Change(Setting::Resolution)),
             ("FPS limit", A::Change(Setting::FrameLimit)),
             ("Effects", A::Change(Setting::Effects)),
-            ("Pistol viewmodel", A::Change(Setting::Pistol)),
+            ("Weapon viewmodels", A::Change(Setting::Pistol)),
             ("Restore defaults", A::Change(Setting::Reset)),
             ("Back", A::Back),
         ],

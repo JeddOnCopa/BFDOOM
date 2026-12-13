@@ -853,7 +853,10 @@ fn kinetic_viewmodel(
     };
     let (sway_x, sway_y) = if effects { sway } else { (0.0, 0.0) };
     let ring = weapon_vibration(world.tick, shot, vibration);
-    if world.precise_vertical && slot == 0 && !layered_viewmodel {
+    // BFS supplies the presentation adapter for both Nightfall and Genesis.
+    if let Some(weapon) =
+        crate::viewmodel::volume::Weapon::from_slot(slot).filter(|_| !layered_viewmodel)
+    {
         let vertical = f64::from(world.vertical_velocity) / 24.0;
         let stance = (192.0 - f64::from(world.spatial_eye() - world.vertical_position)) / 192.0;
         crate::viewmodel::volume::draw(
@@ -862,6 +865,9 @@ fn kinetic_viewmodel(
             view,
             weapon_depth,
             crate::viewmodel::volume::Pose {
+                weapon,
+                swing: (f32::from(world.swing) / 8.0).clamp(0.0, 1.0),
+                guard: slot == 2 && world.hud[3] != 0,
                 ads: ads as f32,
                 sprint: sprint as f32,
                 sliding,

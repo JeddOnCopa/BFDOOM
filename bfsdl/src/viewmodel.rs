@@ -490,6 +490,7 @@ pub mod volume {
         center: Point,
         half: Point,
         color: [u8; 3],
+        taper: f32,
     }
 
     const fn part(center: Point, half: Point, color: [u8; 3]) -> BoxPart {
@@ -497,14 +498,144 @@ pub mod volume {
             center,
             half,
             color,
+            taper: 1.0,
         }
     }
 
-    const FRAME: [BoxPart; 8] = [
+    const fn tapered(center: Point, half: Point, color: [u8; 3], taper: f32) -> BoxPart {
+        BoxPart {
+            taper,
+            ..part(center, half, color)
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Weapon {
+        Pistol,
+        Shotgun,
+        Knife,
+        Rifle,
+    }
+
+    impl Weapon {
+        pub fn from_slot(slot: u8) -> Option<Self> {
+            match slot {
+                0 => Some(Self::Pistol),
+                1 => Some(Self::Shotgun),
+                2 => Some(Self::Knife),
+                3 => Some(Self::Rifle),
+                _ => None,
+            }
+        }
+
+        fn profile(self) -> Model {
+            match self {
+                Self::Pistol => Model {
+                    mesh: &PISTOL,
+                    support: [0.0; 3],
+                    muzzle: Some(2.43),
+                    cycle: 1,
+                },
+                Self::Shotgun => Model {
+                    mesh: &SHOTGUN,
+                    support: [0.0, 0.0, 0.58],
+                    muzzle: Some(3.22),
+                    cycle: 3,
+                },
+                Self::Knife => Model {
+                    mesh: &KNIFE,
+                    support: [0.0; 3],
+                    muzzle: None,
+                    cycle: usize::MAX,
+                },
+                Self::Rifle => Model {
+                    mesh: &RIFLE,
+                    support: [0.0, 0.01, 0.45],
+                    muzzle: Some(3.32),
+                    cycle: 1,
+                },
+            }
+        }
+    }
+
+    struct Model {
+        mesh: &'static [BoxPart],
+        support: Point,
+        muzzle: Option<f32>,
+        cycle: usize,
+    }
+
+    const DARK_STEEL: [u8; 3] = [52, 67, 73];
+    const BRIGHT_STEEL: [u8; 3] = [204, 218, 222];
+    const POLYMER: [u8; 3] = [48, 57, 51];
+    const WOOD: [u8; 3] = [119, 75, 48];
+
+    // The common optical axis passes through these front and rear attachments.
+    const fn sight(z: f32) -> [BoxPart; 4] {
+        [
+            part([0.0, 0.010, z], [0.026, 0.012, 0.045], [185, 214, 167]),
+            part([-0.053, 0.010, 1.29], [0.022, 0.012, 0.036], [42, 54, 61]),
+            part([0.053, 0.010, 1.29], [0.022, 0.012, 0.036], [42, 54, 61]),
+            part([0.0, 0.025, 1.29], [0.075, 0.008, 0.036], [42, 54, 61]),
+        ]
+    }
+
+    const SHOTGUN: [BoxPart; 10] = {
+        let [front, left, right, base] = sight(2.91);
+        [
+            tapered([0.0, 0.145, 1.63], [0.151, 0.085, 0.46], DARK_STEEL, 0.82),
+            part([0.0, 0.077, 2.44], [0.048, 0.047, 0.71], [86, 103, 109]),
+            part([0.0, 0.181, 2.36], [0.040, 0.036, 0.60], DARK_STEEL),
+            tapered([0.0, 0.197, 2.12], [0.133, 0.065, 0.30], WOOD, 0.86),
+            tapered([0.0, 0.225, 1.13], [0.113, 0.131, 0.27], WOOD, 0.66),
+            part([0.0, 0.052, 2.91], [0.034, 0.023, 0.07], DARK_STEEL),
+            front,
+            left,
+            right,
+            base,
+        ]
+    };
+    const RIFLE: [BoxPart; 12] = {
+        let [front, left, right, base] = sight(2.89);
+        [
+            tapered([0.0, 0.148, 1.70], [0.139, 0.091, 0.43], DARK_STEEL, 0.93),
+            part([0.0, 0.078, 1.76], [0.103, 0.032, 0.44], [85, 99, 104]),
+            tapered([0.0, 0.11, 2.42], [0.116, 0.070, 0.36], POLYMER, 0.75),
+            part([0.0, 0.089, 2.97], [0.035, 0.035, 0.28], DARK_STEEL),
+            part([0.0, 0.089, 3.27], [0.055, 0.054, 0.07], DARK_STEEL),
+            tapered(
+                [0.0, 0.271, 1.90],
+                [0.077, 0.111, 0.105],
+                [72, 86, 78],
+                0.74,
+            ),
+            tapered([0.0, 0.262, 1.37], [0.080, 0.116, 0.10], POLYMER, 0.82),
+            part([0.0, 0.049, 2.88], [0.037, 0.025, 0.075], DARK_STEEL),
+            front,
+            left,
+            right,
+            base,
+        ]
+    };
+    const KNIFE: [BoxPart; 4] = [
+        tapered([0.0, 0.262, 1.37], [0.052, 0.047, 0.25], POLYMER, 0.80),
+        part([0.0, 0.255, 1.65], [0.095, 0.024, 0.041], DARK_STEEL),
+        tapered([0.0, 0.249, 1.96], [0.074, 0.015, 0.31], BRIGHT_STEEL, 0.65),
+        tapered([0.0, 0.249, 2.40], [0.048, 0.010, 0.13], BRIGHT_STEEL, 0.04),
+    ];
+
+    const PISTOL: [BoxPart; 10] = [
         part([0.0, 0.125, 1.69], [0.125, 0.074, 0.52], [75, 89, 95]),
         part([0.0, 0.063, 1.78], [0.112, 0.045, 0.54], [108, 128, 136]),
         part([0.0, 0.092, 2.33], [0.09, 0.058, 0.025], [64, 76, 83]),
-        part([0.0, 0.252, 1.29], [0.098, 0.145, 0.131], [104, 69, 52]),
+        tapered([0.0, 0.252, 1.29], [0.098, 0.145, 0.131], WOOD, 0.82),
+        part([0.0, 0.124, 1.31], [0.144, 0.023, 0.075], DARK_STEEL),
+        tapered(
+            [0.0, 0.093, 2.23],
+            [0.117, 0.048, 0.079],
+            [79, 96, 104],
+            0.76,
+        ),
         part([0.0, 0.010, 2.18], [0.018, 0.012, 0.045], [185, 214, 167]),
         // A cutout between two posts leaves the front sight visible at full ADS.
         part([-0.053, 0.010, 1.29], [0.022, 0.012, 0.036], [42, 54, 61]),
@@ -518,7 +649,11 @@ pub mod volume {
         part([-0.26, 0.467, 1.09], [0.128, 0.138, 0.29], [29, 62, 66]),
     ];
 
+    #[derive(Clone, Copy)]
     pub struct Pose {
+        pub weapon: Weapon,
+        pub swing: f32,
+        pub guard: bool,
         pub ads: f32,
         pub sprint: f32,
         pub sliding: bool,
@@ -552,22 +687,31 @@ pub mod volume {
     }
 
     fn root(pose: &Pose) -> Transform {
-        let hip = 1.0 - pose.ads;
+        let knife = pose.weapon == Weapon::Knife;
+        let hip = if knife { 1.0 } else { 1.0 - pose.ads };
+        let attack = if knife { pose.swing } else { 0.0 };
+        let guard = if knife && pose.guard { 1.0 } else { 0.0 };
         let reload = (std::f32::consts::PI * f32::from(pose.reload) / 45.0).sin();
         let switching = (std::f32::consts::PI * f32::from(pose.switching) / 15.0).sin();
         Transform {
             shift: [
-                hip * (0.36 + 0.19 * pose.sprint + pose.motion[0]) + pose.shake,
+                hip * (0.36 + 0.19 * pose.sprint + pose.motion[0]) + pose.shake
+                    - attack * 0.42
+                    - guard * 0.17,
                 hip * (0.16 + pose.motion[1]) + 0.21 * reload + 0.27 * switching
-                    - pose.recoil * 0.04,
-                -pose.recoil * 0.07,
+                    - pose.recoil * 0.04
+                    - attack * 0.24
+                    - guard * 0.16,
+                -pose.recoil * 0.07 + attack * 0.12,
             ],
-            yaw: hip * (-0.18 - 0.19 * pose.sprint),
+            yaw: hip * (-0.18 - 0.19 * pose.sprint) - attack * 0.53 - guard * 0.25,
             roll: if pose.sliding {
                 0.35
             } else {
                 -0.42 * pose.sprint
-            } + reload * 0.20,
+            } + reload * 0.20
+                + attack * 0.40
+                - guard * 0.33,
         }
     }
 
@@ -688,8 +832,15 @@ pub mod volume {
         fn mesh(&mut self, part: BoxPart, root: Transform, light: f32) {
             let vertices: [Point; 8] = std::array::from_fn(|index| {
                 root.apply(std::array::from_fn(|axis| {
+                    let taper = if axis < 2 && index & 4 != 0 {
+                        part.taper
+                    } else {
+                        1.0
+                    };
                     part.center[axis]
-                        + part.half[axis] * if index & (1 << axis) == 0 { -1.0 } else { 1.0 }
+                        + part.half[axis]
+                            * taper
+                            * if index & (1 << axis) == 0 { -1.0 } else { 1.0 }
                 }))
             });
             let all_visible = vertices.iter().all(|p| p[2] >= NEAR);
@@ -747,33 +898,58 @@ pub mod volume {
             pixel,
         };
         let transform = root(&pose);
+        let model = pose.weapon.profile();
         let light = pose.recoil * 48.0;
         for (index, mut hand) in HANDS.into_iter().enumerate() {
-            if index >= 2 && (pose.sprint > 0.65 || pose.sliding) {
+            if index >= 2 && (pose.sprint > 0.65 || pose.sliding || model.muzzle.is_none()) {
                 continue;
             }
-            if index >= 2 && pose.reload != 0 {
-                hand.center[1] += 0.1;
+            if index >= 2 {
+                for (center, offset) in hand.center.iter_mut().zip(model.support) {
+                    *center += offset;
+                }
+                if pose.reload != 0 {
+                    hand.center[1] += 0.10;
+                }
             }
             raster.mesh(hand, transform, light * 0.55);
         }
-        for (index, mut gun) in FRAME.into_iter().enumerate() {
-            if index == 1 {
+        for (index, mut gun) in model.mesh.iter().copied().enumerate() {
+            if index == model.cycle {
                 gun.center[2] -= pose.recoil * 0.10;
             }
             raster.mesh(gun, transform, light);
         }
-        if (7..=36).contains(&pose.reload) {
+        if (7..=36).contains(&pose.reload) && model.muzzle.is_some() {
             let phase = f32::from(36 - pose.reload) / 29.0;
-            let magazine = part(
-                [0.24 - phase * 0.18, 0.49 - phase * 0.20, 1.34],
-                [0.057, 0.113, 0.064],
-                [64, 72, 78],
-            );
+            let magazine = match pose.weapon {
+                Weapon::Shotgun => tapered(
+                    [0.19 - phase * 0.13, 0.47 - phase * 0.17, 1.85],
+                    [0.036, 0.036, 0.084],
+                    [155, 86, 54],
+                    0.84,
+                ),
+                Weapon::Rifle => tapered(
+                    [0.23 - phase * 0.16, 0.50 - phase * 0.22, 1.88],
+                    [0.070, 0.119, 0.094],
+                    POLYMER,
+                    0.78,
+                ),
+                _ => part(
+                    [0.24 - phase * 0.18, 0.49 - phase * 0.20, 1.34],
+                    [0.057, 0.113, 0.064],
+                    DARK_STEEL,
+                ),
+            };
             raster.mesh(magazine, transform, 0.0);
         }
-        if pose.recoil > 0.50 {
-            let flash = part([0.0, 0.085, 2.43], [0.15, 0.105, 0.04], [253, 165, 56]);
+        if let Some(z) = model.muzzle.filter(|_| pose.recoil > 0.50) {
+            let spread = if pose.weapon == Weapon::Shotgun {
+                0.22
+            } else {
+                0.15
+            };
+            let flash = tapered([0.0, 0.085, z], [spread, 0.105, 0.085], [253, 165, 56], 0.2);
             raster.mesh(flash, transform, 45.0);
         }
     }
@@ -782,9 +958,73 @@ pub mod volume {
     mod tests {
         use super::*;
 
+        fn pose(weapon: Weapon) -> Pose {
+            Pose {
+                weapon,
+                swing: 0.0,
+                guard: false,
+                ads: 0.0,
+                sprint: 0.0,
+                sliding: false,
+                recoil: 0.0,
+                shake: 0.0,
+                reload: 0,
+                switching: 0,
+                motion: [0.0; 2],
+            }
+        }
+
+        #[test]
+        fn weapon_models_keep_distinct_silhouettes_and_reuse_depth() {
+            let mut depth = Vec::new();
+            let mut silhouettes = Vec::new();
+            for slot in 0..4 {
+                let mut state = pose(Weapon::from_slot(slot).unwrap());
+                let mut rgb = vec![0; 320 * 188 * 3];
+                draw(&mut rgb, 320, 188, &mut depth, state);
+                let silhouette: Vec<_> = rgb.chunks_exact(3).map(|pixel| pixel != [0; 3]).collect();
+                assert!(silhouette.iter().any(|&covered| covered));
+                assert!(!silhouettes.contains(&silhouette));
+                silhouettes.push(silhouette);
+                let retained = depth.capacity();
+                let original = rgb.clone();
+                if slot == 2 {
+                    state.guard = true;
+                } else {
+                    state.reload = 24;
+                }
+                rgb.fill(0);
+                draw(&mut rgb, 320, 188, &mut depth, state);
+                assert_ne!(rgb, original);
+                assert_eq!(depth.capacity(), retained);
+            }
+            assert_eq!(Weapon::from_slot(4), None);
+        }
+
+        #[test]
+        fn all_firearms_show_the_front_sight_at_stable_ads() {
+            for weapon in [Weapon::Pistol, Weapon::Shotgun, Weapon::Rifle] {
+                let mut state = pose(weapon);
+                state.ads = 1.0;
+                for (width, height) in [(320, 188), (640, 348), (960, 528)] {
+                    let mut rgb = vec![0; width * height * 3];
+                    draw(&mut rgb, width, height, &mut Vec::new(), state);
+                    let offset = (height / 2 * width + width / 2) * 3;
+                    let sight = &rgb[offset..offset + 3];
+                    assert!(
+                        sight[1] > 150 && sight[0] > sight[2],
+                        "{weapon:?} at {width}: {sight:?}"
+                    );
+                }
+            }
+        }
+
         #[test]
         fn ads_sight_axis_stays_centered_at_all_viewport_sizes() {
             let transform = root(&Pose {
+                weapon: Weapon::Pistol,
+                swing: 0.0,
+                guard: false,
                 ads: 1.0,
                 sprint: 0.0,
                 sliding: false,
@@ -820,6 +1060,9 @@ pub mod volume {
                     height,
                     &mut Vec::new(),
                     Pose {
+                        weapon: Weapon::Pistol,
+                        swing: 0.0,
+                        guard: false,
                         ads: 1.0,
                         sprint: 0.0,
                         sliding: false,
