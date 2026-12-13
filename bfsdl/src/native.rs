@@ -127,6 +127,7 @@ struct Sprite {
     side: f64,
     material: u8,
     phase: u8,
+    body: Option<hostility::Pose>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -172,11 +173,39 @@ impl EnemyPose {
     }
 }
 
+#[path = "hostility.rs"]
+mod hostility;
+
+#[derive(Default)]
+struct ReticleMotion(Option<(f64, Instant)>);
+
+fn sprint_opacity(sprint: f64) -> f64 {
+    let t = ((sprint - 0.45) / 0.30).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+impl ReticleMotion {
+    fn observe(&mut self, radius: u8, now: Instant) -> f64 {
+        let target = f64::from(radius);
+        let radius = self.0.map_or(target, |(previous, stamp)| {
+            let elapsed = now.saturating_duration_since(stamp).as_secs_f64();
+            target + (previous - target) * (-elapsed / 0.045).exp()
+        });
+        self.0 = Some((radius, now));
+        radius
+    }
+}
+
 #[derive(Default)]
 pub struct Renderer {
     viewmodel_time: Duration,
     weapon_depth: Vec<f32>,
     actor_raster_time: Duration,
+    reticle_motion: ReticleMotion,
+    reticle_key: Option<(u8, u8)>,
+    hostility_preview: bool,
+    body_depth: Vec<f32>,
+    body_motion: hostility::Motion,
     depths: Vec<f64>,
     hits: Vec<Option<Hit>>,
     sprites: Vec<Sprite>,
@@ -465,17 +494,22 @@ fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
 }
 
 impl Renderer {
+    pub fn enable_hostility_preview(&mut self, enabled: bool) {
+        self.hostility_preview = enabled;
+    }
+
     pub fn actor_raster_time(&self) -> Duration {
         self.actor_raster_time
     }
 
-    pub fn buffer_capacities(&self) -> [usize; 5] {
+    pub fn buffer_capacities(&self) -> [usize; 6] {
         [
             self.depths.capacity(),
             self.hits.capacity(),
             self.sprites.capacity(),
             self.map.capacity(),
             self.weapon_depth.capacity(),
+            self.body_depth.capacity(),
         ]
     }
 
@@ -600,7 +634,7 @@ impl Renderer {
         let actor_started = Instant::now();
         self.sprites.clear();
         let sprites = &mut self.sprites;
-        let mut register = |x, y, material, phase, pose| {
+        let mut register = |x, y, material, phase, pose, body| {
             let (dx, dy) = (x - origin.0, y - origin.1);
             let depth = dx * fx + dy * fy;
             if depth >= NEAR {
@@ -611,10 +645,17 @@ impl Renderer {
                     side,
                     material,
                     phase,
+                    body,
                 });
             }
         };
-        for (actor, (x, y)) in world.actors.into_iter().zip(enemies) {
+        // Limit the prototype to the first sentry. The other slots retain sprites.
+        let prototype = self
+            .hostility_preview
+            .then(|| world.actors.iter().position(|a| a.kind == b'E'))
+            .flatten();
+        let now = Instant::now();
+        for (index, (actor, (x, y))) in world.actors.into_iter().zip(enemies).enumerate() {
             if actor.hp != 0 || actor.timer != 0 {
                 register(
                     x,
@@ -626,6 +667,10 @@ impl Renderer {
                     } else {
                         EnemyPose::default()
                     },
+                    (prototype == Some(index)).then(|| {
+                        self.body_motion
+                            .observe(world.hud[7], index, (x, y), actor, now)
+                    }),
                 );
             }
         }
@@ -640,6 +685,7 @@ impl Renderer {
                         tile,
                         0,
                         EnemyPose::default(),
+                        None,
                     );
                 }
             }
@@ -647,7 +693,22 @@ impl Renderer {
         self.sprites
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth));
         for sprite in &self.sprites {
-            self.sprite(*sprite, lens, horizon, eye, view, rgb, options.effects);
+            if let Some(pose) = sprite.body.filter(|_| sprite.depth > 0.35) {
+                hostility::draw(
+                    &mut self.body_depth,
+                    &self.depths,
+                    rgb,
+                    lens,
+                    horizon,
+                    eye,
+                    (sprite.side, sprite.depth),
+                    pose,
+                    options.effects,
+                    (fx, fy),
+                );
+            } else {
+                self.sprite(*sprite, lens, horizon, eye, view, rgb, options.effects);
+            }
         }
         self.actor_raster_time = actor_started.elapsed();
         if hitboxes {
@@ -692,8 +753,15 @@ impl Renderer {
         let frame = hybrid::overlay_frame(&world.hud, (map_w, map_h), &self.map);
         hybrid::overlay(&frame, lens.size, options, rgb, font, reticle.is_none());
         if let Some((radius, ads, sprint)) = reticle {
-            if world.hud[4] == 0 && world.hud[5] == 0 && sprint < 0.65 && ads < 0.9 {
-                gunplay_reticle(rgb, lens, world.hud[1], radius);
+            let key = Some((world.hud[7], world.hud[1]));
+            if self.reticle_key != key {
+                self.reticle_key = key;
+                self.reticle_motion = ReticleMotion::default();
+            }
+            let smooth = self.reticle_motion.observe(radius, Instant::now());
+            let opacity = sprint_opacity(sprint);
+            if world.hud[4] == 0 && world.hud[5] == 0 && opacity > 0.0 && ads < 0.9 {
+                gunplay_reticle(rgb, lens, world.hud[1], smooth, opacity);
             }
         }
         raycasting
@@ -814,22 +882,31 @@ impl Renderer {
     }
 }
 
-fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: u8) {
+fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: f64, opacity: f64) {
     let (width, height) = lens.size;
     let view = height - 12;
     let scale = (width / 320).max(1) as isize;
-    let gap = ((lens.focal * f64::from(radius) / 256.0).round() as isize).max(scale * 2);
+    let gap = ((lens.focal * radius / 256.0).round() as isize).max(scale * 2);
     let mut pixel = |dx: isize, dy: isize| {
         let (x, y) = (width as isize / 2 + dx, view as isize / 2 + dy);
         if x > 0 && x < width as isize - 1 && y > 0 && y < view as isize - 1 {
             let (x, y) = (x as usize, y as usize);
+            let blend = |rgb: &mut [u8], px: usize, py: usize, tint: [u8; 3]| {
+                let offset = (py * width + px) * 3;
+                for (channel, target) in rgb[offset..offset + 3].iter_mut().zip(tint) {
+                    *channel = (f64::from(*channel) * (1.0 - opacity) + f64::from(target) * opacity)
+                        .round() as u8;
+                }
+            };
             for (px, py) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
                 let index = (py * width + px) * 3;
                 if rgb[index..index + 3] != [223, 246, 245] {
-                    put(rgb, width, px, py, [18, 23, 31]);
+                    if opacity == 1.0 {
+                        blend(rgb, px, py, [18, 23, 31]);
+                    }
                 }
             }
-            put(rgb, width, x, y, [223, 246, 245]);
+            blend(rgb, x, y, [223, 246, 245]);
         }
     };
     pixel(0, 0);
@@ -864,6 +941,25 @@ mod gunplay_reticle_tests {
     use super::*;
 
     #[test]
+    fn sprint_cutoff_reproduction_and_time_based_recovery() {
+        let samples = [0.64, 0.65, 0.66];
+        assert_eq!(samples.map(|value| value < 0.65), [true, false, false]);
+        let fade = samples.map(sprint_opacity);
+        assert!(fade[0] > fade[1] && fade[1] > fade[2]);
+        assert!(fade[0] - fade[2] < 0.11);
+        let run = |step| {
+            let mut state = ReticleMotion::default();
+            let start = Instant::now();
+            state.observe(8, start);
+            for ms in (0..90).step_by(step) {
+                state.observe(26, start + Duration::from_millis(ms));
+            }
+            state.observe(26, start + Duration::from_millis(90))
+        };
+        assert!((run(30) - run(15)).abs() < 1e-9);
+    }
+
+    #[test]
     fn shotgun_arc_tracks_the_projected_query_radius_at_each_fov() {
         for size in [(320, 200), (640, 360), (960, 540)] {
             for fov in [60.0, 75.0, 90.0, 105.0] {
@@ -871,7 +967,7 @@ mod gunplay_reticle_tests {
                 let radius = 26;
                 let expected = (lens.focal * f64::from(radius) / 256.0).round() as usize;
                 let mut rgb = vec![0; size.0 * size.1 * 3];
-                gunplay_reticle(&mut rgb, lens, 1, radius);
+                gunplay_reticle(&mut rgb, lens, 1, f64::from(radius), 1.0);
                 let mid = (size.1 - 12) / 2 * size.0 + size.0 / 2;
                 for side in [mid - expected, mid + expected] {
                     assert_eq!(rgb[side * 3..side * 3 + 3], [223, 246, 245]);
@@ -886,7 +982,7 @@ mod gunplay_reticle_tests {
             let lens = Lens::new(size, size.0, 90.0).unwrap();
             let draw = |slot, radius| {
                 let mut rgb = vec![0; size.0 * size.1 * 3];
-                gunplay_reticle(&mut rgb, lens, slot, radius);
+                gunplay_reticle(&mut rgb, lens, slot, f64::from(radius), 1.0);
                 rgb
             };
             let variants = [draw(0, 8), draw(1, 8), draw(2, 0), draw(3, 8)];
@@ -1292,6 +1388,7 @@ mod tests {
         };
         let mut pixels = vec![0; 320 * 200 * 3];
         let enemy = Sprite {
+            body: None,
             pose: EnemyPose::default(),
             depth: 3.0,
             side: 0.0,

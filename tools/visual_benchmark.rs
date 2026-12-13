@@ -244,6 +244,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut vm = vm::Vm::new(30_000)?;
     let mut pipe = Pipe::default();
     let mut renderer = native::Renderer::default();
+    renderer.enable_hostility_preview(std::env::var_os("BFENGINE_BENCH_HOSTILITY").is_some());
     let native = if let Some(rays) = native_rays {
         if vm.resume(&program, &mut pipe, 5_000_000, &mut ())? != vm::Stop::WaitingForInput {
             return Err("Native core failed to initialize".into());
@@ -485,6 +486,7 @@ mod integration {
             let mut host = spatial_protocol::SpatialActors::default();
             host.enable_gunplay_preview(true);
             let mut raster = native::Renderer::default();
+            raster.enable_hostility_preview(hz == 120);
             let lens = native::Lens::new((160, 100), 160, 90.0).unwrap();
             let mut pixels = Vec::new();
             let mut radii = Vec::new();

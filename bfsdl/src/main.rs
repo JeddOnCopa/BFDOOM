@@ -34,6 +34,7 @@ struct Args {
     source: Option<PathBuf>,
     bindings: Option<PathBuf>,
     extended_knife: bool,
+    hostility_preview: bool,
     gunplay_preview: bool,
     layered_viewmodel: bool,
     mouse_off: bool,
@@ -61,13 +62,14 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--gunplay-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--bindings") => {
                 args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
             }
             Some("--layered-viewmodel") => args.layered_viewmodel = true,
+            Some("--hostility-preview") => args.hostility_preview = true,
             Some("--extended-knife") => args.extended_knife = true,
             Some("--gunplay-preview") => args.gunplay_preview = true,
             Some("--no-mouse") => args.mouse_off = true,
@@ -149,6 +151,9 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.hostility_preview && !args.native {
+        return Err("--hostility-preview requires --native".into());
     }
     if args.gunplay_preview && !args.native {
         return Err("--gunplay-preview requires --native".into());
@@ -472,6 +477,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
         None
     };
     let mut native_renderer = native::Renderer::default();
+    native_renderer.enable_hostility_preview(args.hostility_preview);
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let mut window = video

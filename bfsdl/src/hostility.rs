@@ -1,0 +1,353 @@
+use super::{put, shade, span, Actor, Instant, Lens, NEAR};
+use crate::viewmodel::volume::FACES;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Pose {
+    stride: f64,
+    swing: f64,
+    facing: Option<(f64, f64)>,
+    brace: f64,
+    recoil: f64,
+    death: f64,
+}
+
+#[derive(Default)]
+pub(super) struct Motion {
+    key: Option<(u8, usize)>,
+    sample: Option<((f64, f64), Instant)>,
+    distance: f64,
+    pose: Pose,
+}
+
+impl Motion {
+    pub(super) fn observe(
+        &mut self,
+        level: u8,
+        slot: usize,
+        position: (f64, f64),
+        actor: Actor,
+        now: Instant,
+    ) -> Pose {
+        if self.key != Some((level, slot)) {
+            *self = Self {
+                key: Some((level, slot)),
+                ..Self::default()
+            };
+        }
+        if let Some((previous, stamp)) = self.sample {
+            let elapsed = now.saturating_duration_since(stamp).as_secs_f64();
+            let delta = (position.0 - previous.0, position.1 - previous.1);
+            let distance = delta.0.hypot(delta.1);
+            let fade = 1.0 - (-elapsed * 16.0).exp();
+            if (1e-6..0.35).contains(&distance) {
+                self.distance += distance;
+                let direction = (delta.0 / distance, delta.1 / distance);
+                let old = self.pose.facing.unwrap_or(direction);
+                self.pose.facing = Some((
+                    old.0 + (direction.0 - old.0) * fade,
+                    old.1 + (direction.1 - old.1) * fade,
+                ));
+            }
+            let speed = if distance < 0.35 {
+                (distance / elapsed.max(0.001) / 1.3).min(1.0)
+            } else {
+                0.0
+            };
+            self.pose.stride += (speed - self.pose.stride) * fade;
+            let remaining = f64::from(actor.timer.min(10)) / 10.0;
+            self.pose.brace +=
+                (remaining * f64::from(u8::from(actor.phase == 2)) - self.pose.brace) * fade;
+            self.pose.recoil +=
+                (remaining * f64::from(u8::from(actor.phase == 3)) - self.pose.recoil) * fade;
+            if actor.hp == 0 {
+                self.pose.death = (self.pose.death + elapsed * 7.5).min(1.0);
+            }
+        }
+        self.sample = Some((position, now));
+        self.pose.swing = (self.distance * 23.0).sin() * self.pose.stride * (1.0 - self.pose.death);
+        self.pose
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Part {
+    center: [f64; 3],
+    half: [f64; 3],
+    taper: f64,
+    color: [u8; 3],
+}
+
+const ARMOR: [u8; 3] = [112, 76, 107];
+const SUIT: [u8; 3] = [58, 49, 69];
+const TRIM: [u8; 3] = [166, 104, 111];
+
+fn body(pose: Pose, effects: bool) -> [Part; 13] {
+    let part = |center, half, taper, color| Part {
+        center,
+        half,
+        taper,
+        color,
+    };
+    let swing = pose.swing * 0.047;
+    let thrust = pose.brace * 0.055;
+    let glow = [
+        190 + if effects {
+            (pose.recoil * 32.0) as u8
+        } else {
+            0
+        },
+        113,
+        77,
+    ];
+    [
+        part([0.0, 0.340, 0.0], [0.120, 0.055, 0.076], 0.86, SUIT),
+        part([0.0, 0.475, 0.0], [0.135, 0.106, 0.085], 0.77, ARMOR),
+        part([0.0, 0.584, 0.0], [0.047, 0.027, 0.044], 0.91, SUIT),
+        part([0.0, 0.685, 0.0], [0.082, 0.093, 0.079], 0.84, ARMOR),
+        part([0.0, 0.686, -0.074], [0.066, 0.017, 0.010], 0.95, glow),
+        part([-0.143, 0.508, 0.0], [0.026, 0.065, 0.043], 0.72, TRIM),
+        part([0.143, 0.508, 0.0], [0.026, 0.065, 0.043], 0.72, TRIM),
+        part(
+            [-0.141, 0.399 + thrust * 0.5, -thrust - swing * 0.2],
+            [0.025, 0.058, 0.039],
+            0.74,
+            SUIT,
+        ),
+        part(
+            [0.141, 0.399 + thrust * 0.5, -thrust + swing * 0.2],
+            [0.025, 0.058, 0.039],
+            0.74,
+            SUIT,
+        ),
+        part(
+            [-0.139, 0.335 + thrust, -thrust - swing * 0.2],
+            [0.025, 0.024, 0.030],
+            0.68,
+            ARMOR,
+        ),
+        part(
+            [0.139, 0.335 + thrust, -thrust + swing * 0.2],
+            [0.025, 0.024, 0.030],
+            0.68,
+            ARMOR,
+        ),
+        part(
+            [-0.069, 0.165 + swing.abs() * 0.25, swing],
+            [0.053, 0.164 - swing.abs() * 0.25, 0.059],
+            0.73,
+            SUIT,
+        ),
+        part(
+            [0.069, 0.165 + swing.abs() * 0.25, -swing],
+            [0.053, 0.164 - swing.abs() * 0.25, 0.059],
+            0.73,
+            SUIT,
+        ),
+    ]
+}
+
+type Vertex = [f64; 3];
+
+fn edge(a: Vertex, b: Vertex, x: f64, y: f64) -> f64 {
+    (x - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0])
+}
+
+struct Raster<'a> {
+    depths: &'a mut [f32],
+    walls: &'a [f64],
+    rgb: &'a mut [u8],
+    lens: Lens,
+    bounds: (usize, usize, usize, usize),
+}
+
+impl Raster<'_> {
+    fn triangle(&mut self, [a, b, c]: [Vertex; 3], color: [u8; 3]) {
+        let area = edge(a, b, c[0], c[1]);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let (left, top, right, bottom) = self.bounds;
+        let xs = span(a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]), right);
+        let ys = span(a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]), bottom);
+        let width = self.lens.size.0;
+        for y in ys.start.max(top)..ys.end {
+            for x in xs.start.max(left)..xs.end {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let w = [
+                    edge(b, c, px, py) / area,
+                    edge(c, a, px, py) / area,
+                    edge(a, b, px, py) / area,
+                ];
+                if w.iter().any(|&weight| weight < 0.0) {
+                    continue;
+                }
+                let inverse = w[0] * a[2] + w[1] * b[2] + w[2] * c[2];
+                let index = (y - top) * (right - left) + x - left;
+                if inverse as f32 > self.depths[index]
+                    && inverse > self.walls[x * self.lens.rays / width].recip()
+                {
+                    self.depths[index] = inverse as f32;
+                    let grain = (((w[1] * 8.0) as u8 ^ (w[2] * 8.0) as u8) & 1) * 7;
+                    put(
+                        self.rgb,
+                        width,
+                        x,
+                        y,
+                        color.map(|channel| channel.saturating_sub(grain)),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    depths: &mut Vec<f32>,
+    walls: &[f64],
+    rgb: &mut [u8],
+    lens: Lens,
+    horizon: f64,
+    eye: f64,
+    (side, depth): (f64, f64),
+    pose: Pose,
+    effects: bool,
+    (fx, fy): (f64, f64),
+) {
+    let (width, height) = lens.size;
+    let (sin, cos) = pose
+        .facing
+        .map(|(dx, dy)| {
+            let yaw = (dy * fx - dx * fy).atan2(-(dx * fx + dy * fy));
+            yaw.sin_cos()
+        })
+        .unwrap_or((0.0, 1.0));
+    let project = |x: f64, y: f64, z: f64| {
+        let scale = lens.focal / z;
+        [
+            width as f64 * 0.5 + x * scale,
+            horizon + (eye - y) * scale,
+            z.recip(),
+        ]
+    };
+    let frame = [depth - 0.24, depth + 0.24].into_iter().flat_map(|z| {
+        [side - 0.24, side + 0.24]
+            .into_iter()
+            .flat_map(move |x| [0.0, 0.81].into_iter().map(move |y| project(x, y, z)))
+    });
+    let (mut left, mut top, mut right, mut bottom) = (width, height - 12, 0, 0);
+    for [x, y, _] in frame {
+        left = left.min(x.floor().clamp(0.0, width as f64) as usize);
+        top = top.min(y.floor().clamp(0.0, (height - 12) as f64) as usize);
+        right = right.max(x.ceil().clamp(0.0, width as f64) as usize);
+        bottom = bottom.max(y.ceil().clamp(0.0, (height - 12) as f64) as usize);
+    }
+    if left >= right || top >= bottom {
+        return;
+    }
+    depths.resize((right - left) * (bottom - top), 0.0);
+    depths.fill(0.0);
+    let mut raster = Raster {
+        depths,
+        walls,
+        rgb,
+        lens,
+        bounds: (left, top, right, bottom),
+    };
+    for part in body(pose, effects) {
+        let vertices: [Vertex; 8] = std::array::from_fn(|index| {
+            let sign = |axis: usize| {
+                if index & (1usize << axis) == 0usize {
+                    -1.0
+                } else {
+                    1.0
+                }
+            };
+            let taper = if index & 2 == 0 { 1.0 } else { part.taper };
+            let x = part.center[0] + part.half[0] * sign(0) * taper;
+            let y = (part.center[1] + part.half[1] * sign(1)) * (1.0 - 0.84 * pose.death);
+            let z = part.center[2] + part.half[2] * sign(2) * taper;
+            project(side + x * cos + z * sin, y, depth + z * cos - x * sin)
+        });
+        if vertices.iter().any(|v| v[2] >= NEAR.recip()) {
+            continue;
+        }
+        for ([a, b, c, d], tint) in FACES.into_iter().zip([0.83, 1.13, 0.64, 1.08, 0.73, 0.92]) {
+            let color = shade(
+                part.color
+                    .map(|channel| (f64::from(channel) * tint).min(255.0) as u8),
+                depth,
+            );
+            raster.triangle([vertices[a], vertices[b], vertices[c]], color);
+            raster.triangle([vertices[a], vertices[c], vertices[d]], color);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn motion_turns_with_travel_settles_and_resets_on_level_change() {
+        let mut motion = Motion::default();
+        let start = Instant::now();
+        let mut actor = Actor {
+            hp: 5,
+            ..Actor::default()
+        };
+        motion.observe(1, 0, (1.0, 1.0), actor, start);
+        let stamp = |ms| start + std::time::Duration::from_millis(ms);
+        let moving = motion.observe(1, 0, (1.08, 1.0), actor, stamp(60));
+        assert!(moving.stride > 0.2 && moving.swing.abs() > 0.01);
+        assert_eq!(moving.facing, Some((1.0, 0.0)));
+        let idle = motion.observe(1, 0, (1.08, 1.0), actor, stamp(480));
+        assert!(idle.stride < 0.01);
+        actor.hp = 0;
+        assert!(motion.observe(1, 0, (1.08, 1.0), actor, stamp(650)).death > 0.5);
+        actor.hp = 5;
+        assert_eq!(
+            motion.observe(2, 0, (1.08, 1.0), actor, stamp(700)).death,
+            0.0
+        );
+    }
+
+    #[test]
+    fn body_is_grounded_and_occluded_by_nearer_wall() {
+        let lens = Lens::new((320, 200), 320, 90.0).unwrap();
+        let mut depths = Vec::new();
+        let mut rgb = vec![0; 320 * 200 * 3];
+        let mut walls = vec![1.0; 320];
+        draw(
+            &mut depths,
+            &walls,
+            &mut rgb,
+            lens,
+            94.0,
+            0.75,
+            (0.0, 3.0),
+            Pose::default(),
+            true,
+            (1.0, 0.0),
+        );
+        assert!(rgb.iter().all(|&v| v == 0));
+        walls.fill(f64::INFINITY);
+        draw(
+            &mut depths,
+            &walls,
+            &mut rgb,
+            lens,
+            94.0,
+            0.75,
+            (0.0, 3.0),
+            Pose::default(),
+            true,
+            (1.0, 0.0),
+        );
+        assert!(rgb.iter().any(|&v| v != 0));
+        assert!(rgb[188 * 320 * 3..].iter().all(|&v| v == 0));
+        for part in body(Pose::default(), true) {
+            assert!(part.center[1] >= part.half[1] && part.center[1] + part.half[1] <= 0.78);
+        }
+    }
+}
