@@ -517,9 +517,20 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
     #[cfg(test)]
-    if let Some(replay) = args.capture_replay {
-        packets.extend_from_slice(replay);
-    }
+    let mut capture_batches = args
+        .capture_replay
+        .into_iter()
+        .flat_map(|replay| {
+            assert_eq!(replay.len() % 2, 0, "capture packets must be paired");
+            replay
+                .chunks_exact(2)
+                .flat_map(|packet| match packet[0] {
+                    128 => std::iter::repeat_n([128, 1], usize::from(packet[1])),
+                    opcode => std::iter::repeat_n([opcode, packet[1]], 1),
+                })
+                .chain([[128, 2]])
+        })
+        .collect::<VecDeque<_>>();
     let mut display = Display {
         canvas: create_renderer(window, None)?,
         mouse: sdl.mouse(),
@@ -630,6 +641,10 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
         #[cfg(test)]
         if args.capture_replay.is_some() && frames > 0 {
             break;
+        }
+        #[cfg(test)]
+        if let Some(batch) = capture_batches.pop_front() {
+            packets.extend(batch);
         }
         let now = Instant::now();
         if args
@@ -809,6 +824,12 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
         }
         if !finished {
             let due = clock.add(now.duration_since(last));
+            #[cfg(test)]
+            let due = if args.capture_replay.is_some() {
+                0
+            } else {
+                due
+            };
             last = now;
             // Consume one tick at a time while the contextual action is held.
             // A switch committed by BFVM can then remap the button before the next tick.
@@ -900,6 +921,10 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                 if finished {
                     break;
                 }
+            }
+            #[cfg(test)]
+            if !capture_batches.is_empty() {
+                continue;
             }
             let presentation = (!finished && args.native)
                 .then(|| pacer.poll(Instant::now()))
