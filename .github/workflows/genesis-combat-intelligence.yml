@@ -2,6 +2,8 @@ name: Genesis Combat Intelligence Windows validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [validation/arithmetic-warfare-genesis-combat-intelligence-feedback]
 
 permissions:
   contents: read
@@ -74,6 +76,15 @@ jobs:
           ./ArithmeticWarfare.exe --native --gunplay-preview --hostility-preview --combat-intelligence-preview --resolution 960x540 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
           ./ArithmeticWarfare.exe --native --gunplay-preview --layered-viewmodel --reduced-effects --resolution 640x360 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
           ./ArithmeticWarfare.exe --native --hostility-preview --resolution 960x540 --fps 60 --no-mouse --seconds 2 kinetic-spatial-continuous-campaign.bf
+      - name: Validate and measure the extracted candidate
+        shell: pwsh
+        run: ./tools/validate_combat_intelligence_windows.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: combat-intelligence-windows-evidence
+          path: combat-intelligence-evidence
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with:
           name: ArithmeticWarfare-Genesis-Combat-Intelligence-Feedback-Preview-Windows-x64
