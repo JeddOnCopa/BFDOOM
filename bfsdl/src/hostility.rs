@@ -9,6 +9,7 @@ pub(super) struct Pose {
     brace: f64,
     recoil: f64,
     death: f64,
+    kind: u8,
 }
 
 #[derive(Default)]
@@ -42,11 +43,12 @@ impl Motion {
             if (1e-6..0.35).contains(&distance) {
                 self.distance += distance;
                 let direction = (delta.0 / distance, delta.1 / distance);
-                let old = self.pose.facing.unwrap_or(direction);
-                self.pose.facing = Some((
-                    old.0 + (direction.0 - old.0) * fade,
-                    old.1 + (direction.1 - old.1) * fade,
-                ));
+                let target = direction.1.atan2(direction.0);
+                let old = self.pose.facing.map_or(target, |(x, y)| y.atan2(x));
+                let delta = (target - old + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                    - std::f64::consts::PI;
+                let (y, x) = (old + delta * fade).sin_cos();
+                self.pose.facing = Some((x, y));
             }
             let speed = if distance < 0.35 {
                 (distance / elapsed.max(0.001) / 1.3).min(1.0)
@@ -63,6 +65,7 @@ impl Motion {
                 self.pose.death = (self.pose.death + elapsed * 7.5).min(1.0);
             }
         }
+        self.pose.kind = actor.kind;
         self.sample = Some((position, now));
         self.pose.swing = (self.distance * 23.0).sin() * self.pose.stride * (1.0 - self.pose.death);
         self.pose
@@ -81,7 +84,7 @@ const ARMOR: [u8; 3] = [112, 76, 107];
 const SUIT: [u8; 3] = [58, 49, 69];
 const TRIM: [u8; 3] = [166, 104, 111];
 
-fn body(pose: Pose, effects: bool) -> [Part; 13] {
+fn body(pose: Pose, effects: bool) -> [Part; 19] {
     let part = |center, half, taper, color| Part {
         center,
         half,
@@ -89,7 +92,13 @@ fn body(pose: Pose, effects: bool) -> [Part; 13] {
         color,
     };
     let swing = pose.swing * 0.047;
-    let thrust = pose.brace * 0.055;
+    let thrust = (pose.brace * std::f64::consts::PI).sin() * 0.063;
+    let recoil = pose.recoil * 0.042;
+    let armor = match pose.kind {
+        b'S' => [72, 115, 112],
+        b'T' => [124, 104, 77],
+        _ => ARMOR,
+    };
     let glow = [
         190 + if effects {
             (pose.recoil * 32.0) as u8
@@ -101,10 +110,41 @@ fn body(pose: Pose, effects: bool) -> [Part; 13] {
     ];
     [
         part([0.0, 0.340, 0.0], [0.120, 0.055, 0.076], 0.86, SUIT),
-        part([0.0, 0.475, 0.0], [0.135, 0.106, 0.085], 0.77, ARMOR),
-        part([0.0, 0.584, 0.0], [0.047, 0.027, 0.044], 0.91, SUIT),
-        part([0.0, 0.685, 0.0], [0.082, 0.093, 0.079], 0.84, ARMOR),
-        part([0.0, 0.686, -0.074], [0.066, 0.017, 0.010], 0.95, glow),
+        part([0.0, 0.475, recoil], [0.132, 0.106, 0.080], 0.87, armor),
+        part([0.0, 0.584, recoil], [0.047, 0.027, 0.044], 0.91, SUIT),
+        part([0.0, 0.683, recoil], [0.079, 0.095, 0.072], 0.78, armor),
+        part(
+            [0.0, 0.686, -0.069 + recoil],
+            [0.062, 0.013, 0.012],
+            0.91,
+            glow,
+        ),
+        part(
+            [0.0, 0.647, -0.061 + recoil],
+            [0.052, 0.030, 0.017],
+            0.75,
+            SUIT,
+        ),
+        part(
+            [0.0, 0.503, -0.071 + recoil],
+            [0.105, 0.072, 0.018],
+            0.82,
+            armor,
+        ),
+        part([-0.145, 0.556, recoil], [0.028, 0.037, 0.050], 0.74, armor),
+        part([0.145, 0.556, recoil], [0.028, 0.037, 0.050], 0.74, armor),
+        part(
+            [-0.069, 0.155 + swing.abs() * 0.25, swing - 0.051],
+            [0.041, 0.045, 0.018],
+            0.76,
+            armor,
+        ),
+        part(
+            [0.069, 0.155 + swing.abs() * 0.25, -swing - 0.051],
+            [0.041, 0.045, 0.018],
+            0.76,
+            armor,
+        ),
         part([-0.143, 0.508, 0.0], [0.026, 0.065, 0.043], 0.72, TRIM),
         part([0.143, 0.508, 0.0], [0.026, 0.065, 0.043], 0.72, TRIM),
         part(
@@ -163,9 +203,11 @@ struct Raster<'a> {
 impl Raster<'_> {
     fn triangle(&mut self, [a, b, c]: [Vertex; 3], color: [u8; 3]) {
         let area = edge(a, b, c[0], c[1]);
-        if area.abs() < 1e-6 {
+        // Indexed convex pieces use consistent winding in screen space.
+        if area <= 1e-6 {
             return;
         }
+        let inv_area = area.recip();
         let (left, top, right, bottom) = self.bounds;
         let xs = span(a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]), right);
         let ys = span(a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]), bottom);
@@ -174,15 +216,15 @@ impl Raster<'_> {
             for x in xs.start.max(left)..xs.end {
                 let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
                 let w = [
-                    edge(b, c, px, py) / area,
-                    edge(c, a, px, py) / area,
-                    edge(a, b, px, py) / area,
+                    edge(b, c, px, py) * inv_area,
+                    edge(c, a, px, py) * inv_area,
+                    edge(a, b, px, py) * inv_area,
                 ];
                 if w.iter().any(|&weight| weight < 0.0) {
                     continue;
                 }
                 let inverse = w[0] * a[2] + w[1] * b[2] + w[2] * c[2];
-                let index = (y - top) * (right - left) + x - left;
+                let index = y * width + x;
                 if inverse as f32 > self.depths[index]
                     && inverse > self.walls[x * self.lens.rays / width].recip()
                 {
@@ -203,7 +245,7 @@ impl Raster<'_> {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
-    depths: &mut Vec<f32>,
+    depths: &mut [f32],
     walls: &[f64],
     rgb: &mut [u8],
     lens: Lens,
@@ -245,8 +287,6 @@ pub(super) fn draw(
     if left >= right || top >= bottom {
         return;
     }
-    depths.resize((right - left) * (bottom - top), 0.0);
-    depths.fill(0.0);
     let mut raster = Raster {
         depths,
         walls,
@@ -289,6 +329,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn four_bodies_share_depth_regardless_of_draw_order() {
+        let size = (320, 200);
+        let lens = Lens::new(size, 320, 90.0).unwrap();
+        let walls = vec![f64::INFINITY; 320];
+        let instances = [
+            ((-0.07, 1.80), b'E'),
+            ((0.06, 2.32), b'S'),
+            ((0.11, 2.95), b'T'),
+            ((-0.14, 3.47), b'E'),
+        ];
+        let render = |reverse| {
+            let mut depth = vec![0.0; 320 * 188];
+            let mut rgb = vec![0; 320 * 200 * 3];
+            for index in 0..instances.len() {
+                let (position, kind) = instances[if reverse { 3 - index } else { index }];
+                draw(
+                    &mut depth,
+                    &walls,
+                    &mut rgb,
+                    lens,
+                    94.0,
+                    0.75,
+                    position,
+                    Pose {
+                        kind,
+                        ..Pose::default()
+                    },
+                    false,
+                    (1.0, 0.0),
+                );
+            }
+            (depth, rgb)
+        };
+        let front = render(false);
+        assert!(front.0.iter().any(|&sample| sample > 0.0));
+        assert_eq!(front, render(true));
+    }
+
+    #[test]
+    fn a_near_column_blocks_only_the_overlapping_part() {
+        let lens = Lens::new((320, 200), 320, 90.0).unwrap();
+        let mut depths = vec![0.0; 320 * 188];
+        let mut rgb = vec![0; 320 * 200 * 3];
+        let mut wall = vec![f64::INFINITY; 320];
+        wall[..160].fill(0.7);
+        draw(
+            &mut depths,
+            &wall,
+            &mut rgb,
+            lens,
+            94.0,
+            0.75,
+            (0.0, 1.5),
+            Pose {
+                brace: 0.5,
+                recoil: 0.7,
+                ..Pose::default()
+            },
+            true,
+            (1.0, 0.0),
+        );
+        assert!(depths
+            .chunks_exact(320)
+            .all(|row| row[..160].iter().all(|&z| z == 0.0)));
+        assert!(depths
+            .chunks_exact(320)
+            .any(|row| row[160..].iter().any(|&z| z > 0.0)));
+    }
+
+    #[test]
     fn motion_turns_with_travel_settles_and_resets_on_level_change() {
         let mut motion = Motion::default();
         let start = Instant::now();
@@ -315,7 +425,7 @@ mod tests {
     #[test]
     fn body_is_grounded_and_occluded_by_nearer_wall() {
         let lens = Lens::new((320, 200), 320, 90.0).unwrap();
-        let mut depths = Vec::new();
+        let mut depths = vec![0.0; 320 * 188];
         let mut rgb = vec![0; 320 * 200 * 3];
         let mut walls = vec![1.0; 320];
         draw(

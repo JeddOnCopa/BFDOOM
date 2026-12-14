@@ -203,9 +203,9 @@ pub struct Renderer {
     actor_raster_time: Duration,
     reticle_motion: ReticleMotion,
     reticle_key: Option<(u8, u8)>,
-    hostility_preview: bool,
+    hostility_limit: usize,
     body_depth: Vec<f32>,
-    body_motion: hostility::Motion,
+    body_motion: [hostility::Motion; MAX_ACTORS],
     depths: Vec<f64>,
     hits: Vec<Option<Hit>>,
     sprites: Vec<Sprite>,
@@ -495,7 +495,11 @@ fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
 
 impl Renderer {
     pub fn enable_hostility_preview(&mut self, enabled: bool) {
-        self.hostility_preview = enabled;
+        self.limit_hostility_preview(if enabled { MAX_ACTORS } else { 0 });
+    }
+
+    pub fn limit_hostility_preview(&mut self, limit: usize) {
+        self.hostility_limit = limit.min(MAX_ACTORS);
     }
 
     pub fn actor_raster_time(&self) -> Duration {
@@ -649,14 +653,20 @@ impl Renderer {
                 });
             }
         };
-        // Limit the prototype to the first sentry. The other slots retain sprites.
-        let prototype = self
-            .hostility_preview
-            .then(|| world.actors.iter().position(|a| a.kind == b'E'))
-            .flatten();
         let now = Instant::now();
+        let mut remaining = self.hostility_limit;
         for (index, (actor, (x, y))) in world.actors.into_iter().zip(enemies).enumerate() {
             if actor.hp != 0 || actor.timer != 0 {
+                let depth = (x - origin.0) * fx + (y - origin.1) * fy;
+                let body = if remaining > 0
+                    && depth > 0.35
+                    && matches!(actor.kind, b'E' | b'S' | b'T')
+                {
+                    remaining -= 1;
+                    Some(self.body_motion[index].observe(world.hud[7], index, (x, y), actor, now))
+                } else {
+                    None
+                };
                 register(
                     x,
                     y,
@@ -667,10 +677,7 @@ impl Renderer {
                     } else {
                         EnemyPose::default()
                     },
-                    (prototype == Some(index)).then(|| {
-                        self.body_motion
-                            .observe(world.hud[7], index, (x, y), actor, now)
-                    }),
+                    body,
                 );
             }
         }
@@ -692,8 +699,14 @@ impl Renderer {
         }
         self.sprites
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth));
+        if remaining != self.hostility_limit {
+            self.body_depth.resize(width * view, 0.0);
+            self.body_depth.fill(0.0);
+        } else {
+            self.body_depth.clear();
+        }
         for sprite in &self.sprites {
-            if let Some(pose) = sprite.body.filter(|_| sprite.depth > 0.35) {
+            if let Some(pose) = sprite.body {
                 hostility::draw(
                     &mut self.body_depth,
                     &self.depths,
@@ -707,7 +720,17 @@ impl Renderer {
                     (fx, fy),
                 );
             } else {
-                self.sprite(*sprite, lens, horizon, eye, view, rgb, options.effects);
+                Self::sprite(
+                    &self.depths,
+                    &mut self.body_depth,
+                    *sprite,
+                    lens,
+                    horizon,
+                    eye,
+                    view,
+                    rgb,
+                    options.effects,
+                );
             }
         }
         self.actor_raster_time = actor_started.elapsed();
@@ -813,8 +836,10 @@ impl Renderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sprite(
-        &self,
+        walls: &[f64],
+        actor_depth: &mut [f32],
         sprite: Sprite,
         lens: Lens,
         horizon: f64,
@@ -842,7 +867,7 @@ impl Renderer {
         let bottom = horizon + eye * scale;
         let top = bottom - height * scale;
         for x in span(left, left + wide * scale, width) {
-            if sprite.depth >= self.depths[x * lens.rays / width] {
+            if sprite.depth >= walls[x * lens.rays / width] {
                 continue;
             }
             let u = ((x as f64 + 0.5 - left) / (wide * scale)).clamp(0.0, 0.999);
@@ -858,6 +883,13 @@ impl Renderer {
                     _ => (0.06..0.94).contains(&u) && v > 0.18,
                 };
                 if visible {
+                    if let Some(nearer) = actor_depth.get_mut(y * width + x) {
+                        let inverse = sprite.depth.recip() as f32;
+                        if inverse <= *nearer {
+                            continue;
+                        }
+                        *nearer = inverse;
+                    }
                     let light = if sprite.phase == 3 { 4 } else { 2 };
                     let mut color = materials::pixel(
                         material,
@@ -1395,10 +1427,30 @@ mod tests {
             material: b'E',
             phase: 0,
         };
-        renderer.sprite(enemy, lens, 94.0, 0.75, 188, &mut pixels, false);
+        Renderer::sprite(
+            &renderer.depths,
+            &mut [],
+            enemy,
+            lens,
+            94.0,
+            0.75,
+            188,
+            &mut pixels,
+            false,
+        );
         assert!(pixels.iter().all(|&value| value == 0));
         renderer.depths.fill(4.0);
-        renderer.sprite(enemy, lens, 94.0, 0.75, 188, &mut pixels, false);
+        Renderer::sprite(
+            &renderer.depths,
+            &mut [],
+            enemy,
+            lens,
+            94.0,
+            0.75,
+            188,
+            &mut pixels,
+            false,
+        );
         assert!(pixels.iter().any(|&value| value != 0));
     }
 }

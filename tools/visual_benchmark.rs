@@ -244,7 +244,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut vm = vm::Vm::new(30_000)?;
     let mut pipe = Pipe::default();
     let mut renderer = native::Renderer::default();
-    renderer.enable_hostility_preview(std::env::var_os("BFENGINE_BENCH_HOSTILITY").is_some());
+    if let Some(value) = std::env::var_os("BFENGINE_BENCH_HOSTILITY") {
+        renderer.limit_hostility_preview(value.to_string_lossy().parse().unwrap_or(4));
+    }
     let native = if let Some(rays) = native_rays {
         if vm.resume(&program, &mut pipe, 5_000_000, &mut ())? != vm::Stop::WaitingForInput {
             return Err("Native core failed to initialize".into());
