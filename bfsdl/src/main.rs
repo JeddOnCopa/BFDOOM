@@ -577,6 +577,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let mut native_raster = Samples::default();
     let mut native_viewmodel = Samples::default();
     let mut native_actor_raster = Samples::default();
+    let mut native_scene: [Samples; 3] = std::array::from_fn(|_| Samples::default());
     let mut native_spatial = Samples::default();
     let mut frame_interval = Samples::default();
     let mut last_presented: Option<Instant> = None;
@@ -944,6 +945,11 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                 let elapsed = started.elapsed();
                 native_dda.push(dda);
                 native_raster.push(elapsed.saturating_sub(dda));
+                for (samples, duration) in
+                    native_scene.iter_mut().zip(native_renderer.scene_times())
+                {
+                    samples.push(duration);
+                }
                 native_actor_raster.push(native_renderer.actor_raster_time());
                 native_viewmodel.push(native_renderer.viewmodel_time());
                 compose.push(elapsed);
@@ -1045,6 +1051,13 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
         native_snapshot.report("native_snapshot");
         native_dda.report("native_dda");
         native_raster.report("native_raster");
+        for (samples, name) in native_scene.into_iter().zip([
+            "native_floor_and_sky",
+            "native_walls",
+            "native_hud_and_reticle",
+        ]) {
+            samples.report(name);
+        }
         native_actor_raster.report("native_actor_raster");
         native_viewmodel.report("native_viewmodel");
         native_spatial.report("native_spatial_query");

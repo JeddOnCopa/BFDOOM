@@ -201,6 +201,7 @@ pub struct Renderer {
     viewmodel_time: Duration,
     weapon_depth: Vec<f32>,
     actor_raster_time: Duration,
+    scene_times: [Duration; 3],
     reticle_motion: ReticleMotion,
     reticle_key: Option<(u8, u8)>,
     hostility_limit: usize,
@@ -502,6 +503,11 @@ impl Renderer {
         self.hostility_limit = limit.min(MAX_ACTORS);
     }
 
+    /// Background, walls, and HUD/reticle composition.
+    pub fn scene_times(&self) -> [Duration; 3] {
+        self.scene_times
+    }
+
     pub fn actor_raster_time(&self) -> Duration {
         self.actor_raster_time
     }
@@ -576,28 +582,40 @@ impl Renderer {
                 .push(cast(world, origin, (fx - fy * plane, fy + fx * plane)));
         }
         let raycasting = started.elapsed();
-        for y in 0..view {
+        let stage = Instant::now();
+        for (y, row) in rgb[..width * view * 3]
+            .chunks_exact_mut(width * 3)
+            .enumerate()
+        {
             let offset = y as f64 + 0.5 - horizon;
-            let base = if offset > 0.0 {
-                [39, 47, 55]
-            } else {
+            let color = if offset <= 0.0 {
                 [18, 29, 39]
+            } else {
+                let distance = eye * lens.focal / offset.abs().max(0.1);
+                let (wx, wy) = (origin.0 + fx * distance, origin.1 + fy * distance);
+                if distance >= 40.0 {
+                    [39, 47, 55]
+                } else if wy.fract().abs() < 0.05 || wx.fract().abs() < 0.05 {
+                    [54, 67, 74]
+                } else {
+                    let across = distance / lens.focal;
+                    for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                        let cross = (x as f64 + 0.5 - width as f64 / 2.0) * across;
+                        let (u, v) = (wx - fy * cross, wy + fx * cross);
+                        // Map positions and the 40-cell floor cutoff bound these coordinates.
+                        let line = (u - f64::from(u as i32)).abs() < 0.035
+                            || (v - f64::from(v as i32)).abs() < 0.035;
+                        pixel.copy_from_slice(if line { &[54, 67, 74] } else { &[39, 47, 55] });
+                    }
+                    continue;
+                }
             };
-            let distance = eye * lens.focal / offset.abs().max(0.1);
-            let (wx, wy) = (origin.0 + fx * distance, origin.1 + fy * distance);
-            let across = distance / lens.focal;
-            let perspective = offset > 0.0 && distance < 40.0;
-            let floor_line = perspective && (wy.fract().abs() < 0.05 || wx.fract().abs() < 0.05);
-            for x in 0..width {
-                let cross = (x as f64 + 0.5 - width as f64 / 2.0) * across;
-                let line = floor_line
-                    || (perspective
-                        && ((wx - fy * cross).fract().abs() < 0.035
-                            || (wy + fx * cross).fract().abs() < 0.035));
-                let color = if line { [54, 67, 74] } else { base };
-                put(rgb, width, x, y, color);
+            for pixel in row.chunks_exact_mut(3) {
+                pixel.copy_from_slice(&color);
             }
         }
+        self.scene_times[0] = stage.elapsed();
+        let stage = Instant::now();
         for (ray, hit) in self.hits.iter().copied().enumerate() {
             let Some(hit) = hit else {
                 self.depths[ray] = f64::INFINITY;
@@ -614,27 +632,33 @@ impl Renderer {
             let bottom = horizon + eye * lens.focal / depth;
             let cols =
                 ((ray * width).div_ceil(lens.rays))..(((ray + 1) * width).div_ceil(lens.rays));
+            let u = (hit.u * 16.0) as usize;
+            let mut previous_v = usize::MAX;
+            let mut color = [0; 3];
             for y in span(top, bottom, view) {
-                let u = (hit.u * 16.0) as usize;
                 let v =
                     (((y as f64 + 0.5 - top) / (bottom - top)).clamp(0.0, 0.999) * 16.0) as usize;
-                let material = match hit.material {
-                    b'#' => {
-                        if hit.x_face {
-                            b'W'
-                        } else {
-                            b'V'
+                if previous_v != v {
+                    previous_v = v;
+                    let material = match hit.material {
+                        b'#' => {
+                            if hit.x_face {
+                                b'W'
+                            } else {
+                                b'V'
+                            }
                         }
-                    }
-                    b'D' if (2..14).contains(&u) && (2..15).contains(&v) => b'd',
-                    other => other,
-                };
-                let color = shade(materials::pixel(material, 2, u, v, options.effects), depth);
+                        b'D' if (2..14).contains(&u) && (2..15).contains(&v) => b'd',
+                        other => other,
+                    };
+                    color = shade(materials::pixel(material, 2, u, v, options.effects), depth);
+                }
                 for x in cols.clone() {
                     put(rgb, width, x, y, color);
                 }
             }
         }
+        self.scene_times[1] = stage.elapsed();
         let actor_started = Instant::now();
         self.sprites.clear();
         let sprites = &mut self.sprites;
@@ -760,6 +784,7 @@ impl Renderer {
             weapon(world, width, view, rgb, options.effects);
         }
         self.viewmodel_time = viewmodel_started.elapsed();
+        let stage = Instant::now();
         self.map.clear();
         let (px, py) = (usize::from(world.x / 16), usize::from(world.y / 16));
         let arrow = b">v<^"[usize::from(world.yaw.wrapping_add(32) / 64)];
@@ -787,6 +812,7 @@ impl Renderer {
                 gunplay_reticle(rgb, lens, world.hud[1], smooth, opacity);
             }
         }
+        self.scene_times[2] = stage.elapsed();
         raycasting
     }
 

@@ -328,6 +328,116 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    /// Runs without the game map, VM or SDL. Use --ignored --nocapture in an optimized test build.
+    #[test]
+    #[ignore = "manual synthetic raster benchmark"]
+    fn diagnostic_actor_density() {
+        let lens = Lens::new((960, 540), 960, 90.0).unwrap();
+        let mut walls = vec![f64::INFINITY; 960];
+        walls[410..480].fill(0.75);
+        let mut depths = vec![0.0; 960 * 528];
+        let mut rgb = vec![0; 960 * 540 * 3];
+        let states = [
+            ("standing", Pose::default()),
+            (
+                "attack",
+                Pose {
+                    brace: 0.8,
+                    ..Pose::default()
+                },
+            ),
+            (
+                "hurt",
+                Pose {
+                    recoil: 0.75,
+                    ..Pose::default()
+                },
+            ),
+            (
+                "fall",
+                Pose {
+                    death: 0.58,
+                    ..Pose::default()
+                },
+            ),
+        ];
+        for actors in [1, 2, 3, 4, 8] {
+            let mut samples = Vec::with_capacity(240);
+            for frame in 0..260 {
+                let started = Instant::now();
+                depths.fill(0.0);
+                for actor in 0..actors {
+                    let mut pose = states[(frame / 15 + actor) % states.len()].1;
+                    pose.kind = b"EST"[actor % 3];
+                    pose.facing = Some((0.85, if actor % 2 == 0 { 0.53 } else { -0.53 }));
+                    pose.swing = (f64::from(frame as u16) * 0.12).sin() * 0.07;
+                    draw(
+                        &mut depths,
+                        &walls,
+                        &mut rgb,
+                        lens,
+                        264.0,
+                        0.75,
+                        (0.11 * actor as f64 - 0.19, 1.12 + 0.31 * actor as f64),
+                        pose,
+                        true,
+                        (1.0, 0.0),
+                    );
+                }
+                if frame >= 20 {
+                    samples.push(started.elapsed().as_nanos());
+                }
+                std::hint::black_box(&rgb);
+            }
+            samples.sort_unstable();
+            println!(
+                "actors={actors} p50_ns={} p95_ns={} p99_ns={} max_ns={}",
+                samples[119], samples[227], samples[237], samples[239]
+            );
+        }
+        if let Some(directory) = std::env::var_os("BFENGINE_HOSTILITY_DIAGNOSTIC_CAPTURE") {
+            for (name, pose) in states {
+                rgb.fill(20);
+                depths.fill(0.0);
+                draw(
+                    &mut depths,
+                    &walls,
+                    &mut rgb,
+                    lens,
+                    264.0,
+                    0.75,
+                    (-0.15, 1.12),
+                    pose,
+                    true,
+                    (1.0, 0.0),
+                );
+                draw(
+                    &mut depths,
+                    &walls,
+                    &mut rgb,
+                    lens,
+                    264.0,
+                    0.75,
+                    (0.2, 2.6),
+                    Pose {
+                        kind: b'T',
+                        facing: Some((0.8, 0.6)),
+                        ..pose
+                    },
+                    true,
+                    (1.0, 0.0),
+                );
+                let mut image = b"P6\n960 540\n255\n".to_vec();
+                image.extend_from_slice(&rgb);
+                std::fs::write(
+                    std::path::Path::new(&directory).join(format!("{name}.ppm")),
+                    image,
+                )
+                .unwrap();
+            }
+        }
+    }
+
     #[test]
     fn four_bodies_share_depth_regardless_of_draw_order() {
         let size = (320, 200);

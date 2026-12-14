@@ -286,6 +286,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut spatial = Vec::with_capacity(count);
     let mut actor_raster = Vec::with_capacity(count);
     let mut trace = Vec::with_capacity(count);
+    let mut scene: [Vec<u128>; 3] = std::array::from_fn(|_| Vec::with_capacity(count));
+    let mut intervals = Vec::with_capacity(count);
+    let mut previous_start = None;
     let mut growth_frames = 0;
     let mut late = 0;
     let mut frame_start_delay = Vec::new();
@@ -302,6 +305,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             late += usize::from(delay >= period);
         }
         let frame_started = Instant::now();
+        if let Some(previous) = previous_start.replace(frame_started) {
+            intervals.push(frame_started.duration_since(previous).as_nanos());
+        }
         let before = (buffer.capacity(), renderer.buffer_capacities());
         pipe.spatial_ns = 0;
         let due = if !paced {
@@ -373,6 +379,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             viewmodel.push(renderer.viewmodel_time().as_nanos());
             raster.push(render_elapsed.saturating_sub(dda).as_nanos());
             total.push(frame_started.elapsed().as_nanos());
+            let [floor, walls, hud] = renderer.scene_times().map(|stage| stage.as_nanos());
+            for (stages, sample) in scene.iter_mut().zip([floor, walls, hud]) {
+                stages.push(sample);
+            }
             if trace_path.is_some() {
                 trace.push([
                     frame as u128,
@@ -386,6 +396,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     *raster.last().unwrap(),
                     *total.last().unwrap(),
                     u128::from(changed),
+                    floor,
+                    walls,
+                    hud,
                 ]);
             }
             continue;
@@ -432,6 +445,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         measure("native_snapshot", &mut snapshot);
         measure("native_dda", &mut casting);
         measure("viewmodel", &mut viewmodel);
+        measure("start_interval", &mut intervals);
+        for (name, samples) in ["floor_and_sky", "walls", "hud_and_reticle"]
+            .into_iter()
+            .zip(&mut scene)
+        {
+            measure(name, samples);
+        }
     } else {
         measure("render_and_protocol", &mut render);
         measure("brainfuck_projection", &mut projection);
@@ -452,11 +472,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(path) = trace_path {
         use std::io::Write;
         let mut file = std::io::BufWriter::new(fs::File::create(path)?);
-        writeln!(file, "frame,start_delay_ns,simulation_ns,spatial_ns,snapshot_ns,dda_ns,actor_raster_ns,viewmodel_ns,raster_ns,total_ns,buffer_growth")?;
-        for [f, delay, sim, spatial, snapshot, dda, actor, viewmodel, raster, total, growth] in
+        writeln!(file, "frame,start_delay_ns,simulation_ns,spatial_ns,snapshot_ns,dda_ns,actor_raster_ns,viewmodel_ns,raster_ns,total_ns,buffer_growth,floor_ns,walls_ns,hud_ns")?;
+        for [f, delay, sim, spatial, snapshot, dda, actor, viewmodel, raster, total, growth, floor, walls, hud] in
             trace
         {
-            writeln!(file, "{f},{delay},{sim},{spatial},{snapshot},{dda},{actor},{viewmodel},{raster},{total},{growth}")?;
+            writeln!(file, "{f},{delay},{sim},{spatial},{snapshot},{dda},{actor},{viewmodel},{raster},{total},{growth},{floor},{walls},{hud}")?;
         }
         file.flush()?;
     }

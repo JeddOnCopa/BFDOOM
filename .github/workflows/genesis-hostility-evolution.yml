@@ -74,6 +74,16 @@ jobs:
           ./ArithmeticWarfare.exe --native --gunplay-preview --hostility-preview --resolution 960x540 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
           ./ArithmeticWarfare.exe --native --gunplay-preview --layered-viewmodel --reduced-effects --resolution 640x360 --fps 60 --no-mouse --seconds 2 gunplay-lab-550.bf
           ./ArithmeticWarfare.exe --native --hostility-preview --resolution 960x540 --fps 60 --no-mouse --seconds 2 kinetic-spatial-continuous-campaign.bf
+      - name: Profile extracted build with SDL dummy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd unpacked/ArithmeticWarfare-Genesis-Hostility-Evolution-Preview-Windows-x64
+          for mode in sprites hostility; do
+            flags=()
+            if [[ "$mode" == hostility ]]; then flags+=(--hostility-preview); fi
+            ./ArithmeticWarfare.exe --native --gunplay-preview "${flags[@]}" --resolution 960x540 --fps 60 --no-mouse --seconds 60 gunplay-lab-550.bf > "../../dist/sdl-dummy-$mode.txt" 2>&1
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: ArithmeticWarfare-Genesis-Hostility-Evolution-Preview-Windows-x64
@@ -81,3 +91,4 @@ jobs:
           path: |
             dist/*.zip
             dist/*.zip.sha256
+            dist/sdl-dummy-*.txt
