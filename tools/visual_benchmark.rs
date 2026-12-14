@@ -120,6 +120,9 @@ fn scripted_lab_input(tick: usize) -> &'static [u8] {
 }
 
 fn measure(label: &str, values: &mut [u128]) {
+    if values.is_empty() {
+        return;
+    }
     values.sort_unstable();
     let middle = values.len() / 2;
     let median = if values.len() % 2 == 0 {
