@@ -89,6 +89,7 @@ FIRST_LOOK_FILES = {
     "genesis-lab-650.bf": (16_170_773, "dd8c22893480a3e25d38b293b86a4e55a980c505e449f8cfe195e22d22d1129f"),
     "kinetic-spatial-continuous-campaign.bf": NIGHTFALL_FILES["kinetic-spatial-continuous-campaign.bf"],
 }
+HOSTILITY_NAME = "ArithmeticWarfare-Genesis-Hostility-Evolution-Preview-Windows-x64"
 GUNPLAY_NAME = "ArithmeticWarfare-Genesis-Gunplay-Evolution-Preview-Windows-x64"
 GUNPLAY_LAB = (16_434_861, "d28a95da226d19967310ec4efc6a7d0af40def31f28435ec2b5fc586579464ca")
 ARSENAL_NAME = "ArithmeticWarfare-Genesis-Arsenal-Evolution-Preview-Windows-x64"
@@ -96,7 +97,8 @@ OVERDRIVE_NAME = "ArithmeticWarfare-Genesis-Overdrive-Preview-Windows-x64"
 FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False, arsenal=False, gunplay=False):
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False, arsenal=False, gunplay=False, hostility=False):
+    gunplay = gunplay or hostility
     first_look = first_look or overdrive or arsenal or gunplay
     name, signature, extension = TARGETS[target]
     if genesis or first_look:
@@ -133,7 +135,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     version = "0.10.4-Nightfall" if nightfall else "0.10.3" if native else "0.10.1" if visual else VERSION
     release = f"ArithmeticWarfare-v0.10.5-{target}" if genesis else f"BFEngine-v{version}-{target}"
     if first_look:
-        release = GUNPLAY_NAME if gunplay else ARSENAL_NAME if arsenal else OVERDRIVE_NAME if overdrive else FIRST_LOOK_NAME
+        release = HOSTILITY_NAME if hostility else GUNPLAY_NAME if gunplay else ARSENAL_NAME if arsenal else OVERDRIVE_NAME if overdrive else FIRST_LOOK_NAME
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
@@ -144,7 +146,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     if genesis:
         instructions = "arithmetic-warfare-run.md"
     if first_look:
-        instructions = "genesis-gunplay-evolution-run.md" if gunplay else "genesis-arsenal-evolution-run.md" if arsenal else "genesis-overdrive-ii-run.md" if overdrive else "genesis-first-look-run.md"
+        instructions = "genesis-hostility-evolution-run.md" if hostility else "genesis-gunplay-evolution-run.md" if gunplay else "genesis-arsenal-evolution-run.md" if arsenal else "genesis-overdrive-ii-run.md" if overdrive else "genesis-first-look-run.md"
         shutil.copyfile(ROOT / "docs" / "genesis-bindings.example.txt", stage / "bindings.example.txt")
     shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     if multiple:
@@ -191,13 +193,14 @@ def main():
     mode.add_argument("--overdrive", action="store_true")
     mode.add_argument("--arsenal-evolution", action="store_true")
     mode.add_argument("--gunplay-evolution", action="store_true")
+    mode.add_argument("--hostility-evolution", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look, args.overdrive, args.arsenal_evolution, args.gunplay_evolution))
+                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look, args.overdrive, args.arsenal_evolution, args.gunplay_evolution, args.hostility_evolution))
 
 
 if __name__ == "__main__":
