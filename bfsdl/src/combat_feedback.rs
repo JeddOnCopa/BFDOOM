@@ -144,7 +144,8 @@ impl Feedback {
                 }
             }
         }
-        if self.hit.is_some() {
+        if let Some(start) = self.hit {
+            let alpha = HIT_TICKS.saturating_sub(self.tick.wrapping_sub(start)) * 31;
             for offset in 4..9 {
                 for (x, y) in [
                     (w / 2 - offset, view / 2 - offset),
@@ -152,7 +153,7 @@ impl Feedback {
                     (w / 2 - offset, view / 2 + offset),
                     (w / 2 + offset, view / 2 + offset),
                 ] {
-                    pixel(x, y, [240, 240, 240], 220);
+                    pixel(x, y, [240, 240, 240], alpha);
                 }
             }
         }
