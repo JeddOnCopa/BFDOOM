@@ -195,6 +195,8 @@ pub struct SpatialActors {
     pub ads_visual: f64,
     rifle_recoil: u8,
     gunplay_preview: bool,
+    intelligence_preview: bool,
+    navigation: [crate::navigation::Navigator; crate::bridge::MAX_ACTORS],
     precision_ads: bool,
     precision: Precision,
     pub extended_knife: bool,
@@ -215,6 +217,21 @@ fn actor_body(actor: crate::bridge::Actor) -> Body {
 }
 
 impl SpatialActors {
+    pub fn enable_combat_intelligence(&mut self, enabled: bool) {
+        self.intelligence_preview = enabled;
+    }
+
+    pub fn confirmed_hit(&mut self, index: usize, world: &crate::bridge::World<'_>) {
+        if self.intelligence_preview
+            && world.precise_vertical
+            && self.level == Some(world.hud[7])
+            && world.actors[index].hp > 0
+            && world.actors[index].kind == b'E'
+        {
+            self.navigation[index].alert(player_body(world.x, world.y).center);
+        }
+    }
+
     pub fn enable_gunplay_preview(&mut self, enabled: bool) {
         self.gunplay_preview = enabled;
     }
@@ -254,30 +271,66 @@ impl SpatialActors {
         let level = world.hud[7];
         if self.level.replace(level) != Some(level) {
             self.bodies.fill(None);
+            self.navigation = Default::default();
         }
         let player = player_body(world.x, world.y);
         for index in 0..self.bodies.len() {
             let actor = world.actors[index];
             if actor.hp == 0 {
+                if self.intelligence_preview {
+                    self.navigation[index].mark_dead();
+                }
                 continue;
             }
             let goal = actor_body(actor);
             let mut body = self.bodies[index].unwrap_or(goal);
-            let step = |target: i32, current: i32| (target - current).clamp(-18, 18) as i16;
-            body.advance_with(
-                step(goal.center.x, body.center.x),
-                step(goal.center.y, body.center.y),
-                |candidate| {
-                    candidate
-                        .fits(&|x, y| crate::native::surface_height(world.tile(x, y)).is_some())
-                        && !spatial::footprint_overlaps(candidate, player)
-                        && !world.actors.iter().enumerate().any(|(other, actor)| {
-                            other != index
-                                && actor.hp != 0
-                                && spatial::footprint_overlaps(candidate, self.body(other, world))
-                        })
-                },
-            );
+            let obstacle = |x, y| crate::native::surface_height(world.tile(x, y)).is_some();
+            let (target, limit) =
+                if self.intelligence_preview && world.precise_vertical && actor.kind == b'E' {
+                    let to_cells = |value: i32| f64::from(value) / f64::from(TILE);
+                    let origin = (to_cells(body.center.x), to_cells(body.center.y));
+                    let ray = (
+                        to_cells(player.center.x - body.center.x),
+                        to_cells(player.center.y - body.center.y),
+                    );
+                    let visible = ray != (0.0, 0.0)
+                        && crate::native::cast(world, origin, ray)
+                            .is_none_or(|hit| hit.depth >= 1.0);
+                    self.navigation[index].destination(
+                        body.center,
+                        player.center,
+                        goal.center,
+                        actor.hp,
+                        actor.phase == 2 && actor.timer != 0,
+                        &|x, y| !obstacle(x, y),
+                        visible,
+                    )
+                } else {
+                    (goal.center, 18)
+                };
+            // The preview uses an L1 cap so a diagonal cannot exceed the configured speed.
+            let (dx, dy) = (target.x - body.center.x, target.y - body.center.y);
+            let step = |delta: i32| delta.clamp(-i32::from(limit), i32::from(limit)) as i16;
+            let sx = step(dx);
+            let sy = if limit == 18 {
+                step(dy)
+            } else {
+                let remaining = limit - sx.abs();
+                step(dy).clamp(-remaining, remaining)
+            };
+            let previous = body.center;
+            body.advance_with(sx, sy, |candidate| {
+                candidate.fits(&|x, y| crate::native::surface_height(world.tile(x, y)).is_some())
+                    && !spatial::footprint_overlaps(candidate, player)
+                    && !world.actors.iter().enumerate().any(|(other, actor)| {
+                        other != index
+                            && actor.hp != 0
+                            && spatial::footprint_overlaps(candidate, self.body(other, world))
+                    })
+            });
+            if limit != 18 && target != previous && body.center == previous {
+                self.navigation[index].blocked();
+            }
             self.bodies[index] = Some(body);
         }
     }

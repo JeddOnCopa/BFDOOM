@@ -10,6 +10,19 @@ pub(super) struct Pose {
     recoil: f64,
     death: f64,
     kind: u8,
+    strike: f64,
+    amplified: bool,
+}
+
+impl Pose {
+    pub(super) fn enhance(&mut self, actor: Actor, toward_player: (f64, f64)) {
+        // BF marks attack only after dealing damage. Start with the strike pose.
+        self.amplified = true;
+        if actor.hp != 0 && actor.phase == 2 && actor.timer != 0 {
+            self.strike = f64::from(actor.timer.min(10)) / 10.0;
+            self.facing = Some(toward_player);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -91,8 +104,8 @@ fn body(pose: Pose, effects: bool) -> [Part; 19] {
         taper,
         color,
     };
-    let swing = pose.swing * 0.047;
-    let thrust = (pose.brace * std::f64::consts::PI).sin() * 0.063;
+    let swing = pose.swing * if pose.amplified { 0.083 } else { 0.047 };
+    let thrust = (pose.brace * std::f64::consts::PI).sin() * 0.063 + pose.strike * 0.105;
     let recoil = pose.recoil * 0.042;
     let armor = match pose.kind {
         b'S' => [72, 115, 112],

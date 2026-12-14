@@ -6,6 +6,8 @@
 mod bindings;
 #[path = "../bfsdl/src/bridge.rs"]
 mod bridge;
+#[path = "../bfsdl/src/combat_feedback.rs"]
+mod combat_feedback;
 #[path = "../bfvm/src/compiler.rs"]
 mod compiler;
 #[cfg(test)]
@@ -25,6 +27,8 @@ mod materials;
 mod memory;
 #[path = "../bfsdl/src/native.rs"]
 mod native;
+#[path = "../bfsdl/src/navigation.rs"]
+mod navigation;
 #[path = "../bfvm/src/optimizer.rs"]
 mod optimizer;
 #[path = "../bfvm/src/parser.rs"]
@@ -55,6 +59,7 @@ struct Pipe {
     first_output: Option<Instant>,
     spatial_ns: u128,
     query_trace: Option<Vec<(u8, u8)>>,
+    feedback: Option<combat_feedback::Feedback>,
 }
 
 impl io::Device for Pipe {
@@ -86,12 +91,25 @@ fn pump_native(
 ) -> Result<vm::Stop, Box<dyn std::error::Error>> {
     for _ in 0..4096 {
         let stop = vm.resume(program, pipe, 5_000_000, &mut ())?;
-        if stop != vm::Stop::WaitingForInput || !spatial_protocol::is_host_request(&pipe.output) {
+        let query =
+            stop == vm::Stop::WaitingForInput && spatial_protocol::is_host_request(&pipe.output);
+        if !query && pipe.feedback.is_none() {
             return Ok(stop);
         }
         let started = Instant::now();
         let world = layout.snapshot(vm.tape.bytes())?;
+        if let Some(feedback) = &mut pipe.feedback {
+            if let Some(index) = feedback.observe(&world) {
+                actors.confirmed_hit(index, &world);
+            }
+        }
+        if !query {
+            return Ok(stop);
+        }
         let reply = actors.service(&pipe.output, &world);
+        if let Some(feedback) = &mut pipe.feedback {
+            feedback.query(&pipe.output, reply);
+        }
         pipe.spatial_ns += started.elapsed().as_nanos();
         if let Some(trace) = &mut pipe.query_trace {
             trace.push((pipe.output[4], reply));
@@ -267,6 +285,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
     spatial_actors.enable_gunplay_preview(std::env::var_os("BFENGINE_BENCH_GUNPLAY").is_some());
+    let intelligence = std::env::var_os("BFENGINE_BENCH_INTELLIGENCE").is_some();
+    if intelligence {
+        spatial_actors.enable_combat_intelligence(true);
+        renderer.combat_intelligence_preview = true;
+        pipe.feedback = Some(combat_feedback::Feedback::default());
+    }
     if let Some((layout, _, _)) = &native {
         pump_native(&mut vm, &program, &mut pipe, layout, &mut spatial_actors)?;
     } else {
@@ -285,6 +309,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (mut casting, mut snapshot, mut viewmodel) = (Vec::new(), Vec::new(), Vec::new());
     let start = Instant::now();
     let period = Duration::from_nanos(if high_refresh { 8_333_333 } else { 16_666_667 });
+    let repeat = intelligence && std::env::var_os("BFENGINE_BENCH_REPEAT").is_some();
+    let capture_dir = std::env::var_os("BFENGINE_COMBAT_CAPTURE_DIR").map(std::path::PathBuf::from);
+    let mut captured = [false; 5];
+    let mut restarts = 0;
     let mut ticks = 0;
     let mut spatial = Vec::with_capacity(count);
     let mut actor_raster = Vec::with_capacity(count);
@@ -330,7 +358,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             vm.run(&program, &mut pipe)?
         };
-        if stop != vm::Stop::WaitingForInput {
+        if repeat && stop == vm::Stop::Finished {
+            vm = vm::Vm::new(30_000)?;
+            pipe = Pipe::default();
+            spatial_actors = spatial_protocol::SpatialActors::default();
+            spatial_actors.enable_combat_intelligence(true);
+            spatial_actors
+                .enable_gunplay_preview(std::env::var_os("BFENGINE_BENCH_GUNPLAY").is_some());
+            let (layout, _, _) = native.as_ref().ok_or("repeat requires a Native artifact")?;
+            if vm.resume(&program, &mut pipe, 5_000_000, &mut ())? != vm::Stop::WaitingForInput {
+                return Err("Native core failed to reinitialize".into());
+            }
+            bridge::Layout::decode(&pipe.output, vm.tape.bytes())?;
+            pipe.output.clear();
+            pipe.input.extend([135, 1]);
+            pipe.feedback = Some(combat_feedback::Feedback::default());
+            restarts += 1;
+        } else if stop != vm::Stop::WaitingForInput {
             return Err("scenario ended before benchmark completed".into());
         }
         update.push(frame_started.elapsed().as_nanos());
@@ -373,7 +417,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                     BASIC_FONTS.get(ch)
                 })
             };
+            if let Some(feedback) = &pipe.feedback {
+                feedback.draw(&mut buffer, size, !options.effects, options.monochrome);
+            }
             let render_elapsed = started.elapsed();
+            if let (Some(directory), Some(feedback)) = (&capture_dir, &pipe.feedback) {
+                let [damage, directed, hit] = feedback.visible_events();
+                let candidates = [
+                    ("inicio", frame == 0),
+                    (
+                        "ataque",
+                        world.actors.iter().any(|a| a.phase == 2 && a.timer != 0),
+                    ),
+                    ("dano-direccional", damage && directed),
+                    ("impacto", hit),
+                    ("salud-critica", world.hud[0] == 1),
+                ];
+                for (index, (name, ready)) in candidates.into_iter().enumerate() {
+                    if ready && !captured[index] {
+                        let mut ppm = format!("P6\n{} {}\n255\n", size.0, size.1).into_bytes();
+                        ppm.extend(&buffer);
+                        fs::write(directory.join(format!("{name}.ppm")), ppm)?;
+                        captured[index] = true;
+                    }
+                }
+            }
             let changed = before != (buffer.capacity(), renderer.buffer_capacities());
             growth_frames += usize::from(changed);
             spatial.push(pipe.spatial_ns);
@@ -442,7 +510,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if paced {
             measure("frame_start_delay", &mut frame_start_delay);
         }
-        println!("ticks={ticks} buffer_growth_frames={growth_frames}");
+        println!("ticks={ticks} buffer_growth_frames={growth_frames} restarts={restarts}");
         measure("spatial_host", &mut spatial);
         measure("actor_raster", &mut actor_raster);
         measure("native_snapshot", &mut snapshot);
@@ -496,10 +564,11 @@ mod integration {
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
         let source = fs::read(Path::new(&directory).join("gunplay-lab-550.bf")).unwrap();
         let program = compiler::compile(&source).unwrap();
-        let run = |hz| {
+        let run = |hz, intelligence: bool| {
             let mut vm = vm::Vm::new(30_000).unwrap();
             let mut pipe = Pipe {
                 query_trace: Some(Vec::new()),
+                feedback: intelligence.then(combat_feedback::Feedback::default),
                 ..Pipe::default()
             };
             assert_eq!(
@@ -510,8 +579,10 @@ mod integration {
             pipe.output.clear();
             let mut host = spatial_protocol::SpatialActors::default();
             host.enable_gunplay_preview(true);
+            host.enable_combat_intelligence(intelligence);
             let mut raster = native::Renderer::default();
             raster.enable_hostility_preview(hz == 120);
+            raster.combat_intelligence_preview = intelligence;
             let lens = native::Lens::new((160, 100), 160, 90.0).unwrap();
             let mut pixels = Vec::new();
             let mut radii = Vec::new();
@@ -541,7 +612,11 @@ mod integration {
                 }
                 let spread = host.gunplay_reticle(&world);
                 radii.push(spread);
-                snapshots.push((world.hud, world.actors.map(|actor| actor.hp)));
+                snapshots.push((
+                    world.hud,
+                    world.actors.map(|actor| actor.hp),
+                    host.positions(&world),
+                ));
                 let draws = (tick + 1) * hz / 60 - tick * hz / 60;
                 for _ in 0..draws {
                     raster.draw_with_pose(
@@ -589,9 +664,11 @@ mod integration {
                 snapshots,
             )
         };
-        let reference = run(60);
-        assert_eq!(reference, run(30));
-        assert_eq!(reference, run(120));
+        let reference = run(60, false);
+        assert_eq!(reference, run(30, false));
+        assert_eq!(reference, run(120, false));
+        assert_eq!(run(30, true), run(60, true));
+        assert_eq!(run(60, true), run(120, true));
     }
 
     #[test]

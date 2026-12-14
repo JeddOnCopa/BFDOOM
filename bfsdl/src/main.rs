@@ -36,6 +36,7 @@ struct Args {
     extended_knife: bool,
     hostility_preview: bool,
     gunplay_preview: bool,
+    combat_intelligence_preview: bool,
     layered_viewmodel: bool,
     mouse_off: bool,
     combat_input: bool,
@@ -62,7 +63,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--bindings") => {
@@ -71,6 +72,7 @@ fn options() -> Result<Option<Args>> {
             Some("--layered-viewmodel") => args.layered_viewmodel = true,
             Some("--hostility-preview") => args.hostility_preview = true,
             Some("--extended-knife") => args.extended_knife = true,
+            Some("--combat-intelligence-preview") => args.combat_intelligence_preview = true,
             Some("--gunplay-preview") => args.gunplay_preview = true,
             Some("--no-mouse") => args.mouse_off = true,
             Some("--combat-input") => args.combat_input = true,
@@ -465,6 +467,10 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     } else {
         None
     };
+    if args.combat_intelligence_preview && !args.native {
+        return Err("--combat-intelligence-preview requires --native".into());
+    }
+    let mut feedback = bfsdl::combat_feedback::Feedback::default();
     let graphical_mode = args.native || args.hybrid;
     let size = args
         .size
@@ -478,6 +484,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     };
     let mut native_renderer = native::Renderer::default();
     native_renderer.enable_hostility_preview(args.hostility_preview);
+    native_renderer.combat_intelligence_preview = args.combat_intelligence_preview;
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let mut window = video
@@ -569,6 +576,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let mut spatial_actors = spatial_protocol::SpatialActors::default();
     spatial_actors.extended_knife = args.extended_knife;
     spatial_actors.enable_gunplay_preview(args.gunplay_preview);
+    spatial_actors.enable_combat_intelligence(args.combat_intelligence_preview);
     let mut enemy_motion = native::EnemyMotion::default();
     let mut planar_camera = native::PlanarCamera::default();
     let mut stance_camera = native::StanceCamera::default();
@@ -834,7 +842,15 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                             }
                             let spatial_started = Instant::now();
                             let world = layout.as_ref().unwrap().snapshot(vm.tape.bytes())?;
+                            if args.combat_intelligence_preview {
+                                if let Some(index) = feedback.observe(&world) {
+                                    spatial_actors.confirmed_hit(index, &world);
+                                }
+                            }
                             let reply = spatial_actors.service(&pipe.output, &world);
+                            if args.combat_intelligence_preview {
+                                feedback.query(&pipe.output, reply);
+                            }
                             native_spatial.push(spatial_started.elapsed());
                             pipe.output.clear();
                             pipe.bytes.push_front(reply);
@@ -870,6 +886,11 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                             &mut input,
                             &mut packets,
                         );
+                        if args.combat_intelligence_preview {
+                            if let Some(index) = feedback.observe(&world) {
+                                spatial_actors.confirmed_hit(index, &world);
+                            }
+                        }
                         let sampled_at = Instant::now();
                         planar_camera.observe(&world, sampled_at);
                         enemy_motion.observe(&world, sampled_at);
@@ -952,6 +973,9 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
                 }
                 native_actor_raster.push(native_renderer.actor_raster_time());
                 native_viewmodel.push(native_renderer.viewmodel_time());
+                if args.combat_intelligence_preview {
+                    feedback.draw(&mut pixels, size, args.reduced_effects, args.monochrome);
+                }
                 compose.push(elapsed);
                 let capture = (frames == 0)
                     .then_some(args.capture_frame.as_deref())

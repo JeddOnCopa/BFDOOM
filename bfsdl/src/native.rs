@@ -205,6 +205,7 @@ pub struct Renderer {
     reticle_motion: ReticleMotion,
     reticle_key: Option<(u8, u8)>,
     hostility_limit: usize,
+    pub combat_intelligence_preview: bool,
     body_depth: Vec<f32>,
     body_motion: [hostility::Motion; MAX_ACTORS],
     depths: Vec<f64>,
@@ -687,7 +688,12 @@ impl Renderer {
                     && matches!(actor.kind, b'E' | b'S' | b'T')
                 {
                     remaining -= 1;
-                    Some(self.body_motion[index].observe(world.hud[7], index, (x, y), actor, now))
+                    let mut pose =
+                        self.body_motion[index].observe(world.hud[7], index, (x, y), actor, now);
+                    if self.combat_intelligence_preview {
+                        pose.enhance(actor, (origin.0 - x, origin.1 - y));
+                    }
+                    Some(pose)
                 } else {
                     None
                 };
