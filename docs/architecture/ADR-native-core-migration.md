@@ -20,3 +20,12 @@ El primer corte separa reloj lógico, estado de armas y daño verificado de la p
 | Mundo y campaña | Generadores Python emiten contenido y lógica BF. BFN lee casillas y nivel. La cinta conserva puertas, recogibles, derrota y victoria. | Convertir recursos existentes y validar Nightfall y transiciones. GENESIS-REPLAY-01 sigue abierta. |
 | Presentación | `bridge.rs` proyecta cinta a `World`. `native.rs`, `hostility.rs`, `viewmodel` y `hybrid.rs` renderizan. `main.rs` y `interface.rs` administran SDL, menú y preferencias. | Separar la fuente de casillas y HUD de BFN antes de conectar el nuevo núcleo. Comparar fotogramas controlados. |
 | Patrimonio | BFVM controla cinta y puntero. BFG transporta celdas visuales, BFN descriptores de lectura y BFS consultas. Python genera y verifica artefactos. | Ejecutar herramientas históricas sin mover archivos. Preservar hashes, bundles, replays y ejecutables validados. |
+
+## Actualización Phase II
+
+| Responsabilidad | Transferida o preparada | Contrato pendiente |
+| --- | --- | --- |
+| Jugador | Estado de movimiento, postura y tiempo de salto tipado. Huella y barrido compartidos. Replay de 270 ticks con BFN como fixture. | Salud entrante, interacción con entidades y reloj de sesión completo. |
+| Combate | Inventario, cambio de arma y bloqueo de disparo ligados al jugador. Cobertura diferencial por arma con las dependencias descritas en la guía. | Dispersión nativa y equivalencia de partidas completas. |
+| Mundo | Mapa AWMAP v1 con casillas y spawns de Gunplay Lab. Python genera el recurso fuera de ejecución. | Mutaciones de puertas y objetos, progresión y IA funcional. |
+| BF Heritage | BFVM y los protocolos conservan su lugar. | Terminales Brainfuck aisladas y validadas por Rust en una fase futura. |
