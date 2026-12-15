@@ -30,12 +30,14 @@ mod native;
 #[cfg(test)]
 #[path = "../bfsdl/src/native_core.rs"]
 mod native_core;
-#[cfg(test)]
 #[path = "../bfsdl/src/native_map.rs"]
 mod native_map;
 #[cfg(test)]
 #[path = "../bfsdl/src/native_player.rs"]
 mod native_player;
+#[cfg(test)]
+#[path = "../bfsdl/src/native_presentation.rs"]
+mod native_presentation;
 #[cfg(test)]
 #[path = "../bfsdl/src/native_world.rs"]
 mod native_world;
@@ -575,6 +577,156 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod integration {
     use super::*;
+
+    #[test]
+    #[ignore = "manual matched headless benchmark using Gunplay Lab"]
+    fn native_awakening_headless_benchmark() {
+        use crate::{
+            native_presentation::Presentation,
+            native_world::{Lab, TickInput},
+        };
+        let dir = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let program =
+            compiler::compile(&fs::read(Path::new(&dir).join("gunplay-lab-550.bf")).unwrap())
+                .unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe {
+            feedback: Some(combat_feedback::Feedback::default()),
+            ..Pipe::default()
+        };
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let mut host = spatial_protocol::SpatialActors::default();
+        host.enable_gunplay_preview(true);
+        host.enable_combat_intelligence(true);
+        let mut renderer = native::Renderer::default();
+        renderer.enable_hostility_preview(true);
+        renderer.combat_intelligence_preview = true;
+        let mut lab = Lab::gunplay().unwrap();
+        let mut presentation = Presentation::default();
+        let size = (960, 540);
+        let lens = native::Lens::new(size, 960, 90.0).unwrap();
+        let options = hybrid::Options {
+            minimap: true,
+            effects: true,
+            monochrome: false,
+        };
+        let mut historical_rgb = Vec::new();
+        let mut native_rgb = Vec::new();
+        let start = Instant::now();
+        let mut samples: [Vec<u128>; 6] = std::array::from_fn(|_| Vec::with_capacity(120));
+        for tick in 1..=130 {
+            let stamp = start + Duration::from_nanos(16_666_667 * tick);
+            let t = Instant::now();
+            pipe.input.extend([128, 1]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut host).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let world = layout.snapshot(vm.tape.bytes()).unwrap();
+            let historical_sim = t.elapsed();
+            let t = Instant::now();
+            renderer.draw_with_pose(
+                &world,
+                lens,
+                options,
+                &mut historical_rgb,
+                |ch| BASIC_FONTS.get(ch),
+                native::RenderPose {
+                    origin: (f64::from(world.x) / 16.0, f64::from(world.y) / 16.0),
+                    eye_subunits: world.eye_subunits(),
+                    enemies: host.positions(&world),
+                    hitboxes: false,
+                    kinetic_weapon: Some(native::WeaponPose {
+                        spread: host.gunplay_reticle(&world),
+                        vibration: 0.4,
+                        ..native::WeaponPose::default()
+                    }),
+                },
+            );
+            pipe.feedback
+                .as_ref()
+                .unwrap()
+                .draw(&mut historical_rgb, size, false, false);
+            let historical_render = t.elapsed();
+            let t = Instant::now();
+            presentation.step(&mut lab, TickInput::default(), stamp);
+            let native_sim = t.elapsed();
+            let t = Instant::now();
+            presentation
+                .draw(
+                    &lab,
+                    size,
+                    960,
+                    90.0,
+                    options,
+                    &mut native_rgb,
+                    |ch| BASIC_FONTS.get(ch),
+                    stamp,
+                    false,
+                    false,
+                    (0.0, 0.0),
+                    0.4,
+                    false,
+                    (0, 0),
+                )
+                .unwrap();
+            let native_render = t.elapsed();
+            assert_eq!(lab.combat().snapshot().health, world.hud[0], "tick {tick}");
+            for (id, _, body, hp) in lab.actors() {
+                assert_eq!(hp, world.actors[id.0].hp, "tick {tick}, actor {}", id.0);
+                assert_eq!(
+                    (
+                        f64::from(body.center.x) / 256.0,
+                        f64::from(body.center.y) / 256.0
+                    ),
+                    host.positions(&world)[id.0],
+                    "tick {tick}, actor {}",
+                    id.0
+                );
+            }
+            if tick > 10 {
+                for (values, value) in samples.iter_mut().zip([
+                    historical_sim,
+                    historical_render,
+                    historical_sim + historical_render,
+                    native_sim,
+                    native_render,
+                    native_sim + native_render,
+                ]) {
+                    values.push(value.as_nanos());
+                }
+            }
+        }
+        for (name, values) in [
+            "bfvm_sim",
+            "bfvm_draw",
+            "bfvm_total",
+            "rust_sim",
+            "rust_draw",
+            "rust_total",
+        ]
+        .into_iter()
+        .zip(&mut samples)
+        {
+            measure(name, values);
+        }
+        if let Some(directory) = std::env::var_os("AW_NATIVE_EVIDENCE_DIR") {
+            for (name, pixels) in [
+                ("historico.ppm", historical_rgb),
+                ("rust-hud.ppm", native_rgb),
+            ] {
+                let mut image = b"P6\n960 540\n255\n".to_vec();
+                image.extend_from_slice(&pixels);
+                fs::write(Path::new(&directory).join(name), image).unwrap();
+            }
+        }
+        println!("mode=headless resolution=960x540 warmup=10 measured=120 schedule=60 inputs=idle");
+    }
 
     #[test]
     #[ignore = "requires the generated experimental Gunplay Lab"]

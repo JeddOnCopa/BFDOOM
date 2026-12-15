@@ -49,6 +49,8 @@ pub struct LabSnapshot<'a> {
     pub terrain: &'a Map,
     pub player: PlayerSnapshot,
     pub weapon: crate::native_core::WeaponState,
+    pub switching: u8,
+    pub spread: u8,
     pub combat: crate::native_core::Snapshot,
     pub actors: [Option<ActorSnapshot>; SLOTS],
     pub key: bool,
@@ -125,6 +127,17 @@ impl Lab {
             terrain: &self.map,
             player: self.player.snapshot(),
             weapon: self.combat.weapon(),
+            switching: self.combat.switching_ticks(),
+            spread: {
+                let pose = self.player.snapshot();
+                self.precision.radius(
+                    self.combat.weapon().weapon.slot(),
+                    pose.height > 0,
+                    pose.slide != 0,
+                    pose.body_height == 144,
+                    pose.ads,
+                )
+            },
             combat: self.combat.snapshot(),
             actors: std::array::from_fn(|index| {
                 let actor = self.enemies.get(index)?;
@@ -437,19 +450,38 @@ fn player_body(center: Point) -> Body {
 }
 
 fn visible(map: &Map, from: Point, to: Point) -> bool {
-    let end = [to.x, to.y, 128];
-    let marker = [
-        (i64::from(to.x) - 1, i64::from(to.x) + 1),
-        (i64::from(to.y) - 1, i64::from(to.y) + 1),
-        (127, 129),
-    ];
-    spatial::query_volume_entry([from.x, from.y, 128], end, [(0, marker)], map.obstacles())
-        .is_some()
+    if from == to {
+        return false;
+    }
+    let units = |value| f64::from(value) / f64::from(TILE);
+    crate::native::cast_tiles(
+        map.dimensions(),
+        |x, y| map.tile(x, y).material(),
+        (units(from.x), units(from.y)),
+        (units(to.x - from.x), units(to.y - from.y)),
+    )
+    .is_none_or(|hit| hit.depth >= 1.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_corner_preserves_historical_x_boundary_priority() {
+        let lab = Lab::gunplay().unwrap();
+        let a = Point {
+            x: 3 * TILE + 128,
+            y: 3 * TILE + 128,
+        };
+        let b = Point {
+            x: 4 * TILE + 128,
+            y: 4 * TILE + 128,
+        };
+        assert!(!visible(lab.map(), a, b));
+        assert!(visible(lab.map(), b, a));
+        assert!(!visible(lab.map(), a, a));
+    }
 
     #[test]
     fn sentry_can_chase_and_defeat_an_idle_player() {

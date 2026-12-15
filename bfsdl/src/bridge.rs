@@ -27,9 +27,13 @@ pub struct Actor {
     pub timer: u8,
 }
 
+pub(crate) enum Terrain<'a> {
+    Historical(&'a Layout, &'a [u8]),
+    Native(&'a crate::native_map::Map, &'a [bool]),
+}
+
 pub struct World<'a> {
-    layout: &'a Layout,
-    tape: &'a [u8],
+    pub(crate) terrain: Terrain<'a>,
     pub x: u16,
     pub y: u16,
     pub yaw: u8,
@@ -212,8 +216,7 @@ impl Layout {
             get(21),
         ];
         let world = World {
-            layout: self,
-            tape,
+            terrain: Terrain::Historical(self, tape),
             x,
             y,
             yaw: get(3),
@@ -257,7 +260,10 @@ impl World<'_> {
     }
 
     pub fn dimensions(&self) -> (usize, usize) {
-        (self.layout.width, self.layout.height)
+        match self.terrain {
+            Terrain::Historical(layout, _) => (layout.width, layout.height),
+            Terrain::Native(map, _) => map.dimensions(),
+        }
     }
 
     pub fn tile(&self, x: i32, y: i32) -> u8 {
@@ -265,7 +271,12 @@ impl World<'_> {
         if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
             return b'#';
         }
-        self.tape[self.layout.fields[0] + ENTRY * (y as usize * (width + 1) + x as usize)]
+        match self.terrain {
+            Terrain::Historical(layout, tape) => {
+                tape[layout.fields[0] + ENTRY * (y as usize * (width + 1) + x as usize)]
+            }
+            Terrain::Native(map, _) => map.tile(x, y).material(),
+        }
     }
 
     pub fn explored(&self, x: usize, y: usize) -> u8 {
@@ -273,7 +284,18 @@ impl World<'_> {
         if x >= width || y >= height {
             return b'.';
         }
-        let value = self.tape[self.layout.fields[0] + ENTRY * (y * (width + 1) + x) + 1];
+        let value = match self.terrain {
+            Terrain::Historical(layout, tape) => {
+                tape[layout.fields[0] + ENTRY * (y * (width + 1) + x) + 1]
+            }
+            Terrain::Native(map, explored) => {
+                if explored.get(y * width + x) == Some(&true) {
+                    map.tile(x as i32, y as i32).material()
+                } else {
+                    0
+                }
+            }
+        };
         if b"#DXACGHK".contains(&value) {
             value
         } else {

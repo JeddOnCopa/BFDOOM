@@ -1,0 +1,393 @@
+use crate::bridge::{Actor, Terrain, World, MAX_ACTORS};
+use crate::combat_feedback::Feedback;
+use crate::native::{self, RenderPose, WeaponPose};
+use crate::native_core::{Event, Weapon};
+use crate::native_map::Family;
+use crate::native_world::{Lab, Outcome, TickInput, WorldEvent};
+use std::time::Instant;
+
+#[derive(Default)]
+struct Effects {
+    flash: u8,
+    swing: u8,
+    bob: u8,
+    hint: u8,
+    hint_ticks: u8,
+    actors: [(u8, u8); MAX_ACTORS],
+    recoil: u8,
+}
+
+pub struct Presentation {
+    renderer: native::Renderer,
+    feedback: Feedback,
+    effects: Effects,
+    events: Vec<WorldEvent>,
+    explored: [bool; 48 * 48],
+    camera: native::PlanarCamera,
+    stance: native::StanceCamera,
+    ads: f64,
+    sprint: f64,
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        let mut renderer = native::Renderer::default();
+        renderer.enable_hostility_preview(true);
+        renderer.combat_intelligence_preview = true;
+        Self {
+            renderer,
+            feedback: Feedback::default(),
+            effects: Effects::default(),
+            events: Vec::new(),
+            explored: [false; 48 * 48],
+            camera: native::PlanarCamera::default(),
+            stance: native::StanceCamera::default(),
+            ads: 0.0,
+            sprint: 0.0,
+        }
+    }
+}
+
+impl Presentation {
+    pub fn step(&mut self, lab: &mut Lab, input: TickInput, now: Instant) {
+        self.events.clear();
+        let previous = lab.combat().snapshot().tick;
+        lab.step(input, |event| self.events.push(event));
+        let state = lab.snapshot();
+        if state.combat.tick == previous {
+            return;
+        }
+
+        let effect = &mut self.effects;
+        effect.flash = effect.flash.saturating_sub(1);
+        effect.swing = effect.swing.saturating_sub(1);
+        effect.hint_ticks = effect.hint_ticks.saturating_sub(1);
+        effect.recoil = effect
+            .recoil
+            .saturating_sub(u8::from(state.combat.tick % 2 == 1));
+        for (_, timer) in &mut effect.actors {
+            *timer = timer.saturating_sub(1);
+        }
+        if state.player.velocity.x != 0 || state.player.velocity.y != 0 {
+            effect.bob = (effect.bob + 1) % 16;
+        }
+
+        let mut hit = false;
+        let mut damage = None;
+        for event in self.events.iter().copied() {
+            let hint = match event {
+                WorldEvent::Combat(Event::Attack {
+                    weapon: Weapon::Knife,
+                }) => {
+                    effect.swing = 12;
+                    None
+                }
+                WorldEvent::Combat(Event::Attack { weapon }) => {
+                    effect.flash = if weapon == Weapon::Rifle { 4 } else { 7 };
+                    if weapon == Weapon::Rifle {
+                        effect.recoil = effect.recoil.saturating_add(5).min(16);
+                    }
+                    None
+                }
+                WorldEvent::Combat(Event::Damage { target, .. }) => {
+                    hit = true;
+                    effect.actors[target.0] = (3, 10);
+                    None
+                }
+                WorldEvent::Combat(Event::Killed { target }) => {
+                    effect.actors[target.0] = (4, 24);
+                    None
+                }
+                WorldEvent::PlayerDamaged { attacker, .. } => {
+                    damage = Some(state.actors[attacker.0].map_or(0, |actor| {
+                        let dx = f64::from(actor.body.center.x - state.player.position.x);
+                        let dy = f64::from(actor.body.center.y - state.player.position.y);
+                        let (fx, fy) = native::aim_vector(state.player.yaw);
+                        let (forward, side) = (dx * fx + dy * fy, dy * fx - dx * fy);
+                        if forward.abs() >= side.abs() {
+                            if forward >= 0.0 {
+                                1
+                            } else {
+                                3
+                            }
+                        } else if side >= 0.0 {
+                            2
+                        } else {
+                            4
+                        }
+                    }));
+                    None
+                }
+                WorldEvent::DoorLocked => Some(1),
+                WorldEvent::Combat(Event::DryFire) => Some(3),
+                WorldEvent::Combat(Event::ReloadStarted) => Some(5),
+                _ => None,
+            };
+            if let Some(hint) = hint {
+                effect.hint = hint;
+                effect.hint_ticks = 120;
+            }
+        }
+        self.feedback
+            .native_frame(state.combat.tick as u16, state.combat.health, hit, damage);
+        let (width, height) = state.terrain.dimensions();
+        for y in 0..height {
+            for x in 0..width {
+                if matches!(
+                    state.terrain.tile(x as i32, y as i32),
+                    crate::native_map::Tile::Wall
+                        | crate::native_map::Tile::Door
+                        | crate::native_map::Tile::Exit
+                ) {
+                    self.explored[y * width + x] = true;
+                }
+            }
+        }
+        let x = state.player.position.x as usize / 256;
+        let y = state.player.position.y as usize / 256;
+        self.explored[y * width + x] = true;
+        let ads = f64::from(u8::from(state.player.ads));
+        let sprint = f64::from(u8::from(state.player.sprint || state.player.slide != 0));
+        self.ads += (ads - self.ads).clamp(-0.16, 0.16);
+        self.sprint += (sprint - self.sprint).clamp(-0.24, 0.24);
+
+        let world = world_view(&state, &self.effects, &self.explored, false);
+        self.camera.observe(&world, now);
+        self.stance.eye(&world, now);
+    }
+
+    pub fn ads(&self) -> f64 {
+        self.ads
+    }
+    pub fn events(&self) -> &[WorldEvent] {
+        &self.events
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        lab: &Lab,
+        size: (usize, usize),
+        rays: usize,
+        fov: f64,
+        options: crate::hybrid::Options,
+        pixels: &mut Vec<u8>,
+        font: impl Fn(char) -> Option<[u8; 8]>,
+        now: Instant,
+        paused: bool,
+        hitboxes: bool,
+        sway: (f64, f64),
+        vibration: f64,
+        layered: bool,
+        pending_look: (i8, i8),
+    ) -> Result<(), &'static str> {
+        let state = lab.snapshot();
+        let mut world = world_view(&state, &self.effects, &self.explored, paused);
+        world.yaw = world.yaw.wrapping_add_signed(pending_look.0);
+        world.pitch = world.pitch.saturating_add_signed(pending_look.1).min(16);
+        let enemies = state.actors.map(|actor| {
+            actor.map_or((0.0, 0.0), |actor| {
+                (
+                    f64::from(actor.body.center.x) / 256.0,
+                    f64::from(actor.body.center.y) / 256.0,
+                )
+            })
+        });
+        let eye = self.stance.eye(&world, now);
+        let origin = self.camera.origin(&world, now);
+        self.renderer.draw_with_pose(
+            &world,
+            native::Lens::new(size, rays, (fov - self.ads * 12.0).max(60.0))?,
+            options,
+            pixels,
+            font,
+            RenderPose {
+                origin,
+                eye_subunits: eye,
+                enemies,
+                hitboxes,
+                kinetic_weapon: Some(WeaponPose {
+                    sprint: self.sprint,
+                    sliding: state.player.slide != 0,
+                    sway,
+                    vibration,
+                    ads: self.ads,
+                    rifle_recoil: f64::from(self.effects.recoil) / 16.0,
+                    layered_viewmodel: layered,
+                    spread: Some(state.spread),
+                }),
+            },
+        );
+        self.feedback
+            .draw(pixels, size, !options.effects, options.monochrome);
+        Ok(())
+    }
+}
+
+fn world_view<'a>(
+    state: &crate::native_world::LabSnapshot<'a>,
+    effects: &Effects,
+    explored: &'a [bool],
+    paused: bool,
+) -> World<'a> {
+    let player = state.player;
+    let height = ((player.height + 8) / 16) as u8;
+    let eye = ((player.eye - player.height) / 16) as u8 + height;
+    let actors = std::array::from_fn(|index| {
+        state.actors[index].map_or(Actor::default(), |actor| {
+            let (phase, timer) = effects.actors[index];
+            let (phase, timer) = if actor.health != 0 && actor.attack_ticks != 0 {
+                (2, actor.attack_ticks)
+            } else {
+                (phase, timer)
+            };
+            Actor {
+                x: (actor.body.center.x / 256) as u8,
+                y: (actor.body.center.y / 256) as u8,
+                hp: actor.health,
+                kind: match actor.family {
+                    Family::Sentry => b'E',
+                    Family::Stalker => b'S',
+                    Family::Tank => b'T',
+                    Family::Boss => b'Z',
+                },
+                phase,
+                timer,
+            }
+        })
+    });
+    World {
+        terrain: Terrain::Native(state.terrain, explored),
+        x: (player.position.x / 16) as u16,
+        y: (player.position.y / 16) as u16,
+        yaw: player.yaw,
+        eye,
+        pitch: player.pitch,
+        height,
+        vertical_position: player.height,
+        vertical_velocity: player.vertical_velocity,
+        precise_vertical: true,
+        tick: state.combat.tick as u16,
+        hud: [
+            state.combat.health,
+            state.weapon.weapon.slot() as u8,
+            u8::from(state.key),
+            u8::from(player.guard),
+            u8::from(paused || state.outcome != Outcome::Running),
+            state.weapon.reload_remaining,
+            player.pitch,
+            1,
+            state
+                .actors
+                .iter()
+                .flatten()
+                .filter(|actor| actor.health > 0)
+                .count() as u8,
+            state.weapon.magazine,
+            state.weapon.reserve,
+            if effects.hint_ticks > 0 {
+                effects.hint
+            } else {
+                0
+            },
+        ],
+        flash: effects.flash,
+        swing: effects.swing,
+        bob: effects.bob,
+        switching: state.switching,
+        guard_impact: 0,
+        actors,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{native_core::Input, native_player::PlayerInput};
+
+    #[test]
+    fn renders_and_consumes_combat_events_without_an_artifact() {
+        let mut lab = Lab::gunplay().unwrap();
+        let mut presentation = Presentation::default();
+        let now = Instant::now();
+        let size = (960, 540);
+        let options = crate::hybrid::Options {
+            minimap: true,
+            effects: true,
+            monochrome: false,
+        };
+        let mut pixels = Vec::new();
+        let draw = |presentation: &mut Presentation, lab: &Lab, pixels: &mut Vec<u8>, now| {
+            presentation
+                .draw(
+                    lab,
+                    size,
+                    960,
+                    90.0,
+                    options,
+                    pixels,
+                    |_| Some([0; 8]),
+                    now,
+                    false,
+                    false,
+                    (0.0, 0.0),
+                    0.40,
+                    false,
+                    (0, 0),
+                )
+                .unwrap();
+            assert_eq!(pixels.len(), 960 * 540 * 3);
+        };
+        let capture = |name, rgb: &[u8]| {
+            if let Some(path) = std::env::var_os("AW_NATIVE_EVIDENCE_DIR") {
+                let mut ppm = b"P6\n960 540\n255\n".to_vec();
+                ppm.extend_from_slice(rgb);
+                std::fs::write(std::path::PathBuf::from(path).join(name), ppm).unwrap();
+            }
+        };
+        draw(&mut presentation, &lab, &mut pixels, now);
+        assert!(pixels.chunks_exact(3).any(|pixel| pixel[0] != pixel[1]));
+        capture("inicio.ppm", &pixels);
+        let mut saved_hit = false;
+        for tick in 1..100 {
+            let stamp = now + std::time::Duration::from_millis(tick * 17);
+            let view = lab.player();
+            let (_, _, body, _) = lab.actors().next().unwrap();
+            let yaw = (f64::from(body.center.y - view.position.y)
+                .atan2(f64::from(body.center.x - view.position.x))
+                * 256.0
+                / std::f64::consts::TAU)
+                .round() as i32 as u8;
+            presentation.step(
+                &mut lab,
+                TickInput {
+                    player: PlayerInput {
+                        crouch: true,
+                        yaw_delta: yaw.wrapping_sub(view.yaw) as i8,
+                        ..PlayerInput::default()
+                    },
+                    combat: Input {
+                        fire: tick > 2,
+                        ..Input::default()
+                    },
+                    interact: false,
+                },
+                stamp,
+            );
+            if !saved_hit
+                && presentation
+                    .events()
+                    .iter()
+                    .any(|e| matches!(e, WorldEvent::Combat(Event::Damage { .. })))
+            {
+                assert!(presentation.feedback.visible_events()[2]);
+                draw(&mut presentation, &lab, &mut pixels, stamp);
+                capture("impacto.ppm", &pixels);
+                saved_hit = true;
+            }
+        }
+        assert!(saved_hit);
+        assert!(lab.actors().any(|(_, _, _, hp)| hp == 0));
+        assert!(lab.combat().snapshot().magazine < 6);
+    }
+}

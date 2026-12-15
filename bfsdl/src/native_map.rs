@@ -30,6 +30,20 @@ impl Tile {
             _ => return None,
         })
     }
+    pub(crate) fn material(self) -> u8 {
+        match self {
+            Self::Wall => b'#',
+            Self::Floor => 0,
+            Self::Door => b'D',
+            Self::Ammo => b'A',
+            Self::Shotgun => b'G',
+            Self::Shells => b'C',
+            Self::Key => b'K',
+            Self::Health => b'H',
+            Self::Exit => b'X',
+        }
+    }
+
     pub fn blocks_movement(self) -> bool {
         matches!(self, Self::Door | Self::Wall)
     }
@@ -158,6 +172,10 @@ impl Map {
                 (0, (height * f64::from(TILE)).round() as i64),
             ])
         })
+    }
+
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.width, self.height)
     }
 
     pub fn tile(&self, x: i32, y: i32) -> Tile {

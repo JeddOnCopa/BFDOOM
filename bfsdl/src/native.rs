@@ -63,9 +63,17 @@ pub struct Hit {
 
 /// The direction's forward component is 1, so traversal t is perpendicular depth.
 pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hit> {
+    cast_tiles(world.dimensions(), |x, y| world.tile(x, y), origin, ray)
+}
+
+pub(crate) fn cast_tiles(
+    (width, height): (usize, usize),
+    tile: impl Fn(i32, i32) -> u8,
+    origin: (f64, f64),
+    ray: (f64, f64),
+) -> Option<Hit> {
     let (ox, oy) = origin;
     let (dx, dy) = ray;
-    let (width, height) = world.dimensions();
     if !ox.is_finite()
         || !oy.is_finite()
         || !dx.is_finite()
@@ -102,7 +110,7 @@ pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hi
             ty += step_y;
             hit
         };
-        let material = world.tile(x, y);
+        let material = tile(x, y);
         if matches!(material, b'#' | b'D' | b'X') {
             let cross = if x_face {
                 oy + depth * dy

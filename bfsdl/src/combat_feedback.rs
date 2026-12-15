@@ -84,6 +84,23 @@ impl Feedback {
         };
     }
 
+    pub(crate) fn native_frame(&mut self, tick: u16, health: u8, hit: bool, damage: Option<u8>) {
+        self.tick = tick;
+        self.health = health;
+        if hit {
+            self.hit = Some(tick);
+        }
+        if let Some(direction) = damage {
+            self.damage = Some((tick, direction));
+        }
+        self.hit = self
+            .hit
+            .filter(|start| tick.wrapping_sub(*start) < HIT_TICKS);
+        self.damage = self
+            .damage
+            .filter(|(start, _)| tick.wrapping_sub(*start) < DAMAGE_TICKS);
+    }
+
     pub fn visible_events(&self) -> [bool; 3] {
         [
             self.damage.is_some(),

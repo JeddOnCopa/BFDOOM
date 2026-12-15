@@ -27,11 +27,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "native_preview.rs"]
+mod native_preview;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Default)]
 struct Args {
     source: Option<PathBuf>,
+    native_core_preview: bool,
     bindings: Option<PathBuf>,
     extended_knife: bool,
     hostility_preview: bool,
@@ -63,7 +67,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--bindings") => {
@@ -78,6 +82,10 @@ fn options() -> Result<Option<Args>> {
             Some("--combat-input") => args.combat_input = true,
             Some("--hybrid") => args.hybrid = true,
             Some("--native") => args.native = true,
+            Some("--native-core-preview") => {
+                args.native_core_preview = true;
+                args.native = true;
+            }
             Some("--fov") => {
                 args.fov = Some(
                     raw.next()
@@ -153,6 +161,11 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.native_core_preview && (args.source.is_some() || args.extended_knife) {
+        return Err(
+            "--native-core-preview uses embedded Gunplay Lab and the standard knife profile".into(),
+        );
     }
     if args.hostility_preview && !args.native {
         return Err("--hostility-preview requires --native".into());
@@ -449,6 +462,31 @@ fn menu(
     }
 }
 
+fn load_bindings(path: Option<&std::path::Path>) -> Result<Bindings> {
+    let binding_text = path
+        .map(fs::read_to_string)
+        .transpose()?
+        .unwrap_or_default();
+    let bindings = Bindings::load(&binding_text)?;
+    if path.is_some() {
+        bindings.validate_sources(|name| {
+            Keycode::from_name(name).is_some_and(|key| {
+                !matches!(
+                    key,
+                    Keycode::X
+                        | Keycode::Escape
+                        | Keycode::M
+                        | Keycode::F6
+                        | Keycode::F7
+                        | Keycode::F8
+                        | Keycode::F11
+                )
+            })
+        })?;
+    }
+    Ok(bindings)
+}
+
 fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let source = args
         .source
@@ -496,29 +534,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
         window.set_fullscreen(true)?;
     }
     let mut input = Controls::new(args.combat_input || graphical_mode);
-    let binding_text = args
-        .bindings
-        .as_ref()
-        .map(fs::read_to_string)
-        .transpose()?
-        .unwrap_or_default();
-    let mut bindings = Bindings::load(&binding_text)?;
-    if args.bindings.is_some() {
-        bindings.validate_sources(|name| {
-            Keycode::from_name(name).is_some_and(|key| {
-                !matches!(
-                    key,
-                    Keycode::X
-                        | Keycode::Escape
-                        | Keycode::M
-                        | Keycode::F6
-                        | Keycode::F7
-                        | Keycode::F8
-                        | Keycode::F11
-                )
-            })
-        })?;
-    }
+    let mut bindings = load_bindings(args.bindings.as_deref())?;
     let mut packets = vec![135, u8::from(!args.monochrome)];
     input.focus(window.has_input_focus() || args.mouse_off, &mut packets);
     let mut display = Display {
@@ -1213,7 +1229,11 @@ pub(crate) fn main() -> Result<()> {
         return launcher();
     }
     if let Some(args) = options()? {
-        run(args, None)?;
+        if args.native_core_preview {
+            native_preview::run(args)?;
+        } else {
+            run(args, None)?;
+        }
     }
     Ok(())
 }

@@ -12,7 +12,7 @@ pub enum Weapon {
 
 impl Weapon {
     // Magazine capacity, reload ticks, cooldown ticks.
-    pub(crate) fn slot(self) -> usize {
+    pub fn slot(self) -> usize {
         match self {
             Self::Pistol => 0,
             Self::Shotgun => 1,
@@ -217,6 +217,10 @@ impl<const N: usize> CombatCore<N> {
                 rifle_residue: 0,
             }),
         })
+    }
+
+    pub fn switching_ticks(&self) -> u8 {
+        self.switching.map_or(0, |(_, ticks)| ticks)
     }
 
     pub fn weapon(&self) -> WeaponState {
