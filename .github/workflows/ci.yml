@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches-ignore: [validation/bfengine-v0.10.1, validation/bfengine-v0.10.2, validation/bfengine-v0.10.3]
+    branches-ignore: [validation/bfengine-v0.10.1, validation/bfengine-v0.10.2, validation/bfengine-v0.10.3, validation/arithmetic-warfare-native-ascension]
   pull_request:
   workflow_dispatch:
     inputs:

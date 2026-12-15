@@ -189,6 +189,31 @@ fn options() -> Result<Option<Args>> {
     Ok(Some(args))
 }
 
+// Shared fixed input tape for the bounded SDL dummy validation.
+fn validation_script(args: &Args) -> bool {
+    args.seconds.is_some()
+        && args.mouse_off
+        && std::env::var("SDL_VIDEODRIVER").as_deref() == Ok("dummy")
+        && std::env::var("AW_SDL_VALIDATION").as_deref() == Ok("1")
+}
+
+fn validation_input(tick: u64) -> &'static [u8] {
+    match tick {
+        0 => &[130, 237, 255, 137, 2],
+        2 => &[131, 1],
+        62 => &[131, 0, 130, 19, 0, 137, 4, 129, 1],
+        99 => &[137, 0, 132, 2],
+        155 => &[132, 16],
+        174 => &[131, 1],
+        205 => &[131, 0, 129, 0],
+        210 => &[132, 4],
+        220 => &[129, 1],
+        237 => &[129, 0, 131, 1],
+        247 => &[131, 0, 132, 2],
+        _ => &[],
+    }
+}
+
 #[derive(Default)]
 struct Pipe {
     bytes: VecDeque<u8>,
@@ -608,6 +633,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let mut last = start;
     let mut window_ticks = 2;
     let mut ticks = 0u64;
+    let validation = validation_script(&args);
     let mut frames = 0u64;
     let mut finished = false;
     let mut finished_at = None;
@@ -828,7 +854,7 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
             last = now;
             // Consume one tick at a time while the contextual action is held.
             // A switch committed by BFVM can then remap the button before the next tick.
-            let batches = if bindings.context_held() {
+            let batches = if bindings.context_held() || validation {
                 due.max(1)
             } else {
                 1
@@ -836,6 +862,9 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
             let batch_ticks = if batches > 1 { 1 } else { due };
             for _ in 0..batches {
                 if batch_ticks != 0 {
+                    if validation {
+                        packets.extend(validation_input(ticks));
+                    }
                     packets.extend([128, batch_ticks]);
                 }
                 if !packets.is_empty() {

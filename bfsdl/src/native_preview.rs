@@ -88,7 +88,17 @@ impl InputState {
 }
 
 pub(super) fn run(args: Args) -> Result<()> {
+    let validation = validation_script(&args);
     let mut lab = Lab::gunplay()?;
+    let mut active_end = None;
+    let mut evidence: Vec<(u8, std::path::PathBuf)> = Vec::new();
+    let mut captured = 0u8;
+    let capture_dir = if validation {
+        std::env::var_os("AW_SDL_CAPTURES").map(PathBuf::from)
+    } else {
+        None
+    };
+
     let mut presentation = Presentation::default();
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -238,9 +248,35 @@ pub(super) fn run(args: Args) -> Result<()> {
                 bindings.set_context_weapon(Some(slot), &mut controls, &mut packets);
                 state.drain(&mut packets, lab.player().pitch)?;
                 let tick_started = Instant::now();
+                if validation {
+                    packets.extend(validation_input(lab.combat().snapshot().tick));
+                    state.drain(&mut packets, lab.player().pitch)?;
+                }
                 presentation.step(&mut lab, state.next_tick(), tick_started);
+                if let Some(directory) = &capture_dir {
+                    use bfsdl::{native_core::Event as CombatEvent, native_world::WorldEvent};
+                    for event in presentation.events() {
+                        let (bit, name) = match event {
+                            WorldEvent::Combat(CombatEvent::Damage { .. }) => (1, "hit.bmp"),
+                            WorldEvent::PlayerDamaged { .. }
+                                if lab.combat().snapshot().health == 1 =>
+                            {
+                                (2, "critical.bmp")
+                            }
+                            WorldEvent::PlayerDamaged { .. } => (4, "damage.bmp"),
+                            WorldEvent::Collected(_) => (8, "pickup.bmp"),
+                            WorldEvent::DoorOpened { .. } => (16, "door.bmp"),
+                            _ => continue,
+                        };
+                        if captured & bit == 0 {
+                            captured |= bit;
+                            evidence.push((bit, directory.join(name)));
+                        }
+                    }
+                }
                 simulation.push(tick_started.elapsed());
                 if lab.outcome() != Outcome::Running {
+                    active_end.get_or_insert_with(Instant::now);
                     display.capture(false);
                     display.canvas.window_mut().set_title(match lab.outcome() {
                         Outcome::Victory => "Arithmetic Warfare - Victory",
@@ -251,7 +287,10 @@ pub(super) fn run(args: Args) -> Result<()> {
             }
         }
 
-        if let Some(skipped) = pacer.poll(Instant::now()) {
+        if let Some(skipped) = (lab.outcome() == Outcome::Running || !evidence.is_empty())
+            .then(|| pacer.poll(Instant::now()))
+            .flatten()
+        {
             dropped += skipped;
             let frame_started = Instant::now();
             presentation.draw(
@@ -271,9 +310,11 @@ pub(super) fn run(args: Args) -> Result<()> {
                 (state.yaw, state.pitch),
             )?;
             raster.push(frame_started.elapsed());
+            let dynamic_capture = evidence.pop();
             let capture = (frames == 0)
                 .then_some(args.capture_frame.as_deref())
-                .flatten();
+                .flatten()
+                .or_else(|| dynamic_capture.as_ref().map(|(_, path)| path.as_path()));
             if let Some((uploaded, presented)) =
                 display.draw_pixels(&mut texture, &pixels, size, capture)?
             {
@@ -285,8 +326,11 @@ pub(super) fn run(args: Args) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(1));
     }
-    let elapsed = started.elapsed().as_secs_f64();
-    eprintln!("core=rust-lab frames={frames} fps={:.2} ticks={} dropped_frames={dropped} dropped_wall_ticks={} outcome={:?}",
+    let elapsed = active_end
+        .unwrap_or_else(Instant::now)
+        .duration_since(started)
+        .as_secs_f64();
+    eprintln!("core=rust-lab active_seconds={elapsed:.3} frames={frames} fps={:.2} ticks={} dropped_frames={dropped} dropped_wall_ticks={} outcome={:?}",
         frames as f64 / elapsed.max(f64::EPSILON), lab.combat().snapshot().tick, clock.dropped(), lab.outcome());
     simulation.report("native_simulation");
     raster.report("native_render");
