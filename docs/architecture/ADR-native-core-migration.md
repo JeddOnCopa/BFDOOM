@@ -37,3 +37,11 @@ El primer corte separa reloj lógico, estado de armas y daño verificado de la p
 | Casillas, llave y objetos | `native_map.rs` conserva terreno, `native_world.rs` aplica cambios de escenario y `native_core.rs` conserva el inventario. Diferencial de 112 ticks. | Validar transición entre mapas y objetivos de campaña. |
 | Impactos y enemigos | Resolución espacial Rust, dispersión compartida y daño en `CombatCore`. Navegación, patrulla, contacto y derrota en `Lab`. Diferencial acotado para fusil y cuchillo. | Replays de navegación largos, cobertura de guardia y esquinas, jefe y campaña. |
 | Presentación | `LabSnapshot` y `WorldEvent` forman la superficie de lectura. | Adaptar raycaster, HUD y animaciones. Mantener selección histórica predeterminada. |
+
+## Actualización Phase IV
+
+| Responsabilidad | Integración | Pendiente |
+| --- | --- | --- |
+| Presentación | LabSnapshot presta terreno y estado al renderizador histórico. WorldEvent activa animaciones e indicadores por tick. Se verificó el framebuffer sin .bf. | Validar presentación SDL/MSVC, paridad del minimapa y golpe visual de guardia. |
+| Entrada | Perfil experimental con Controls, Bindings, reloj de 60 Hz y planificador SDL3. | Sesión física de controles y pantalla completa. |
+| IA | DDA compartido con el contrato histórico de empate X primero. | Replays extensivos de campaña, sin cambiar dificultad. |

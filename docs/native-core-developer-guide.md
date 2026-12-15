@@ -59,3 +59,7 @@ La dispersión comparte el entero `Precision` con el host Gunplay. El fusil y el
 `Lab::snapshot` ofrece terreno prestado, estado del jugador, armas, actores y fase de ataque para presentar. El renderer SDL sigue conectado al perfil histórico. No hay captura Windows ni benchmark gráfico comparable de Phase III. La siguiente integración debe conectar el snapshot a raycasting y HUD y comparar el contenido visual sin cambiar el menú predeterminado.
 
 Los tests `native_world::tests` ejecutan Gunplay Lab sin la VM. El banco repite ambos diferenciales con `BFENGINE_NATIVE_FIXTURES` y `--include-ignored`. La suite Cargo completa BFVM sigue limitada localmente por la falta de `dlltool.exe`. Se conserva BFVM para patrimonio y futuros terminales aislados.
+
+## Phase IV — Native Awakening
+
+La ruta `--native-core-preview` conecta el laboratorio al renderizador sin pasar por BFVM. La ruta heredada sigue siendo la predeterminada. Consulta [ejecución, pruebas y benchmark](genesis-native-awakening-run.md).
