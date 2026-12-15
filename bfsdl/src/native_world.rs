@@ -17,6 +17,7 @@ pub enum WorldEvent {
     DoorLocked,
     DoorOpened { x: i32, y: i32 },
     PlayerDamaged { attacker: EntityId, amount: u8 },
+    GuardImpact { attacker: EntityId },
     Victory,
     Defeat,
 }
@@ -26,6 +27,22 @@ pub enum Outcome {
     Running,
     Victory,
     Defeat,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionStats {
+    pub turns: u8,
+    pub shots: u8,
+    pub kills: u8,
+}
+
+impl SessionStats {
+    pub fn summary(self) -> String {
+        format!(
+            "Turns {}  Shots {}  Kills {}",
+            self.turns, self.shots, self.kills
+        )
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -74,6 +91,7 @@ pub struct Lab {
     precision: Precision,
     key: bool,
     outcome: Outcome,
+    stats: SessionStats,
 }
 
 impl Lab {
@@ -119,6 +137,7 @@ impl Lab {
             precision: Precision::default(),
             key: false,
             outcome: Outcome::Running,
+            stats: SessionStats::default(),
         })
     }
 
@@ -167,6 +186,10 @@ impl Lab {
     pub fn has_key(&self) -> bool {
         self.key
     }
+    pub fn stats(&self) -> SessionStats {
+        self.stats
+    }
+
     pub fn outcome(&self) -> Outcome {
         self.outcome
     }
@@ -222,6 +245,7 @@ impl Lab {
         let enemies = &mut self.enemies;
         let precision = &mut self.precision;
         let mut injured = None;
+        let stats = &mut self.stats;
         self.combat.step_with_weapon(
             Input {
                 fire: input.combat.fire && pose.fire_allowed,
@@ -252,6 +276,13 @@ impl Lab {
                 if let Event::Damage { target, .. } = event {
                     injured = Some(target);
                 }
+                match event {
+                    Event::Attack { weapon } if weapon != Weapon::Knife => {
+                        stats.shots = (stats.shots + 1).min(99)
+                    }
+                    Event::Killed { .. } => stats.kills = (stats.kills + 1).min(99),
+                    _ => {}
+                }
                 emit(WorldEvent::Combat(event));
             },
         );
@@ -271,6 +302,7 @@ impl Lab {
             }
         }
         if tick % ENEMY_PERIOD == 0 {
+            self.stats.turns = (self.stats.turns + 1).min(99);
             self.enemy_turn(now, &mut emit);
         }
         if self.combat.snapshot().health == 0 {
@@ -423,6 +455,9 @@ impl Lab {
             let front = f64::from(dx) * fx + f64::from(dy) * fy;
             let side = f64::from(dy) * fx - f64::from(dx) * fy;
             if player.guard && front >= 0.0 && front >= side.abs() {
+                emit(WorldEvent::GuardImpact {
+                    attacker: EntityId(index),
+                });
                 continue;
             }
             let amount = self
@@ -466,6 +501,124 @@ fn visible(map: &Map, from: Point, to: Point) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_freezes_reload_and_guard_emits_contact_without_damage() {
+        let mut lab = Lab::gunplay().unwrap();
+        lab.step(
+            TickInput {
+                combat: Input {
+                    fire: true,
+                    ..Input::default()
+                },
+                ..TickInput::default()
+            },
+            |_| {},
+        );
+        lab.step(
+            TickInput {
+                combat: Input {
+                    reload: true,
+                    ..Input::default()
+                },
+                ..TickInput::default()
+            },
+            |_| {},
+        );
+        let state = lab.combat().snapshot();
+        let weapon = lab.combat().weapon();
+        for _ in 0..121 {
+            lab.step(
+                TickInput {
+                    player: PlayerInput {
+                        paused: true,
+                        ..PlayerInput::default()
+                    },
+                    ..TickInput::default()
+                },
+                |_| panic!("pause emitted an event"),
+            );
+        }
+        assert_eq!(state, lab.combat().snapshot());
+        assert_eq!(weapon, lab.combat().weapon());
+        assert_eq!(lab.stats().shots, 1);
+
+        let mut position = lab.player();
+        position.guard = true;
+        lab.enemies[0].body.center = Point {
+            x: position.position.x + TILE / 2,
+            y: position.position.y,
+        };
+        let mut events = Vec::new();
+        lab.enemy_turn(position, &mut |event| events.push(event));
+        assert!(events.contains(&WorldEvent::GuardImpact {
+            attacker: EntityId(0)
+        }));
+        assert_eq!(lab.combat().snapshot().health, 5);
+    }
+
+    #[test]
+    fn victory_is_emitted_once_and_keeps_final_counts() {
+        let mut lab = Lab::gunplay().unwrap();
+        let mut native_ticks = 0;
+        for (target, health) in [(0, 2), (1, 2), (2, 5)] {
+            for _ in 0..health {
+                lab.combat.step_with_weapon(
+                    Input {
+                        fire: true,
+                        ..Input::default()
+                    },
+                    |_| {
+                        Some(crate::native_core::Hit {
+                            target: EntityId(target),
+                            band: crate::native_core::RangeBand::Near,
+                        })
+                    },
+                    |event| match event {
+                        Event::Attack { .. } => lab.stats.shots += 1,
+                        Event::Killed { .. } => lab.stats.kills += 1,
+                        _ => {}
+                    },
+                );
+                for _ in 0..11 {
+                    lab.combat.step(Input::default(), || None, |_| {});
+                }
+                native_ticks += 12;
+                if lab.combat.weapon().magazine == 0 {
+                    lab.combat.step(
+                        Input {
+                            reload: true,
+                            ..Input::default()
+                        },
+                        || None,
+                        |_| {},
+                    );
+                    for _ in 0..45 {
+                        lab.combat.step(Input::default(), || None, |_| {});
+                    }
+                    native_ticks += 46;
+                }
+            }
+        }
+        assert_eq!((lab.stats.shots, lab.stats.kills), (9, 3));
+        lab.player = Player::new(
+            Point {
+                x: 17 * TILE + 128,
+                y: 7 * TILE + 128,
+            },
+            0,
+            JumpProfile::Ms550,
+            768,
+        )
+        .unwrap();
+        let mut events = Vec::new();
+        for _ in 0..3 {
+            lab.step(TickInput::default(), |event| events.push(event));
+        }
+        assert_eq!(events, [WorldEvent::Victory]);
+        assert_eq!(lab.outcome(), Outcome::Victory);
+        assert_eq!(lab.combat.snapshot().tick, native_ticks + 1);
+    }
 
     #[test]
     fn exact_corner_preserves_historical_x_boundary_priority() {

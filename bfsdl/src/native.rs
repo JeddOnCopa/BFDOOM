@@ -68,7 +68,7 @@ pub fn cast(world: &World<'_>, origin: (f64, f64), ray: (f64, f64)) -> Option<Hi
 
 pub(crate) fn cast_tiles(
     (width, height): (usize, usize),
-    tile: impl Fn(i32, i32) -> u8,
+    mut tile: impl FnMut(i32, i32) -> u8,
     origin: (f64, f64),
     ray: (f64, f64),
 ) -> Option<Hit> {

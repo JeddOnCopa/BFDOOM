@@ -15,6 +15,7 @@ struct Effects {
     hint_ticks: u8,
     actors: [(u8, u8); MAX_ACTORS],
     recoil: u8,
+    guard_impact: u8,
 }
 
 pub struct Presentation {
@@ -61,6 +62,7 @@ impl Presentation {
         let effect = &mut self.effects;
         effect.flash = effect.flash.saturating_sub(1);
         effect.swing = effect.swing.saturating_sub(1);
+        effect.guard_impact = effect.guard_impact.saturating_sub(1);
         effect.hint_ticks = effect.hint_ticks.saturating_sub(1);
         effect.recoil = effect
             .recoil
@@ -118,6 +120,10 @@ impl Presentation {
                     }));
                     None
                 }
+                WorldEvent::GuardImpact { .. } => {
+                    effect.guard_impact = 8;
+                    None
+                }
                 WorldEvent::DoorLocked => Some(1),
                 WorldEvent::Combat(Event::DryFire) => Some(3),
                 WorldEvent::Combat(Event::ReloadStarted) => Some(5),
@@ -130,22 +136,6 @@ impl Presentation {
         }
         self.feedback
             .native_frame(state.combat.tick as u16, state.combat.health, hit, damage);
-        let (width, height) = state.terrain.dimensions();
-        for y in 0..height {
-            for x in 0..width {
-                if matches!(
-                    state.terrain.tile(x as i32, y as i32),
-                    crate::native_map::Tile::Wall
-                        | crate::native_map::Tile::Door
-                        | crate::native_map::Tile::Exit
-                ) {
-                    self.explored[y * width + x] = true;
-                }
-            }
-        }
-        let x = state.player.position.x as usize / 256;
-        let y = state.player.position.y as usize / 256;
-        self.explored[y * width + x] = true;
         let ads = f64::from(u8::from(state.player.ads));
         let sprint = f64::from(u8::from(state.player.sprint || state.player.slide != 0));
         self.ads += (ads - self.ads).clamp(-0.16, 0.16);
@@ -182,6 +172,15 @@ impl Presentation {
         pending_look: (i8, i8),
     ) -> Result<(), &'static str> {
         let state = lab.snapshot();
+        let yaw = state.player.yaw.wrapping_add_signed(pending_look.0);
+        let adjusted_fov = (fov - self.ads * 12.0).max(60.0);
+        discover(
+            state.terrain,
+            state.player.position,
+            yaw,
+            adjusted_fov,
+            &mut self.explored,
+        );
         let mut world = world_view(&state, &self.effects, &self.explored, paused);
         world.yaw = world.yaw.wrapping_add_signed(pending_look.0);
         world.pitch = world.pitch.saturating_add_signed(pending_look.1).min(16);
@@ -197,7 +196,7 @@ impl Presentation {
         let origin = self.camera.origin(&world, now);
         self.renderer.draw_with_pose(
             &world,
-            native::Lens::new(size, rays, (fov - self.ads * 12.0).max(60.0))?,
+            native::Lens::new(size, rays, adjusted_fov)?,
             options,
             pixels,
             font,
@@ -209,7 +208,11 @@ impl Presentation {
                 kinetic_weapon: Some(WeaponPose {
                     sprint: self.sprint,
                     sliding: state.player.slide != 0,
-                    sway,
+                    sway: if options.effects {
+                        (sway.0, sway.1 + f64::from(world.guard_impact) * 0.18)
+                    } else {
+                        sway
+                    },
                     vibration,
                     ads: self.ads,
                     rifle_recoil: f64::from(self.effects.recoil) / 16.0,
@@ -221,6 +224,41 @@ impl Presentation {
         self.feedback
             .draw(pixels, size, !options.effects, options.monochrome);
         Ok(())
+    }
+}
+
+fn discover(
+    map: &crate::native_map::Map,
+    position: crate::spatial::Point,
+    yaw: u8,
+    fov: f64,
+    explored: &mut [bool],
+) {
+    let (width, height) = map.dimensions();
+    let origin = (f64::from(position.x) / 256.0, f64::from(position.y) / 256.0);
+    let (fx, fy) = native::aim_vector(yaw);
+    let tangent = (fov.to_radians() * 0.5).tan();
+    // Discovery is a presentation operation and stops at the first surface.
+    for column in -16..=16 {
+        let plane = f64::from(column) * tangent / 16.0;
+        let mut first = false;
+        native::cast_tiles(
+            (width, height),
+            |x, y| {
+                let material = map.tile(x, y).material();
+                if !first
+                    && b"ACGHK".contains(&material)
+                    && (0..width as i32).contains(&x)
+                    && (0..height as i32).contains(&y)
+                {
+                    explored[y as usize * width + x as usize] = true;
+                    first = true;
+                }
+                material
+            },
+            origin,
+            (fx - fy * plane, fy + fx * plane),
+        );
     }
 }
 
@@ -295,7 +333,7 @@ fn world_view<'a>(
         swing: effects.swing,
         bob: effects.bob,
         switching: state.switching,
-        guard_impact: 0,
+        guard_impact: effects.guard_impact,
         actors,
     }
 }
@@ -304,6 +342,28 @@ fn world_view<'a>(
 mod tests {
     use super::*;
     use crate::{native_core::Input, native_player::PlayerInput};
+
+    #[test]
+    fn minimap_discovers_object_in_front_and_keeps_wall_occlusion() {
+        let lab = Lab::gunplay().unwrap();
+        let mut explored = [false; 48 * 48];
+        let (width, _) = lab.map().dimensions();
+        discover(lab.map(), lab.player().position, 0, 90.0, &mut explored);
+        assert!(
+            explored[7 * width + 4],
+            "ammunition on the open approach is visible"
+        );
+        assert!(
+            !explored[12 * width + 12],
+            "ammunition behind the wall remains hidden"
+        );
+        let previously_seen = explored;
+        discover(lab.map(), lab.player().position, 128, 90.0, &mut explored);
+        assert!(previously_seen
+            .iter()
+            .zip(explored)
+            .all(|(before, after)| !*before || after));
+    }
 
     #[test]
     fn renders_and_consumes_combat_events_without_an_artifact() {

@@ -87,7 +87,39 @@ impl InputState {
     }
 }
 
-pub(super) fn run(args: Args) -> Result<()> {
+pub(super) fn run(mut args: Args) -> Result<()> {
+    let path = preferences_path();
+    let mut nav = Navigation::default();
+    if let Some(preferences) = path
+        .as_ref()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| interface::Preferences::decode(&text))
+    {
+        nav.preferences = preferences;
+    }
+    nav.dispatch(Action::Play);
+    // Navigation uses the existing 550 ms lab token. Native content is loaded by Lab.
+    nav.dispatch(Action::Select(interface::Scenario::Genesis550));
+    loop {
+        let before = nav.preferences;
+        nav.dispatch(Action::Loaded);
+        let effect = run_session(&args, &mut nav)?;
+        if before != nav.preferences {
+            save_preferences(path.as_deref(), nav.preferences);
+            args.size = Some(nav.preferences.size());
+            args.fps = Some(NativeFps::parse(Some(&nav.preferences.fps().to_string()))?);
+            args.reduced_effects = nav.preferences.reduced_effects;
+            args.layered_viewmodel = nav.preferences.layered_viewmodel;
+        }
+        match effect {
+            Effect::Load(_) => continue,
+            Effect::DropSession => return launcher(),
+            _ => return Ok(()),
+        }
+    }
+}
+
+fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
     let mut lab = Lab::gunplay()?;
     let mut presentation = Presentation::default();
     let sdl = sdl3::init()?;
@@ -151,6 +183,35 @@ pub(super) fn run(args: Args) -> Result<()> {
             .is_some_and(|seconds| now.duration_since(started).as_secs() >= seconds)
         {
             break;
+        }
+        if args.seconds.is_none() && !matches!(nav.screen(), interface::Screen::Playing(_)) {
+            let result = if matches!(nav.screen(), interface::Screen::Ended(_, _)) {
+                lab.stats().summary()
+            } else {
+                String::new()
+            };
+            let effect = menu(&mut display, &mut events, nav, &result)?;
+            if effect != Effect::ResumeInput {
+                return Ok(effect);
+            }
+            state = InputState::default();
+            packets.clear();
+            controls = Controls::new(true);
+            controls.focus(
+                display.canvas.window().has_input_focus() || args.mouse_off,
+                &mut packets,
+            );
+            bindings.reset();
+            bindings.set_context_weapon(
+                Some(lab.combat().weapon().weapon.slot() as u8),
+                &mut controls,
+                &mut packets,
+            );
+            sway = native::WeaponMotion::default();
+            display.capture(controls.focused && !controls.paused && !args.mouse_off);
+            previous = Instant::now();
+            pacer = FramePacer::new(previous, args.fps.unwrap_or(NativeFps::Sixty));
+            continue;
         }
         for event in events.poll_iter() {
             let was_paused = controls.paused;
@@ -216,6 +277,14 @@ pub(super) fn run(args: Args) -> Result<()> {
                 }
                 _ => {}
             }
+            if controls.paused && args.seconds.is_none() {
+                nav.dispatch(Action::Pause);
+                state = InputState::default();
+                packets.clear();
+                bindings.reset();
+                display.capture(false);
+                break;
+            }
             if was_paused != controls.paused || was_focused != controls.focused {
                 bindings.reset();
                 sway = native::WeaponMotion::default();
@@ -228,6 +297,9 @@ pub(super) fn run(args: Args) -> Result<()> {
             }
         }
 
+        if args.seconds.is_none() && !matches!(nav.screen(), interface::Screen::Playing(_)) {
+            continue;
+        }
         state.drain(&mut packets, lab.player().pitch)?;
         let elapsed = now.duration_since(previous);
         previous = now;
@@ -242,10 +314,10 @@ pub(super) fn run(args: Args) -> Result<()> {
                 simulation.push(tick_started.elapsed());
                 if lab.outcome() != Outcome::Running {
                     display.capture(false);
-                    display.canvas.window_mut().set_title(match lab.outcome() {
-                        Outcome::Victory => "Arithmetic Warfare - Victory",
-                        _ => "Arithmetic Warfare - Defeat",
-                    })?;
+                    nav.dispatch(Action::End(lab.outcome() == Outcome::Victory));
+                    if args.seconds.is_none() {
+                        continue 'session;
+                    }
                     break;
                 }
             }
@@ -296,7 +368,7 @@ pub(super) fn run(args: Args) -> Result<()> {
     if args.seconds.is_some() && frames == 0 {
         return Err("no frames presented".into());
     }
-    Ok(())
+    Ok(Effect::Exit)
 }
 
 #[cfg(test)]

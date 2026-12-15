@@ -289,8 +289,11 @@ impl World<'_> {
                 tape[layout.fields[0] + ENTRY * (y * (width + 1) + x) + 1]
             }
             Terrain::Native(map, explored) => {
-                if explored.get(y * width + x) == Some(&true) {
-                    map.tile(x as i32, y as i32).material()
+                let material = map.tile(x as i32, y as i32).material();
+                if matches!(material, b'#' | b'D' | b'X')
+                    || explored.get(y * width + x) == Some(&true)
+                {
+                    material
                 } else {
                     0
                 }
