@@ -12,7 +12,7 @@ pub enum Weapon {
 
 impl Weapon {
     // Magazine capacity, reload ticks, cooldown ticks.
-    fn slot(self) -> usize {
+    pub(crate) fn slot(self) -> usize {
         match self {
             Self::Pistol => 0,
             Self::Shotgun => 1,
@@ -164,6 +164,7 @@ pub struct CombatCore<const N: usize> {
     cooldown: u8,
     reload_remaining: u8,
     switching: Option<(Weapon, u8)>,
+    unowned_shells: u8,
     targets: [Target; N],
 }
 
@@ -210,6 +211,7 @@ impl<const N: usize> CombatCore<N> {
             cooldown: 0,
             reload_remaining: 0,
             switching: None,
+            unowned_shells: 0,
             targets: targets.map(|health| Target {
                 health,
                 rifle_residue: 0,
@@ -267,6 +269,42 @@ impl<const N: usize> CombatCore<N> {
         );
     }
 
+    pub(crate) fn grant_shotgun(&mut self) -> bool {
+        let slot = &mut self.inventory[Weapon::Shotgun.slot()];
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some((2, std::mem::take(&mut self.unowned_shells)));
+        true
+    }
+
+    pub(crate) fn add_reserve(&mut self, weapon: Weapon, amount: u8) {
+        let reserve = match &mut self.inventory[weapon.slot()] {
+            Some((_, reserve)) => reserve,
+            None if weapon == Weapon::Shotgun => &mut self.unowned_shells,
+            None => return,
+        };
+        *reserve = reserve.saturating_add(amount).min(99);
+    }
+
+    pub(crate) fn heal(&mut self) -> bool {
+        if self.health >= 5 {
+            return false;
+        }
+        self.health = self.health.saturating_add(2).min(5);
+        true
+    }
+
+    pub(crate) fn apply_damage(&mut self, amount: u8) -> u8 {
+        let amount = amount.min(self.health);
+        self.health -= amount;
+        amount
+    }
+
+    pub fn ammunition(&self, weapon: Weapon) -> Option<(u8, u8)> {
+        self.inventory[weapon.slot()]
+    }
+
     pub fn target_health(&self, id: EntityId) -> Option<u8> {
         self.targets.get(id.0).map(|target| target.health)
     }
@@ -275,6 +313,15 @@ impl<const N: usize> CombatCore<N> {
         &mut self,
         input: Input,
         aim: impl FnOnce() -> Option<Hit>,
+        emit: impl FnMut(Event),
+    ) {
+        self.step_with_weapon(input, |_| aim(), emit);
+    }
+
+    pub(crate) fn step_with_weapon(
+        &mut self,
+        input: Input,
+        aim: impl FnOnce(Weapon) -> Option<Hit>,
         mut emit: impl FnMut(Event),
     ) {
         if input.paused || self.health == 0 {
@@ -339,7 +386,7 @@ impl<const N: usize> CombatCore<N> {
             *magazine -= 1;
         }
         emit(Event::Attack { weapon });
-        let Some(hit) = aim() else { return };
+        let Some(hit) = aim(weapon) else { return };
         let Some(target) = self
             .targets
             .get_mut(hit.target.0)

@@ -31,8 +31,14 @@ mod native;
 #[path = "../bfsdl/src/native_core.rs"]
 mod native_core;
 #[cfg(test)]
+#[path = "../bfsdl/src/native_map.rs"]
+mod native_map;
+#[cfg(test)]
 #[path = "../bfsdl/src/native_player.rs"]
 mod native_player;
+#[cfg(test)]
+#[path = "../bfsdl/src/native_world.rs"]
+mod native_world;
 #[path = "../bfsdl/src/navigation.rs"]
 mod navigation;
 #[path = "../bfvm/src/optimizer.rs"]
@@ -569,6 +575,197 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod integration {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the generated experimental Gunplay Lab"]
+    fn native_lab_matches_confirmed_rifle_and_knife_damage() {
+        use crate::{
+            native_core::{EntityId, Input, Weapon},
+            native_player::PlayerInput,
+            native_world::{Lab, TickInput},
+        };
+        let dir = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&dir).join("gunplay-lab-550.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        for (weapon, edge) in [(Weapon::Rifle, 128), (Weapon::Knife, 32)] {
+            let mut vm = vm::Vm::new(30_000).unwrap();
+            let mut pipe = Pipe {
+                feedback: Some(combat_feedback::Feedback::default()),
+                ..Pipe::default()
+            };
+            assert_eq!(
+                vm.run(&program, &mut pipe).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+            pipe.output.clear();
+            let mut host = spatial_protocol::SpatialActors::default();
+            host.enable_gunplay_preview(true);
+            host.enable_combat_intelligence(true);
+            let mut lab = Lab::gunplay().unwrap();
+            let mut landed = false;
+            for tick in 1..=220 {
+                let state = lab.player();
+                let (_, _, body, _) = lab.actors().next().unwrap();
+                let dx = body.center.x - state.position.x;
+                let dy = body.center.y - state.position.y;
+                let yaw = (f64::from(dy).atan2(f64::from(dx)) * 256.0 / std::f64::consts::TAU)
+                    .round() as i32 as u8;
+                let delta = yaw.wrapping_sub(state.yaw) as i8;
+                let in_reach = dx * dx + dy * dy <= 190 * 190;
+                let forward = weapon == Weapon::Knife && !in_reach;
+                let fire = tick > 16 && (weapon == Weapon::Rifle || in_reach);
+                let crouch = weapon == Weapon::Rifle || in_reach;
+                let select = (tick == 1).then_some(weapon);
+                lab.step(
+                    TickInput {
+                        player: PlayerInput {
+                            yaw_delta: delta,
+                            forward,
+                            crouch,
+                            ..PlayerInput::default()
+                        },
+                        combat: Input {
+                            fire,
+                            select,
+                            ..Input::default()
+                        },
+                        interact: false,
+                    },
+                    |_| {},
+                );
+                pipe.input.extend([
+                    130,
+                    delta as u8,
+                    0,
+                    129,
+                    u8::from(forward),
+                    137,
+                    2 * u8::from(crouch),
+                    131,
+                    u8::from(fire),
+                ]);
+                if select.is_some() {
+                    pipe.input.extend([132, edge]);
+                }
+                pipe.input.extend([128, 1]);
+                assert_eq!(
+                    pump_native(&mut vm, &program, &mut pipe, &layout, &mut host).unwrap(),
+                    vm::Stop::WaitingForInput
+                );
+                let bf = layout.snapshot(vm.tape.bytes()).unwrap();
+                let native = lab.combat().weapon();
+                let hp = lab.combat().target_health(EntityId(0)).unwrap();
+                assert_eq!(
+                    (hp, native.magazine, native.reserve),
+                    (bf.actors[0].hp, bf.hud[9], bf.hud[10]),
+                    "{weapon:?}, first divergent tick {tick}"
+                );
+                if hp < 2 {
+                    landed = true;
+                }
+                if hp == 0 {
+                    break;
+                }
+            }
+            assert!(landed, "{weapon:?} replay must confirm damage");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the generated experimental Gunplay Lab"]
+    fn native_world_matches_lab_pickups_collision_and_door_by_tick() {
+        use crate::{
+            native_map::Tile,
+            native_player::PlayerInput,
+            native_world::{Lab, TickInput},
+        };
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&directory).join("gunplay-lab-550.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe::default();
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let mut actors = spatial_protocol::SpatialActors::default();
+        actors.enable_combat_intelligence(true);
+        let mut lab = Lab::gunplay().unwrap();
+        let mut opened = false;
+        for tick in 1..=112 {
+            let select = (tick == 55).then_some(native_core::Weapon::Shotgun);
+            let input = TickInput {
+                player: PlayerInput {
+                    forward: true,
+                    ..PlayerInput::default()
+                },
+                combat: native_core::Input {
+                    select,
+                    ..native_core::Input::default()
+                },
+                interact: true,
+            };
+            lab.step(input, |event| {
+                opened |= matches!(event, crate::native_world::WorldEvent::DoorOpened { .. })
+            });
+            pipe.input.extend([
+                129,
+                1,
+                132,
+                4 | if select.is_some() { 16 } else { 0 },
+                128,
+                1,
+            ]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let bf = layout.snapshot(vm.tape.bytes()).unwrap();
+            let player = lab.player();
+            let weapon = lab.combat().weapon();
+            assert_eq!(
+                (
+                    player.position.x,
+                    player.position.y,
+                    lab.has_key(),
+                    weapon.weapon.slot(),
+                    weapon.magazine,
+                    weapon.reserve
+                ),
+                (
+                    i32::from(bf.x) * 16,
+                    i32::from(bf.y) * 16,
+                    bf.hud[2] != 0,
+                    usize::from(bf.hud[1]),
+                    bf.hud[9],
+                    bf.hud[10]
+                ),
+                "first divergent tick {tick}"
+            );
+            for x in [4, 5, 6, 8, 10] {
+                let historical = bf.tile(x, 7);
+                let actual = lab.map().tile(x, 7);
+                let native = match actual {
+                    Tile::Door => b'D',
+                    Tile::Ammo => b'A',
+                    Tile::Shotgun => b'G',
+                    Tile::Shells => b'C',
+                    Tile::Key => b'K',
+                    Tile::Floor => 0,
+                    _ => panic!("unexpected resource at {x}"),
+                };
+                assert_eq!(
+                    native,
+                    if historical == b'.' { 0 } else { historical },
+                    "first divergent tick {tick} at ({x},7)"
+                );
+            }
+        }
+        assert!(opened);
+    }
 
     #[test]
     #[ignore = "requires the generated experimental Gunplay Lab"]

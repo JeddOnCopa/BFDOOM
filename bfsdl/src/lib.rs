@@ -12,6 +12,7 @@ pub mod native;
 pub mod native_core;
 pub mod native_map;
 pub mod native_player;
+pub mod native_world;
 mod navigation;
 pub mod pacing;
 pub mod spatial;

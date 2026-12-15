@@ -136,6 +136,30 @@ impl Map {
         })
     }
 
+    pub(crate) fn clear(&mut self, x: i32, y: i32) {
+        self.tiles[y as usize * self.width + x as usize] = Tile::Floor;
+    }
+
+    pub(crate) fn obstacles(&self) -> impl Iterator<Item = [(i64, i64); 3]> + '_ {
+        self.tiles.iter().enumerate().filter_map(|(index, tile)| {
+            let material = match tile {
+                Tile::Wall => b'#',
+                Tile::Exit => b'X',
+                Tile::Door => b'D',
+                _ => return None,
+            };
+            let height = crate::native::surface_height(material)?;
+            let unit = i64::from(TILE);
+            let x = (index % self.width) as i64 * unit;
+            let y = (index / self.width) as i64 * unit;
+            Some([
+                (x, x + unit),
+                (y, y + unit),
+                (0, (height * f64::from(TILE)).round() as i64),
+            ])
+        })
+    }
+
     pub fn tile(&self, x: i32, y: i32) -> Tile {
         if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
             return Tile::Wall;

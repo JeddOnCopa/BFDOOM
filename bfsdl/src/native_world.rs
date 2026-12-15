@@ -1,0 +1,587 @@
+//! Rust-owned simulation of the converted Gunplay Lab.
+
+use crate::native_core::{CombatCore, EntityId, Event, Input, Weapon};
+use crate::native_map::{Family, Map, Tile};
+use crate::native_player::{JumpProfile, Player, PlayerInput, PlayerSnapshot};
+use crate::spatial::{self, Body, Point, TILE};
+use crate::{navigation::Navigator, spatial_protocol::Precision};
+
+const SLOTS: usize = 4;
+const ENEMY_PERIOD: u64 = 30;
+const ATTACK_POSE_TICKS: u8 = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldEvent {
+    Combat(Event),
+    Collected(Tile),
+    DoorLocked,
+    DoorOpened { x: i32, y: i32 },
+    PlayerDamaged { attacker: EntityId, amount: u8 },
+    Victory,
+    Defeat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Running,
+    Victory,
+    Defeat,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct TickInput {
+    pub player: PlayerInput,
+    pub combat: Input,
+    pub interact: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActorSnapshot {
+    pub id: EntityId,
+    pub family: Family,
+    pub body: Body,
+    pub health: u8,
+    pub attack_ticks: u8,
+}
+
+/// Read-only inputs for presentation. Terrain is borrowed from its owner.
+pub struct LabSnapshot<'a> {
+    pub terrain: &'a Map,
+    pub player: PlayerSnapshot,
+    pub weapon: crate::native_core::WeaponState,
+    pub combat: crate::native_core::Snapshot,
+    pub actors: [Option<ActorSnapshot>; SLOTS],
+    pub key: bool,
+    pub outcome: Outcome,
+}
+
+struct Enemy {
+    family: Family,
+    body: Body,
+    patrol: Point,
+    reversed: bool,
+    attack_pose: u8,
+    navigator: Navigator,
+}
+
+pub struct Lab {
+    map: Map,
+    player: Player,
+    combat: CombatCore<SLOTS>,
+    enemies: Vec<Enemy>,
+    precision: Precision,
+    key: bool,
+    outcome: Outcome,
+}
+
+impl Lab {
+    pub fn gunplay() -> Result<Self, &'static str> {
+        Self::new(Map::parse(include_str!(
+            "../assets/native/gunplay-lab.awmap"
+        ))?)
+    }
+
+    fn new(map: Map) -> Result<Self, &'static str> {
+        let mut health = [0; SLOTS];
+        let mut enemies = Vec::with_capacity(map.enemies.len());
+        for (index, spawn) in map.enemies.iter().enumerate() {
+            health[index] = match spawn.family {
+                Family::Sentry | Family::Stalker => 2,
+                Family::Tank => 5,
+                Family::Boss => return Err("boss progression is outside Gunplay Lab"),
+            };
+            let (w, h) = crate::native::enemy_dimensions(b'E');
+            enemies.push(Enemy {
+                family: spawn.family,
+                body: Body {
+                    center: spawn.position,
+                    half_width: (w * 128.0).round() as u8,
+                    height: (h * 256.0).round() as u16,
+                },
+                patrol: spawn.position,
+                reversed: false,
+                attack_pose: 0,
+                navigator: Navigator::default(),
+            });
+        }
+        Ok(Self {
+            player: Player::new(map.player, 0, JumpProfile::Ms550, 768)?,
+            map,
+            combat: CombatCore::with_inventory(
+                5,
+                Weapon::Pistol,
+                [Some((6, 12)), None, Some((0, 0)), Some((30, 60))],
+                health,
+            )?,
+            enemies,
+            precision: Precision::default(),
+            key: false,
+            outcome: Outcome::Running,
+        })
+    }
+
+    pub fn snapshot(&self) -> LabSnapshot<'_> {
+        LabSnapshot {
+            terrain: &self.map,
+            player: self.player.snapshot(),
+            weapon: self.combat.weapon(),
+            combat: self.combat.snapshot(),
+            actors: std::array::from_fn(|index| {
+                let actor = self.enemies.get(index)?;
+                let id = EntityId(index);
+                Some(ActorSnapshot {
+                    id,
+                    family: actor.family,
+                    body: actor.body,
+                    health: self.combat.target_health(id)?,
+                    attack_ticks: actor.attack_pose,
+                })
+            }),
+            key: self.key,
+            outcome: self.outcome,
+        }
+    }
+
+    pub fn map(&self) -> &Map {
+        &self.map
+    }
+    pub fn player(&self) -> PlayerSnapshot {
+        self.player.snapshot()
+    }
+    pub fn combat(&self) -> &CombatCore<SLOTS> {
+        &self.combat
+    }
+    pub fn has_key(&self) -> bool {
+        self.key
+    }
+    pub fn outcome(&self) -> Outcome {
+        self.outcome
+    }
+
+    pub fn actors(&self) -> impl Iterator<Item = (EntityId, Family, Body, u8)> + '_ {
+        self.enemies.iter().enumerate().map(|(index, actor)| {
+            let id = EntityId(index);
+            (
+                id,
+                actor.family,
+                actor.body,
+                self.combat.target_health(id).unwrap_or(0),
+            )
+        })
+    }
+
+    pub fn step(&mut self, input: TickInput, mut emit: impl FnMut(WorldEvent)) {
+        if input.player.paused || input.combat.paused || self.outcome != Outcome::Running {
+            return;
+        }
+        let before = self.player.snapshot();
+        let tick = self.combat.snapshot().tick + 1;
+        self.precision.tick(
+            1,
+            tick as u16,
+            (before.position.x / 16) as u16,
+            (before.position.y / 16) as u16,
+        );
+        self.advance_enemies(player_body(before.position));
+        let pose = self
+            .player
+            .step(input.player, self.combat.weapon().weapon, |candidate| {
+                candidate.fits(&|x, y| self.map.tile(x, y).blocks_movement())
+                    && self.enemies.iter().enumerate().all(|(index, enemy)| {
+                        self.combat.target_health(EntityId(index)) == Some(0)
+                            || !spatial::footprint_overlaps(candidate, enemy.body)
+                    })
+            });
+        let now = self.player.snapshot();
+        let location = cell(now.position);
+        if location != cell(before.position) {
+            self.collect(location, &mut emit);
+        }
+        if input.interact {
+            self.open_door(location, now.yaw, &mut emit);
+        }
+        let map = &self.map;
+        let live: [bool; SLOTS] = std::array::from_fn(|index| {
+            self.combat
+                .target_health(EntityId(index))
+                .is_some_and(|hp| hp != 0)
+        });
+        let enemies = &mut self.enemies;
+        let precision = &mut self.precision;
+        let mut injured = None;
+        self.combat.step_with_weapon(
+            Input {
+                fire: input.combat.fire && pose.fire_allowed,
+                ..input.combat
+            },
+            |weapon| {
+                let offsets = if weapon == Weapon::Knife {
+                    (0, 0)
+                } else {
+                    let radius = precision.radius(
+                        weapon.slot(),
+                        before.height > 0,
+                        now.slide != 0,
+                        before.body_height == 144,
+                        now.ads,
+                    );
+                    let (x, y) = precision.fire(weapon.slot(), radius);
+                    (x as i16, y as i16)
+                };
+                let bodies = enemies
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| live[*index])
+                    .map(|(index, actor)| (index as u8, actor.body));
+                crate::native_core::resolve_hit(weapon, pose.aim, offsets, bodies, map.obstacles())
+            },
+            |event| {
+                if let Event::Damage { target, .. } = event {
+                    injured = Some(target);
+                }
+                emit(WorldEvent::Combat(event));
+            },
+        );
+        if let Some(id) = injured {
+            if self.combat.target_health(id).is_some_and(|hp| hp > 0) {
+                let actor = &mut self.enemies[id.0];
+                actor.attack_pose = 0;
+                if actor.family == Family::Sentry {
+                    actor.navigator.alert(now.position);
+                }
+            }
+        }
+        for (index, enemy) in self.enemies.iter_mut().enumerate() {
+            let hp = self.combat.target_health(EntityId(index)).unwrap_or(0);
+            if hp == 0 {
+                enemy.navigator.mark_dead();
+            }
+        }
+        if tick % ENEMY_PERIOD == 0 {
+            self.enemy_turn(now, &mut emit);
+        }
+        if self.combat.snapshot().health == 0 {
+            self.outcome = Outcome::Defeat;
+            emit(WorldEvent::Defeat);
+        } else if self.map.tile(location.0, location.1) == Tile::Exit
+            && self.actors().all(|(_, _, _, hp)| hp == 0)
+        {
+            self.outcome = Outcome::Victory;
+            emit(WorldEvent::Victory);
+        }
+    }
+
+    fn collect(&mut self, (x, y): (i32, i32), emit: &mut impl FnMut(WorldEvent)) {
+        let tile = self.map.tile(x, y);
+        let taken = match tile {
+            Tile::Ammo => {
+                self.combat.add_reserve(Weapon::Pistol, 6);
+                true
+            }
+            Tile::Shells => {
+                self.combat.add_reserve(Weapon::Shotgun, 4);
+                true
+            }
+            Tile::Shotgun => self.combat.grant_shotgun(),
+            Tile::Health => self.combat.heal(),
+            Tile::Key => {
+                self.key = true;
+                true
+            }
+            _ => false,
+        };
+        if taken {
+            self.map.clear(x, y);
+            emit(WorldEvent::Collected(tile));
+        }
+    }
+
+    fn open_door(&mut self, (x, y): (i32, i32), yaw: u8, emit: &mut impl FnMut(WorldEvent)) {
+        let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][usize::from(yaw.wrapping_add(32) / 64)];
+        let (x, y) = (x + dx, y + dy);
+        if self.map.tile(x, y) != Tile::Door {
+            return;
+        }
+        if self.key {
+            self.map.clear(x, y);
+            emit(WorldEvent::DoorOpened { x, y });
+        } else {
+            emit(WorldEvent::DoorLocked);
+        }
+    }
+
+    fn advance_enemies(&mut self, player: Body) {
+        for index in 0..self.enemies.len() {
+            let hp = self.combat.target_health(EntityId(index)).unwrap_or(0);
+            if hp == 0 {
+                continue;
+            }
+            let (earlier, rest) = self.enemies.split_at_mut(index);
+            let (enemy, later) = rest.split_first_mut().expect("enemy slot");
+            let obstacle =
+                |x, y| self.map.tile(x, y).blocks_movement() || self.map.tile(x, y) == Tile::Exit;
+            let (goal, speed) = if enemy.family == Family::Sentry {
+                enemy.navigator.destination(
+                    enemy.body.center,
+                    player.center,
+                    enemy.patrol,
+                    hp,
+                    enemy.attack_pose != 0,
+                    &|x, y| !obstacle(x, y),
+                    visible(&self.map, enemy.body.center, player.center),
+                )
+            } else {
+                (enemy.patrol, 18)
+            };
+            enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
+            let bound = |d: i32| d.clamp(-i32::from(speed), i32::from(speed)) as i16;
+            let dx = bound(goal.x - enemy.body.center.x);
+            let budget = if speed == 18 { speed } else { speed - dx.abs() };
+            let dy = bound(goal.y - enemy.body.center.y).clamp(-budget, budget);
+            let before = enemy.body.center;
+            enemy.body.advance_with(dx, dy, |body| {
+                body.fits(&obstacle)
+                    && !spatial::footprint_overlaps(body, player)
+                    && earlier
+                        .iter()
+                        .chain(later.iter())
+                        .enumerate()
+                        .all(|(other, actor)| {
+                            let other = if other >= index { other + 1 } else { other };
+                            self.combat.target_health(EntityId(other)) == Some(0)
+                                || !spatial::footprint_overlaps(body, actor.body)
+                        })
+            });
+            if before == enemy.body.center && before != goal {
+                enemy.navigator.blocked();
+            }
+        }
+    }
+
+    fn enemy_turn(&mut self, player: PlayerSnapshot, emit: &mut impl FnMut(WorldEvent)) {
+        let turn = self.combat.snapshot().tick / ENEMY_PERIOD;
+        for index in 0..self.enemies.len() {
+            if self.combat.snapshot().health == 0 {
+                break;
+            }
+            if self.combat.target_health(EntityId(index)) == Some(0) {
+                continue;
+            }
+            let family = self.enemies[index].family;
+            let attempts = match family {
+                Family::Sentry => u8::from(turn % 3 == 0),
+                Family::Stalker => 2,
+                Family::Tank => u8::from(turn % 4 == 0),
+                Family::Boss => 0,
+            };
+            for _ in 0..attempts {
+                let actor = &self.enemies[index];
+                let delta = if actor.reversed { -TILE } else { TILE };
+                let mut target = actor.patrol;
+                if family == Family::Tank {
+                    target.y += delta;
+                } else {
+                    target.x += delta;
+                }
+                let (x, y) = cell(target);
+                if self.map.tile(x, y).blocks_movement()
+                    || self.map.tile(x, y) == Tile::Exit
+                    || cell(player.position) == (x, y)
+                    || self.enemies.iter().enumerate().any(|(other, enemy)| {
+                        other != index
+                            && self.combat.target_health(EntityId(other)) != Some(0)
+                            && enemy.patrol == target
+                    })
+                {
+                    self.enemies[index].reversed = !actor.reversed;
+                } else {
+                    self.enemies[index].patrol = target;
+                }
+            }
+            let actor = &mut self.enemies[index];
+            let dx = actor.body.center.x - player.position.x;
+            let dy = actor.body.center.y - player.position.y;
+            if dx * dx + dy * dy > TILE * TILE
+                || !visible(&self.map, player.position, actor.body.center)
+            {
+                continue;
+            }
+            let (fx, fy) = crate::native::aim_vector(player.yaw);
+            let front = f64::from(dx) * fx + f64::from(dy) * fy;
+            let side = f64::from(dy) * fx - f64::from(dx) * fy;
+            if player.guard && front >= 0.0 && front >= side.abs() {
+                continue;
+            }
+            let amount = self
+                .combat
+                .apply_damage(if family == Family::Tank { 2 } else { 1 });
+            actor.attack_pose = ATTACK_POSE_TICKS;
+            emit(WorldEvent::PlayerDamaged {
+                attacker: EntityId(index),
+                amount,
+            });
+        }
+    }
+}
+
+fn cell(point: Point) -> (i32, i32) {
+    (point.x.div_euclid(TILE), point.y.div_euclid(TILE))
+}
+
+fn player_body(center: Point) -> Body {
+    Body {
+        center,
+        half_width: 32,
+        height: 256,
+    }
+}
+
+fn visible(map: &Map, from: Point, to: Point) -> bool {
+    let end = [to.x, to.y, 128];
+    let marker = [
+        (i64::from(to.x) - 1, i64::from(to.x) + 1),
+        (i64::from(to.y) - 1, i64::from(to.y) + 1),
+        (127, 129),
+    ];
+    spatial::query_volume_entry([from.x, from.y, 128], end, [(0, marker)], map.obstacles())
+        .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sentry_can_chase_and_defeat_an_idle_player() {
+        let mut lab = Lab::gunplay().unwrap();
+        let mut damage = 0;
+        for _ in 0..1800 {
+            lab.step(TickInput::default(), |event| {
+                if let WorldEvent::PlayerDamaged {
+                    attacker: EntityId(0),
+                    amount,
+                } = event
+                {
+                    damage += amount;
+                }
+            });
+            if lab.outcome() == Outcome::Defeat {
+                break;
+            }
+        }
+        assert_eq!(damage, 5);
+        assert_eq!(lab.outcome(), Outcome::Defeat);
+        let tick = lab.combat().snapshot().tick;
+        lab.step(TickInput::default(), |_| {
+            panic!("terminal state emitted another event")
+        });
+        assert_eq!(lab.combat().snapshot().tick, tick);
+    }
+
+    #[test]
+    fn native_lab_interactions_and_shots_are_repeatable() {
+        let run = |fps| {
+            let mut lab = Lab::gunplay().unwrap();
+            let mut log = Vec::new();
+            for tick in 0..220 {
+                let combat = Input {
+                    fire: (2..64).contains(&tick),
+                    reload: tick == 100,
+                    select: (tick == 135).then_some(Weapon::Shotgun),
+                    ..Input::default()
+                };
+                let state = lab.player();
+                let yaw = if tick < 64 {
+                    let target = lab.enemies[0].body.center;
+                    (f64::from(target.y - state.position.y)
+                        .atan2(f64::from(target.x - state.position.x))
+                        * 256.0
+                        / std::f64::consts::TAU)
+                        .round() as i32 as u8
+                } else {
+                    0
+                };
+                let player = PlayerInput {
+                    yaw_delta: yaw.wrapping_sub(state.yaw) as i8,
+                    crouch: tick < 64,
+                    forward: (64..205).contains(&tick),
+                    sprint: (64..105).contains(&tick),
+                    ..PlayerInput::default()
+                };
+                lab.step(
+                    TickInput {
+                        player,
+                        combat,
+                        interact: tick >= 160,
+                    },
+                    |event| log.push(event),
+                );
+                for _ in 0..((tick + 1) * fps / 60 - tick * fps / 60) {
+                    std::hint::black_box(lab.snapshot());
+                }
+            }
+            assert!(log
+                .iter()
+                .any(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. }))));
+            assert!(log.contains(&WorldEvent::Collected(Tile::Ammo)));
+            assert!(log.contains(&WorldEvent::Collected(Tile::Shotgun)));
+            assert!(log.contains(&WorldEvent::Collected(Tile::Shells)));
+            assert!(log.contains(&WorldEvent::Collected(Tile::Key)));
+            assert!(log.contains(&WorldEvent::DoorOpened { x: 10, y: 7 }));
+            assert_eq!(lab.map.tile(10, 7), Tile::Floor);
+            assert_eq!(lab.combat.ammunition(Weapon::Shotgun), Some((2, 4)));
+            (
+                lab.player(),
+                lab.combat.snapshot(),
+                lab.actors()
+                    .map(|(id, _, body, hp)| (id, body, hp))
+                    .collect::<Vec<_>>(),
+                log,
+            )
+        };
+        let baseline = run(30);
+        assert_eq!(baseline, run(60));
+        assert_eq!(baseline, run(120));
+    }
+
+    #[test]
+    fn closed_door_requires_adjacent_access_and_retains_the_key() {
+        let mut lab = Lab::gunplay().unwrap();
+        let mut events = Vec::new();
+        lab.open_door((8, 7), 0, &mut |e| events.push(e));
+        lab.open_door((9, 7), 0, &mut |e| events.push(e));
+        assert_eq!(events, [WorldEvent::DoorLocked]);
+        assert!(!visible(
+            &lab.map,
+            Point {
+                x: 9 * TILE + 128,
+                y: 7 * TILE + 128
+            },
+            Point {
+                x: 11 * TILE + 128,
+                y: 7 * TILE + 128
+            }
+        ));
+        lab.collect((8, 7), &mut |e| events.push(e));
+        lab.open_door((9, 7), 31, &mut |e| events.push(e));
+        assert!(lab.has_key());
+        assert_eq!(lab.map.tile(10, 7), Tile::Floor);
+        assert!(visible(
+            &lab.map,
+            Point {
+                x: 9 * TILE + 128,
+                y: 7 * TILE + 128
+            },
+            Point {
+                x: 11 * TILE + 128,
+                y: 7 * TILE + 128
+            }
+        ));
+        lab.collect((3, 11), &mut |_| {});
+        assert_eq!(lab.map.tile(3, 11), Tile::Health);
+        lab.combat.apply_damage(3);
+        lab.collect((3, 11), &mut |_| {});
+        assert_eq!(lab.combat.snapshot().health, 4);
+        assert_eq!(lab.map.tile(3, 11), Tile::Floor);
+    }
+}

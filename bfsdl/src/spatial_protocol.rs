@@ -123,7 +123,7 @@ const SPREAD: [SpreadProfile; 4] = [
 ];
 
 #[derive(Default)]
-struct Precision {
+pub(crate) struct Precision {
     last: Option<(u8, u16, u16, u16)>,
     motion: u8,
     bloom: [u8; 4],
@@ -131,7 +131,7 @@ struct Precision {
 }
 
 impl Precision {
-    fn tick(&mut self, level: u8, tick: u16, x: u16, y: u16) {
+    pub(crate) fn tick(&mut self, level: u8, tick: u16, x: u16, y: u16) {
         if let Some((previous_level, previous_tick, px, py)) = self.last {
             if level != previous_level {
                 *self = Self::default();
@@ -157,7 +157,14 @@ impl Precision {
         self.last = Some((level, tick, x, y));
     }
 
-    fn radius(&self, slot: usize, airborne: bool, sliding: bool, crouched: bool, ads: bool) -> u8 {
+    pub(crate) fn radius(
+        &self,
+        slot: usize,
+        airborne: bool,
+        sliding: bool,
+        crouched: bool,
+        ads: bool,
+    ) -> u8 {
         let base = SPREAD[slot].rest.saturating_add(self.bloom[slot]);
         let penalty = self.motion + 8 * u8::from(airborne) + 6 * u8::from(sliding);
         let radius = (base + penalty).saturating_sub(3 * u8::from(crouched));
@@ -168,7 +175,7 @@ impl Precision {
         }
     }
 
-    fn fire(&mut self, slot: usize, radius: u8) -> (i32, i32) {
+    pub(crate) fn fire(&mut self, slot: usize, radius: u8) -> (i32, i32) {
         self.serial = self.serial.wrapping_add(1);
         self.bloom[slot] = self.bloom[slot]
             .saturating_add(SPREAD[slot].impulse)
