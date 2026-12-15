@@ -27,6 +27,9 @@ mod materials;
 mod memory;
 #[path = "../bfsdl/src/native.rs"]
 mod native;
+#[cfg(test)]
+#[path = "../bfsdl/src/native_core.rs"]
+mod native_core;
 #[path = "../bfsdl/src/navigation.rs"]
 mod navigation;
 #[path = "../bfvm/src/optimizer.rs"]
@@ -557,6 +560,102 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod integration {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the generated experimental Gunplay Lab"]
+    fn native_pistol_slice_matches_brainfuck_tick_by_tick() {
+        use crate::native_core as core;
+        let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&directory).join("gunplay-lab-550.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe {
+            query_trace: Some(Vec::new()),
+            ..Pipe::default()
+        };
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let initial = layout.snapshot(vm.tape.bytes()).unwrap();
+        assert_eq!(
+            (
+                initial.hud[0],
+                initial.hud[1],
+                initial.hud[9],
+                initial.hud[10]
+            ),
+            (5, 0, 6, 12)
+        );
+        let initial_targets = initial.actors.map(|actor| actor.hp);
+        let mut native =
+            core::CombatCore::new(5, core::Weapon::Pistol, 6, 12, initial_targets).unwrap();
+        let mut host = spatial_protocol::SpatialActors::default();
+        let mut damage = 0;
+        let mut dry = 0;
+        let mut reloads = 0;
+        pipe.input.extend([130, 237, 0, 131, 1]);
+        for tick in 1..=160 {
+            let reload = tick == 76;
+            match tick {
+                76 => pipe.input.extend([131, 0, 132, 2]),
+                122 => pipe.input.extend([131, 1]),
+                _ => {}
+            }
+            let input = core::Input {
+                fire: tick < 76 || tick >= 122,
+                reload,
+                paused: false,
+            };
+            pipe.input.extend([128, 1]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut host).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let world = layout.snapshot(vm.tape.bytes()).unwrap();
+            let queries = pipe.query_trace.as_mut().unwrap();
+            let reply = queries
+                .iter()
+                .find(|(opcode, _)| *opcode == 3)
+                .map(|(_, reply)| *reply);
+            queries.clear();
+            native.step(
+                input,
+                || {
+                    let reply =
+                        reply.expect("native requested aim at a different tick from Brainfuck");
+                    (reply & 15).checked_sub(1).map(|id| core::Hit {
+                        target: core::EntityId(usize::from(id)),
+                        band: core::RangeBand::Near,
+                    })
+                },
+                |event| match event {
+                    core::Event::Damage { .. } => damage += 1,
+                    core::Event::ReloadCompleted { .. } => reloads += 1,
+                    core::Event::DryFire => dry += 1,
+                    _ => {}
+                },
+            );
+            let expected = core::Snapshot {
+                tick: u64::from(world.tick),
+                health: world.hud[0],
+                magazine: world.hud[9],
+                reserve: world.hud[10],
+                reloading: world.hud[5] != 0,
+            };
+            core::compare(input, expected, native.snapshot()).unwrap();
+            for (index, actor) in world.actors.into_iter().enumerate() {
+                assert_eq!(
+                    native.target_health(core::EntityId(index)),
+                    Some(actor.hp),
+                    "target {index} at tick {tick}"
+                );
+            }
+        }
+        assert!(damage > 0 && dry > 0 && reloads == 1);
+    }
 
     #[test]
     #[ignore = "requires the generated experimental Gunplay Lab"]

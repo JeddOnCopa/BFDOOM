@@ -534,6 +534,28 @@ impl WeaponDefinition {
     }
 }
 
+pub(crate) fn attack_endpoint(
+    start: [i32; 3],
+    (yaw, pitch): (u8, u8),
+    range: i32,
+    (side, rise): (i32, i32),
+) -> [i32; 3] {
+    let (fx, fy) = crate::native::aim_vector(yaw);
+    [
+        start[0] + (fx * f64::from(range) - fy * f64::from(side * range / 256)).round() as i32,
+        start[1] + (fy * f64::from(range) + fx * f64::from(side * range / 256)).round() as i32,
+        start[2] + (i32::from(pitch) - 8) * (range / 8) + rise * range / 512,
+    ]
+}
+
+pub(crate) fn native_range(slot: usize) -> i32 {
+    WEAPONS[slot].genesis_range
+}
+
+pub(crate) fn native_distance_band(slot: usize, distance: spatial::Fraction) -> u8 {
+    WEAPONS[slot].distance_band(distance)
+}
+
 fn attack_reply(
     world: &crate::bridge::World<'_>,
     actors: &SpatialActors,
@@ -552,12 +574,7 @@ fn attack_reply(
         (true, false) => definition.genesis_range,
         (false, _) => definition.legacy_range,
     };
-    let (fx, fy) = crate::native::aim_vector(world.yaw);
-    let end = [
-        start[0] + (fx * f64::from(range) - fy * f64::from(side * range / 256)).round() as i32,
-        start[1] + (fy * f64::from(range) + fx * f64::from(side * range / 256)).round() as i32,
-        start[2] + (i32::from(world.pitch) - 8) * (range / 8) + rise * range / 512,
-    ];
+    let end = attack_endpoint(start, (world.yaw, world.pitch), range, (side, rise));
     let bodies = world
         .actors
         .iter()

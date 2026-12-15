@@ -9,6 +9,7 @@ pub mod hybrid;
 pub mod interface;
 mod materials;
 pub mod native;
+pub mod native_core;
 mod navigation;
 pub mod pacing;
 pub mod spatial;
