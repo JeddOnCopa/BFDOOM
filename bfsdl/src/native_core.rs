@@ -12,6 +12,15 @@ pub enum Weapon {
 
 impl Weapon {
     // Magazine capacity, reload ticks, cooldown ticks.
+    fn slot(self) -> usize {
+        match self {
+            Self::Pistol => 0,
+            Self::Shotgun => 1,
+            Self::Knife => 2,
+            Self::Rifle => 3,
+        }
+    }
+
     fn timing(self) -> (u8, u8, u8) {
         match self {
             Self::Pistol => (6, 45, 12),
@@ -90,6 +99,7 @@ pub struct Input {
     pub fire: bool,
     pub reload: bool,
     pub paused: bool,
+    pub select: Option<Weapon>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +124,7 @@ pub struct Snapshot {
 pub enum Event {
     ReloadStarted,
     ReloadCompleted { rounds: u8 },
+    WeaponChanged { weapon: Weapon },
     DryFire,
     Attack { weapon: Weapon },
     Damage { target: EntityId, amount: u8 },
@@ -148,7 +159,11 @@ struct Target {
 pub struct CombatCore<const N: usize> {
     tick: u64,
     health: u8,
-    weapon: WeaponState,
+    equipped: Weapon,
+    inventory: [Option<(u8, u8)>; 4],
+    cooldown: u8,
+    reload_remaining: u8,
+    switching: Option<(Weapon, u8)>,
     targets: [Target; N],
 }
 
@@ -160,19 +175,41 @@ impl<const N: usize> CombatCore<N> {
         reserve: u8,
         targets: [u8; N],
     ) -> Result<Self, &'static str> {
-        if magazine > weapon.timing().0 || (weapon == Weapon::Knife && reserve != 0) {
-            return Err("invalid ammunition at combat initialization");
+        let mut inventory = [None; 4];
+        inventory[weapon.slot()] = Some((magazine, reserve));
+        Self::with_inventory(health, weapon, inventory, targets)
+    }
+
+    /// Inventory is ordered pistol, shotgun, knife, rifle. Absent slots are not owned.
+    pub fn with_inventory(
+        health: u8,
+        equipped: Weapon,
+        inventory: [Option<(u8, u8)>; 4],
+        targets: [u8; N],
+    ) -> Result<Self, &'static str> {
+        let weapons = [
+            Weapon::Pistol,
+            Weapon::Shotgun,
+            Weapon::Knife,
+            Weapon::Rifle,
+        ];
+        if inventory[equipped.slot()].is_none()
+            || inventory.iter().zip(weapons).any(|(ammo, weapon)| {
+                ammo.is_some_and(|(magazine, reserve)| {
+                    magazine > weapon.timing().0 || (weapon == Weapon::Knife && reserve != 0)
+                })
+            })
+        {
+            return Err("invalid native inventory");
         }
         Ok(Self {
             tick: 0,
             health,
-            weapon: WeaponState {
-                weapon,
-                magazine,
-                reserve,
-                cooldown: 0,
-                reload_remaining: 0,
-            },
+            equipped,
+            inventory,
+            cooldown: 0,
+            reload_remaining: 0,
+            switching: None,
             targets: targets.map(|health| Target {
                 health,
                 rifle_residue: 0,
@@ -180,14 +217,54 @@ impl<const N: usize> CombatCore<N> {
         })
     }
 
+    pub fn weapon(&self) -> WeaponState {
+        let (magazine, reserve) =
+            self.inventory[self.equipped.slot()].expect("equipped slot is owned");
+        WeaponState {
+            weapon: self.equipped,
+            magazine,
+            reserve,
+            cooldown: self.cooldown,
+            reload_remaining: self.reload_remaining,
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
+        let weapon = self.weapon();
         Snapshot {
             tick: self.tick,
             health: self.health,
-            magazine: self.weapon.magazine,
-            reserve: self.weapon.reserve,
-            reloading: self.weapon.reload_remaining != 0,
+            magazine: weapon.magazine,
+            reserve: weapon.reserve,
+            reloading: weapon.reload_remaining != 0,
         }
+    }
+
+    /// Runs player movement before combat, and supplies the historical pre-jump eye to aim.
+    pub fn step_player(
+        &mut self,
+        player: &mut crate::native_player::Player,
+        movement: crate::native_player::PlayerInput,
+        input: Input,
+        clear: impl Fn(crate::spatial::Body) -> bool,
+        aim: impl FnOnce(Aim) -> Option<Hit>,
+        emit: impl FnMut(Event),
+    ) {
+        let paused = input.paused || movement.paused || self.health == 0;
+        let pose = player.step(
+            crate::native_player::PlayerInput { paused, ..movement },
+            self.equipped,
+            clear,
+        );
+        self.step(
+            Input {
+                paused,
+                fire: input.fire && pose.fire_allowed,
+                ..input
+            },
+            || aim(pose.aim),
+            emit,
+        );
     }
 
     pub fn target_health(&self, id: EntityId) -> Option<u8> {
@@ -204,37 +281,62 @@ impl<const N: usize> CombatCore<N> {
             return;
         }
         self.tick += 1;
-        let state = &mut self.weapon;
-        let (capacity, delay, cadence) = state.weapon.timing();
-        state.cooldown = state.cooldown.saturating_sub(1);
-        if state.reload_remaining > 0 {
-            state.reload_remaining -= 1;
-            if state.reload_remaining == 0 {
-                let rounds = (capacity - state.magazine).min(state.reserve);
-                state.magazine += rounds;
-                state.reserve -= rounds;
+        self.cooldown = self.cooldown.saturating_sub(1);
+        if self.reload_remaining > 0 {
+            self.reload_remaining -= 1;
+            if self.reload_remaining == 0 {
+                let ammo = self.inventory[self.equipped.slot()]
+                    .as_mut()
+                    .expect("equipped slot is owned");
+                let rounds = (self.equipped.timing().0 - ammo.0).min(ammo.1);
+                ammo.0 += rounds;
+                ammo.1 -= rounds;
                 emit(Event::ReloadCompleted { rounds });
             }
         }
-        if input.reload
-            && state.reload_remaining == 0
-            && state.magazine < capacity
-            && state.reserve > 0
-        {
-            state.reload_remaining = delay;
-            emit(Event::ReloadStarted);
+        if let Some((next, remaining)) = self.switching {
+            if remaining == 1 {
+                self.equipped = next;
+                self.switching = None;
+                emit(Event::WeaponChanged { weapon: next });
+            } else {
+                self.switching = Some((next, remaining - 1));
+            }
         }
-        if !input.fire || state.reload_remaining != 0 || state.cooldown != 0 {
+        let weapon = self.equipped;
+        let (capacity, delay, cadence) = weapon.timing();
+        let ammo = self.inventory[weapon.slot()]
+            .as_mut()
+            .expect("equipped slot is owned");
+        if self.reload_remaining == 0 && self.switching.is_none() {
+            if input.reload && ammo.0 < capacity && ammo.1 > 0 {
+                self.reload_remaining = delay;
+                emit(Event::ReloadStarted);
+            } else if let Some(next) = input
+                .select
+                .filter(|next| *next != weapon && self.inventory[next.slot()].is_some())
+            {
+                self.switching = Some((next, 15));
+            }
+        }
+        if !input.fire
+            || self.reload_remaining != 0
+            || self.cooldown != 0
+            || self.switching.is_some()
+        {
             return;
         }
-        state.cooldown = cadence;
-        let weapon = state.weapon;
+        self.cooldown = cadence;
         if weapon != Weapon::Knife {
-            if state.magazine == 0 {
+            let magazine = &mut self.inventory[weapon.slot()]
+                .as_mut()
+                .expect("equipped slot is owned")
+                .0;
+            if *magazine == 0 {
                 emit(Event::DryFire);
                 return;
             }
-            state.magazine -= 1;
+            *magazine -= 1;
         }
         emit(Event::Attack { weapon });
         let Some(hit) = aim() else { return };
@@ -320,6 +422,7 @@ mod tests {
             reload: true,
             fire: true,
             paused: false,
+            select: None,
         };
         core.step(
             reload,

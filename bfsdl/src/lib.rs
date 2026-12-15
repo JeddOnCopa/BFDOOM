@@ -10,6 +10,8 @@ pub mod interface;
 mod materials;
 pub mod native;
 pub mod native_core;
+pub mod native_map;
+pub mod native_player;
 mod navigation;
 pub mod pacing;
 pub mod spatial;

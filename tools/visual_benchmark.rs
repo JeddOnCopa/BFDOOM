@@ -30,6 +30,9 @@ mod native;
 #[cfg(test)]
 #[path = "../bfsdl/src/native_core.rs"]
 mod native_core;
+#[cfg(test)]
+#[path = "../bfsdl/src/native_player.rs"]
+mod native_player;
 #[path = "../bfsdl/src/navigation.rs"]
 mod navigation;
 #[path = "../bfvm/src/optimizer.rs"]
@@ -62,6 +65,8 @@ struct Pipe {
     first_output: Option<Instant>,
     spatial_ns: u128,
     query_trace: Option<Vec<(u8, u8)>>,
+    #[cfg(test)]
+    motion_trace: Option<[u8; 3]>,
     feedback: Option<combat_feedback::Feedback>,
 }
 
@@ -110,6 +115,10 @@ fn pump_native(
             return Ok(stop);
         }
         let reply = actors.service(&pipe.output, &world);
+        #[cfg(test)]
+        if let [b'B', b'F', b'S', 1, 4, active, recovery, ads] = pipe.output.as_slice() {
+            pipe.motion_trace = Some([*active, *recovery, *ads]);
+        }
         if let Some(feedback) = &mut pipe.feedback {
             feedback.query(&pipe.output, reply);
         }
@@ -563,6 +572,269 @@ mod integration {
 
     #[test]
     #[ignore = "requires the generated experimental Gunplay Lab"]
+    fn native_switch_and_cadence_match_rifle_and_knife() {
+        use crate::native_core::{CombatCore, Input, Weapon};
+        let path = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let program =
+            compiler::compile(&fs::read(Path::new(&path).join("gunplay-lab-550.bf")).unwrap())
+                .unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe {
+            query_trace: Some(Vec::new()),
+            ..Pipe::default()
+        };
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let mut host = spatial_protocol::SpatialActors::default();
+        let mut core = CombatCore::with_inventory(
+            5,
+            Weapon::Pistol,
+            [Some((6, 12)), None, Some((0, 0)), Some((30, 60))],
+            [],
+        )
+        .unwrap();
+        let (mut rifle, mut knife) = (0, 0);
+        for tick in 1..=118 {
+            let (select, edge) = match tick {
+                1 => (Some(Weapon::Rifle), 128),
+                91 => (Some(Weapon::Knife), 32),
+                _ => (None, 0),
+            };
+            let fire = (1..=30).contains(&tick) || (91..=118).contains(&tick);
+            let reload = tick == 32;
+            pipe.input.extend([
+                132,
+                if reload { 2 } else { edge },
+                131,
+                u8::from(fire),
+                128,
+                1,
+            ]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut host).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let queries = pipe.query_trace.as_mut().unwrap();
+            let expected_attack = queries.iter().any(|(opcode, _)| matches!(opcode, 7 | 8));
+            queries.clear();
+            let mut actual_attack = false;
+            core.step(
+                Input {
+                    fire,
+                    reload,
+                    select,
+                    paused: false,
+                },
+                || None,
+                |event| {
+                    if let crate::native_core::Event::Attack { weapon } = event {
+                        actual_attack = true;
+                        if weapon == Weapon::Rifle {
+                            rifle += 1;
+                        }
+                        if weapon == Weapon::Knife {
+                            knife += 1;
+                        }
+                    }
+                },
+            );
+            let observed = layout.snapshot(vm.tape.bytes()).unwrap();
+            let state = core.weapon();
+            let slot = match state.weapon {
+                Weapon::Pistol => 0,
+                Weapon::Shotgun => 1,
+                Weapon::Knife => 2,
+                Weapon::Rifle => 3,
+            };
+            assert_eq!(
+                (
+                    slot,
+                    state.magazine,
+                    state.reserve,
+                    state.reload_remaining != 0,
+                    actual_attack
+                ),
+                (
+                    observed.hud[1],
+                    observed.hud[9],
+                    observed.hud[10],
+                    observed.hud[5] != 0,
+                    expected_attack
+                ),
+                "tick {tick}"
+            );
+        }
+        assert!(rifle > 1 && knife > 0);
+    }
+
+    #[test]
+    #[ignore = "requires the generated experimental Gunplay Lab"]
+    fn native_player_matches_brainfuck_movement_and_jump() {
+        use crate::native_core::{CombatCore, Input, Weapon};
+        use crate::native_player::{JumpProfile, Player, PlayerInput};
+        use crate::spatial::Point;
+
+        let fixtures = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
+        let source = fs::read(Path::new(&fixtures).join("gunplay-lab-550.bf")).unwrap();
+        let program = compiler::compile(&source).unwrap();
+        let mut vm = vm::Vm::new(30_000).unwrap();
+        let mut pipe = Pipe {
+            query_trace: Some(Vec::new()),
+            ..Pipe::default()
+        };
+        assert_eq!(
+            vm.run(&program, &mut pipe).unwrap(),
+            vm::Stop::WaitingForInput
+        );
+        let layout = bridge::Layout::decode(&pipe.output, vm.tape.bytes()).unwrap();
+        pipe.output.clear();
+        let initial = layout.snapshot(vm.tape.bytes()).unwrap();
+        let position = |x: u16, y: u16| Point {
+            x: i32::from(x) * 16,
+            y: i32::from(y) * 16,
+        };
+        let mut player = Player::new(
+            position(initial.x, initial.y),
+            initial.yaw,
+            JumpProfile::Ms550,
+            768,
+        )
+        .unwrap();
+        let mut combat = CombatCore::new(5, Weapon::Pistol, 6, 12, []).unwrap();
+        let mut host = spatial_protocol::SpatialActors::default();
+        let (mut collisions, mut slews, mut wall_slides) = (0, 0, 0);
+        for tick in 1..=270 {
+            let (held, stance): (u8, u8) = match tick {
+                1..=12 => (1, 0),
+                13..=23 => (4, 0),
+                24..=38 => (5, 0),
+                39..=50 => (1, 4),
+                51..=64 => (1, 6),
+                65..=76 => (1, 2),
+                77..=111 => (0, 0),
+                112..=124 => (16, 0),
+                125..=245 => (2, 0),
+                246..=260 => (10, 0),
+                261..=265 => (0, 8),
+                _ => (0, 9),
+            };
+            let yaw = if tick == 125 { 13 } else { 0 };
+            let jump = tick == 77;
+            let pitch = if tick == 113 { -4 } else { 0 };
+            let input = PlayerInput {
+                forward: held & 1 != 0,
+                back: held & 2 != 0,
+                left: held & 4 != 0,
+                right: held & 8 != 0,
+                turn_left: held & 16 != 0,
+                turn_right: held & 32 != 0,
+                guard: stance & 1 != 0,
+                crouch: stance & 2 != 0,
+                sprint: stance & 4 != 0,
+                ads: stance & 8 != 0,
+                jump,
+                yaw_delta: yaw,
+                pitch_delta: pitch,
+                ..PlayerInput::default()
+            };
+            let fire = (39..=76).contains(&tick);
+            let world_before = layout.snapshot(vm.tape.bytes()).unwrap();
+            combat.step_player(
+                &mut player,
+                input,
+                Input {
+                    fire,
+                    ..Input::default()
+                },
+                |body| body.fits(&|x, y| matches!(world_before.tile(x, y), b'#' | b'D')),
+                |_| None,
+                |_| {},
+            );
+            pipe.input
+                .extend([129, held, 137, stance, 131, u8::from(fire)]);
+            if yaw != 0 {
+                pipe.input.extend([130, yaw as u8, 0]);
+            }
+            if pitch != 0 {
+                pipe.input.extend([138, (-pitch) as u8]);
+            }
+            if jump {
+                pipe.input.extend([132, 64]);
+            }
+            pipe.input.extend([128, 1]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut host).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let world = layout.snapshot(vm.tape.bytes()).unwrap();
+            let state = player.snapshot();
+            let query = pipe.query_trace.as_mut().unwrap();
+            let (_, sprint, recovery, ads) =
+                (state.position, state.sprint, state.recovery, state.ads);
+            if query.contains(&(6, 1)) {
+                collisions += 1;
+                if state.velocity.x != 0 || state.velocity.y != 0 {
+                    wall_slides += 1;
+                }
+            }
+            if state.velocity.x != 0 && state.velocity.y != 0 {
+                slews += 1;
+            }
+            assert_eq!(
+                (
+                    state.position,
+                    state.yaw,
+                    state.pitch,
+                    state.height,
+                    state.vertical_velocity,
+                    state.eye,
+                    state.body_height,
+                    combat.snapshot().magazine
+                ),
+                (
+                    position(world.x, world.y),
+                    world.yaw,
+                    world.pitch,
+                    world.vertical_position,
+                    world.vertical_velocity,
+                    world.spatial_eye(),
+                    if world.spatial_eye() - world.vertical_position == 112 {
+                        144
+                    } else {
+                        256
+                    },
+                    world.hud[9]
+                ),
+                "tick {tick}, input {input:?}, sprint={sprint}, recovery={recovery}, ads={ads}"
+            );
+            query.clear();
+            assert_eq!(
+                pipe.motion_trace.take(),
+                Some([
+                    if state.slide > 0 {
+                        2
+                    } else {
+                        u8::from(state.sprint)
+                    },
+                    state.recovery,
+                    u8::from(state.ads),
+                ]),
+                "motion flags at tick {tick}"
+            );
+            assert_eq!(state.guard, world.hud[3] != 0);
+        }
+        assert!(
+            collisions > 0 && slews > 0 && wall_slides > 0,
+            "collisions={collisions}, diagonal_steps={slews}"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the generated experimental Gunplay Lab"]
     fn native_pistol_slice_matches_brainfuck_tick_by_tick() {
         use crate::native_core as core;
         let directory = std::env::var_os("BFENGINE_NATIVE_FIXTURES").unwrap();
@@ -608,6 +880,7 @@ mod integration {
                 fire: tick < 76 || tick >= 122,
                 reload,
                 paused: false,
+                select: None,
             };
             pipe.input.extend([128, 1]);
             assert_eq!(
@@ -893,7 +1166,10 @@ mod integration {
                 fs::read(Path::new(&directory).join(format!("genesis-shotgun-{x}.bf"))).unwrap();
             let program = compiler::compile(&source).unwrap();
             let mut vm = vm::Vm::new(30_000).unwrap();
-            let mut pipe = Pipe::default();
+            let mut pipe = Pipe {
+                query_trace: Some(Vec::new()),
+                ..Pipe::default()
+            };
             assert_eq!(
                 vm.run(&program, &mut pipe).unwrap(),
                 vm::Stop::WaitingForInput
@@ -903,13 +1179,58 @@ mod integration {
             let mut actors = spatial_protocol::SpatialActors::default();
             let hp = layout.snapshot(vm.tape.bytes()).unwrap().actors[0].hp;
             pipe.input
-                .extend([129, 1, 128, 9, 129, 0, 132, 16, 128, 16, 132, 1, 128, 1]);
+                .extend([129, 1, 128, 9, 129, 0, 132, 16, 128, 16]);
             assert_eq!(
                 pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
                 vm::Stop::WaitingForInput
             );
+            use crate::native_core::{CombatCore, EntityId, Hit, Input, RangeBand, Weapon};
+            let before = layout.snapshot(vm.tape.bytes()).unwrap();
+            let mut core = CombatCore::new(
+                before.hud[0],
+                Weapon::Shotgun,
+                before.hud[9],
+                before.hud[10],
+                before.actors.map(|actor| actor.hp),
+            )
+            .unwrap();
+            pipe.query_trace.as_mut().unwrap().clear();
+            pipe.input.extend([132, 1, 128, 1]);
+            assert_eq!(
+                pump_native(&mut vm, &program, &mut pipe, &layout, &mut actors).unwrap(),
+                vm::Stop::WaitingForInput
+            );
+            let reply = pipe
+                .query_trace
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|(opcode, _)| *opcode == 3)
+                .unwrap()
+                .1;
+            core.step(
+                Input {
+                    fire: true,
+                    ..Input::default()
+                },
+                || {
+                    let id = (reply & 15).checked_sub(1)?;
+                    let band = match reply >> 4 {
+                        0 => RangeBand::Near,
+                        1 => RangeBand::Middle,
+                        _ => RangeBand::Far,
+                    };
+                    Some(Hit {
+                        target: EntityId(usize::from(id)),
+                        band,
+                    })
+                },
+                |_| {},
+            );
             let world = layout.snapshot(vm.tape.bytes()).unwrap();
             assert_eq!(world.hud[1], 1);
+            assert_eq!(core.snapshot().magazine, world.hud[9]);
+            assert_eq!(core.target_health(EntityId(0)), Some(world.actors[0].hp));
             assert_eq!(hp - world.actors[0].hp, damage, "target tile {x}");
         }
     }
