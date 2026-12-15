@@ -29,3 +29,11 @@ El primer corte separa reloj lógico, estado de armas y daño verificado de la p
 | Combate | Inventario, cambio de arma y bloqueo de disparo ligados al jugador. Cobertura diferencial por arma con las dependencias descritas en la guía. | Dispersión nativa y equivalencia de partidas completas. |
 | Mundo | Mapa AWMAP v1 con casillas y spawns de Gunplay Lab. Python genera el recurso fuera de ejecución. | Mutaciones de puertas y objetos, progresión y IA funcional. |
 | BF Heritage | BFVM y los protocolos conservan su lugar. | Terminales Brainfuck aisladas y validadas por Rust en una fase futura. |
+
+## Actualización Phase III
+
+| Responsabilidad | Autoridad nativa en Gunplay Lab | Paso siguiente |
+| --- | --- | --- |
+| Casillas, llave y objetos | `native_map.rs` conserva terreno, `native_world.rs` aplica cambios de escenario y `native_core.rs` conserva el inventario. Diferencial de 112 ticks. | Validar transición entre mapas y objetivos de campaña. |
+| Impactos y enemigos | Resolución espacial Rust, dispersión compartida y daño en `CombatCore`. Navegación, patrulla, contacto y derrota en `Lab`. Diferencial acotado para fusil y cuchillo. | Replays de navegación largos, cobertura de guardia y esquinas, jefe y campaña. |
+| Presentación | `LabSnapshot` y `WorldEvent` forman la superficie de lectura. | Adaptar raycaster, HUD y animaciones. Mantener selección histórica predeterminada. |

@@ -45,3 +45,17 @@ El replay de jugador compara 270 ticks de 550 ms, posiciones y alturas, giro hor
 Se preserva BFVM para un futuro subsistema de terminales, acertijos y mensajes que ejecute programas auténticos con límites independientes de memoria e instrucciones. Rust deberá validar los resultados y programar la ejecución fuera del camino crítico de simulación. Esta fase conserva la infraestructura histórica y no incorpora terminales ni acertijos.
 
 Verificación de este bloque: 76 casos de biblioteca, 79 del banco con cobertura compartida, 8 pruebas de semántica BFVM compiladas directamente contra sus módulos y ocho hashes históricos. El Cargo completo de BFVM no enlazó con la toolchain GNU local porque falta `dlltool.exe`. El chequeo offline del frontend pasó. No hay comparación equivalente de rendimiento ni evidencia gráfica del núcleo nuevo.
+
+## Phase III — Gunplay Lab con autoridad Rust
+
+`native_world::Lab` inicializa el recurso AWMAP de Gunplay Lab y avanza cada tick sin BFVM, cinta ni archivos .bf. `Map` conserva las casillas mutables. `Player` posee la posición y la postura. `CombatCore` conserva HP, armas y munición, y los actores poseen sus cuerpos y objetivos espaciales. La eliminación quita inmediatamente la huella del actor de las consultas. El mapa y los cuerpos se reutilizan para movimiento, línea de visión y disparos.
+
+Las puertas se abren en la casilla cardinal adyacente y requieren llave, que se conserva. Las balas suman seis, los cartuchos cuatro y el botiquín cura hasta dos puntos. Una escopeta nueva llega con dos cartuchos. Llaves y recogibles consumidos se borran al entrar en su casilla; el botiquín se conserva si la salud ya está al máximo. Las reservas conservan el límite de 99.
+
+El centinela reutiliza el navegador histórico. Reacciona a un impacto válido, persigue y busca su última posición conocida. Stalker y Tank usan metas discretas de sus patrullas históricas, con posiciones continuas limitadas por huellas, paredes y puertas. Los ataques de proximidad aplican daño en el turno de 30 ticks y respetan la guardia frontal. La derrota congela la simulación. El jefe y la progresión de campaña quedan fuera de Gunplay Lab.
+
+La dispersión comparte el entero `Precision` con el host Gunplay. El fusil y el cuchillo resuelven el impacto desde los cuerpos Rust. El fusil conserva el perfil 41/40 por objetivo. En el diferencial ambos núcleos ejecutan sus consultas: Rust usa sus cuerpos y mapa nativo, y BFVM usa el host histórico. Se comparan HP y munición hasta una eliminación comprobada. La ruta de interacción compara 112 ticks de posición, arma, munición, llave y casillas hasta abrir la puerta. Estos ensayos acotados no prueban equivalencia de todas las decisiones enemigas o encuentros. Para línea de visión se reutiliza la prueba de segmentos y volúmenes. Los empates de esquina frente al DDA histórico aún requieren comparación dedicada.
+
+`Lab::snapshot` ofrece terreno prestado, estado del jugador, armas, actores y fase de ataque para presentar. El renderer SDL sigue conectado al perfil histórico. No hay captura Windows ni benchmark gráfico comparable de Phase III. La siguiente integración debe conectar el snapshot a raycasting y HUD y comparar el contenido visual sin cambiar el menú predeterminado.
+
+Los tests `native_world::tests` ejecutan Gunplay Lab sin la VM. El banco repite ambos diferenciales con `BFENGINE_NATIVE_FIXTURES` y `--include-ignored`. La suite Cargo completa BFVM sigue limitada localmente por la falta de `dlltool.exe`. Se conserva BFVM para patrimonio y futuros terminales aislados.
