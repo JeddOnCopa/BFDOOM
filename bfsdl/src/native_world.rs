@@ -708,6 +708,14 @@ mod tests {
             assert!(log
                 .iter()
                 .any(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. }))));
+            assert_eq!(usize::from(lab.stats().shots), log.iter().filter(|event|
+                matches!(event, WorldEvent::Combat(Event::Attack { weapon }) if *weapon != Weapon::Knife)).count());
+            assert_eq!(
+                usize::from(lab.stats().kills),
+                log.iter()
+                    .filter(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. })))
+                    .count()
+            );
             assert!(log.contains(&WorldEvent::Collected(Tile::Ammo)));
             assert!(log.contains(&WorldEvent::Collected(Tile::Shotgun)));
             assert!(log.contains(&WorldEvent::Collected(Tile::Shells)));

@@ -437,6 +437,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn result_menu_displays_supplied_statistics_for_both_outcomes() {
+        for won in [false, true] {
+            let mut navigation = Navigation::default();
+            navigation.dispatch(Action::Play);
+            navigation.dispatch(Action::Select(Scenario::Genesis550));
+            navigation.dispatch(Action::Loaded);
+            navigation.dispatch(Action::Pause);
+            assert_eq!(navigation.dispatch(Action::Resume), Effect::ResumeInput);
+            navigation.dispatch(Action::End(won));
+            let rows = menu_rows(&navigation, "Turns 7  Shots 5  Kills 2", None);
+            let line = |row: usize| {
+                String::from_utf8(rows[row].iter().map(|cell| cell.byte).collect()).unwrap()
+            };
+            assert_eq!(line(4).trim(), if won { "VICTORY" } else { "DEFEAT" });
+            assert_eq!(line(13).trim(), "Turns 7  Shots 5  Kills 2");
+            assert_eq!(
+                navigation.dispatch(Action::Depart(Departure::Restart)),
+                Effect::Load(Scenario::Genesis550)
+            );
+        }
+    }
+
+    #[test]
     fn preference_write_preserves_previous_data_if_staging_fails() {
         let dir = std::env::temp_dir().join(format!(
             "arithmetic-warfare-preferences-{}",

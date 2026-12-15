@@ -193,6 +193,40 @@ mod tests {
     use crate::native_player::{JumpProfile, Player, PlayerInput};
 
     #[test]
+    fn converted_nightfall_preserves_level_order_and_boss_spawn() {
+        let sources = [
+            include_str!("../assets/native/nightfall-1.awmap"),
+            include_str!("../assets/native/nightfall-2.awmap"),
+            include_str!("../assets/native/nightfall-3.awmap"),
+        ];
+        let expected = [
+            [Family::Sentry; 4],
+            [
+                Family::Stalker,
+                Family::Sentry,
+                Family::Tank,
+                Family::Sentry,
+            ],
+            [Family::Sentry, Family::Sentry, Family::Sentry, Family::Boss],
+        ];
+        for (source, families) in sources.into_iter().zip(expected) {
+            let map = Map::parse(source).unwrap();
+            assert_eq!(map.dimensions(), (16, 16));
+            assert_eq!(
+                map.enemies
+                    .iter()
+                    .map(|enemy| enemy.family)
+                    .collect::<Vec<_>>(),
+                families
+            );
+            assert_eq!(
+                map.tiles.iter().filter(|tile| **tile == Tile::Exit).count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn converted_lab_moves_and_hits_boundary_without_the_vm() {
         let map = Map::parse(include_str!("../assets/native/gunplay-lab.awmap")).unwrap();
         assert_eq!(map.enemies.len(), 3);

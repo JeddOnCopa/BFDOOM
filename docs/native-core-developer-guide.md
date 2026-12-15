@@ -63,3 +63,7 @@ Los tests `native_world::tests` ejecutan Gunplay Lab sin la VM. El banco repite 
 ## Phase IV — Native Awakening
 
 La ruta `--native-core-preview` conecta el laboratorio al renderizador sin pasar por BFVM. La ruta heredada sigue siendo la predeterminada. Consulta [ejecución, pruebas y benchmark](genesis-native-awakening-run.md).
+
+## Phase V — Consolidation
+
+El adaptador experimental usa la navegación de sesión histórica. Lab emite el resultado y conserva estadísticas a partir de eventos confirmados. El minimapa y la reacción de guardia se actualizan desde datos del juego. [Defectos, campaña y validación](genesis-native-consolidation.md)

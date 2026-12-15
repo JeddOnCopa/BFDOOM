@@ -45,3 +45,11 @@ El primer corte separa reloj lógico, estado de armas y daño verificado de la p
 | Presentación | LabSnapshot presta terreno y estado al renderizador histórico. WorldEvent activa animaciones e indicadores por tick. Se verificó el framebuffer sin .bf. | Validar presentación SDL/MSVC, paridad del minimapa y golpe visual de guardia. |
 | Entrada | Perfil experimental con Controls, Bindings, reloj de 60 Hz y planificador SDL3. | Sesión física de controles y pantalla completa. |
 | IA | DDA compartido con el contrato histórico de empate X primero. | Replays extensivos de campaña, sin cambiar dificultad. |
+
+## Actualización Phase V
+
+| Responsabilidad | Autoridad y avance | Pendiente |
+| --- | --- | --- |
+| Sesión | Navigation gobierna pausa, confirmación, salida y resultado; Lab conserva la simulación y los contadores. | Validar la interacción SDL del candidato nuevo. |
+| Presentación | LabSnapshot conserva el HUD y WorldEvent activa el impacto de guardia. Descubrimiento con DDA y terreno mutable. | Aceptación visual y equivalencia completa del mapa. |
+| Campaña | Tres recursos Nightfall convertidos y jefe identificado por familia en AWMAP. | Transiciones, fases nativas del jefe y replay de victoria equivalente. |
