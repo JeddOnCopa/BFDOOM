@@ -98,7 +98,7 @@ OVERDRIVE_NAME = "ArithmeticWarfare-Genesis-Overdrive-Preview-Windows-x64"
 FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
 
 
-NATIVE_ASCENSION_NAME = "ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64"
+NATIVE_ASCENSION_NAME = "ArithmeticWarfare-Genesis-Configuration-First-Preview-Windows-x64"
 
 
 def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False, arsenal=False, gunplay=False, hostility=False, intelligence=False, ascension=False):

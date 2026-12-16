@@ -90,6 +90,32 @@ impl InputState {
 
 pub(super) fn run(mut args: Args) -> Result<()> {
     let movement = MovementConfig::load(args.movement_config.as_deref())?;
+    if args.mouse_off
+        && args.seconds.is_some()
+        && std::env::var("SDL_VIDEODRIVER").as_deref() == Ok("dummy")
+        && std::env::var("AW_MOVEMENT_VALIDATION").as_deref() == Ok("1")
+    {
+        use bfsdl::{
+            native_player::{JumpProfile, Player},
+            spatial::Point,
+        };
+        let start = Point { x: 128, y: 128 };
+        let mut player = Player::with_movement(start, 0, JumpProfile::Ms550, 768, movement)?;
+        for _ in 0..600 {
+            player.step(
+                PlayerInput {
+                    forward: true,
+                    ..PlayerInput::default()
+                },
+                Weapon::Pistol,
+                |_| true,
+            );
+        }
+        eprintln!(
+            "probe_walk_subunits={}",
+            player.snapshot().position.x - start.x
+        );
+    }
     let path = preferences_path();
     let mut nav = Navigation::default();
     if let Some(preferences) = path
@@ -465,6 +491,49 @@ mod tests {
         controls.pause(&mut packets);
         state.drain(&mut packets, 8).unwrap();
         assert_eq!(controls.look_fraction(), (0.0, 0.0));
+        controls.pause(&mut packets);
+        let mut bindings = load_bindings(None).unwrap();
+        let mut lab = Lab::gunplay_with_movement(MovementConfig::default()).unwrap();
+        for (keys, expected_slide) in [
+            (&[Keycode::W, Keycode::LShift][..], 0),
+            (&[Keycode::C][..], 13),
+        ] {
+            for &key in keys {
+                event
+                    .push_event(Event::KeyDown {
+                        timestamp: 0,
+                        window_id,
+                        keycode: Some(key),
+                        scancode: None,
+                        keymod: sdl3::keyboard::Mod::NOMOD,
+                        repeat: false,
+                        which: 0,
+                        raw: 0,
+                    })
+                    .unwrap();
+            }
+            let delivered: Vec<_> = events
+                .poll_iter()
+                .filter_map(|event| match event {
+                    Event::KeyDown {
+                        window_id: source,
+                        keycode: Some(key),
+                        repeat: false,
+                        ..
+                    } if source == window_id => Some(key),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(delivered, keys);
+            for key in delivered {
+                bindings.event(&key.name(), true, &mut controls, &mut packets, true, true);
+            }
+            state.drain(&mut packets, lab.player().pitch).unwrap();
+            lab.step(state.next_tick(), |_| {});
+            assert_eq!(lab.player().slide, expected_slide);
+            assert_eq!(lab.player().sprint, expected_slide == 0);
+            println!("SDL key events {keys:?}: slide_ticks={expected_slide}");
+        }
         for (name, result) in [
             ("pause", None),
             ("victory-menu", Some(true)),
