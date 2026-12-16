@@ -88,6 +88,26 @@ impl InputState {
     }
 }
 
+fn dispatch_bound_key(
+    event: &Event,
+    bindings: &mut Bindings,
+    controls: &mut Controls,
+    packets: &mut Vec<u8>,
+) {
+    let (key, down) = match event {
+        Event::KeyDown {
+            keycode: Some(key),
+            repeat: false,
+            ..
+        } => (key, true),
+        Event::KeyUp {
+            keycode: Some(key), ..
+        } => (key, false),
+        _ => return,
+    };
+    bindings.event(&key.name(), down, controls, packets, true, true);
+}
+
 pub(super) fn run(mut args: Args) -> Result<()> {
     let movement = MovementConfig::load(args.movement_config.as_deref())?;
     if args.mouse_off
@@ -264,7 +284,7 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
                     win_event: WindowEvent::FocusLost,
                     ..
                 } => controls.focus(false, &mut packets),
-                Event::KeyDown {
+                event @ Event::KeyDown {
                     keycode: Some(key),
                     repeat: false,
                     ..
@@ -277,11 +297,11 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
                         fullscreen = !fullscreen;
                         display.canvas.window_mut().set_fullscreen(fullscreen)?;
                     }
-                    _ => bindings.event(&key.name(), true, &mut controls, &mut packets, true, true),
+                    _ => dispatch_bound_key(&event, &mut bindings, &mut controls, &mut packets),
                 },
-                Event::KeyUp {
-                    keycode: Some(key), ..
-                } => bindings.event(&key.name(), false, &mut controls, &mut packets, true, true),
+                event @ Event::KeyUp { .. } => {
+                    dispatch_bound_key(&event, &mut bindings, &mut controls, &mut packets)
+                }
                 Event::MouseMotion { xrel, yrel, .. } if display.captured => {
                     let scale = 1.0 - presentation.ads() as f32 * 0.35;
                     let x = xrel * args.sensitivity_x.unwrap_or(1.0) * scale;
@@ -499,8 +519,8 @@ mod tests {
             (&[Keycode::C][..], 13),
         ] {
             for &key in keys {
-                event
-                    .push_event(Event::KeyDown {
+                dispatch_bound_key(
+                    &Event::KeyDown {
                         timestamp: 0,
                         window_id,
                         keycode: Some(key),
@@ -509,24 +529,11 @@ mod tests {
                         repeat: false,
                         which: 0,
                         raw: 0,
-                    })
-                    .unwrap();
-            }
-            let delivered: Vec<_> = events
-                .poll_iter()
-                .filter_map(|event| match event {
-                    Event::KeyDown {
-                        window_id: source,
-                        keycode: Some(key),
-                        repeat: false,
-                        ..
-                    } if source == window_id => Some(key),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(delivered, keys);
-            for key in delivered {
-                bindings.event(&key.name(), true, &mut controls, &mut packets, true, true);
+                    },
+                    &mut bindings,
+                    &mut controls,
+                    &mut packets,
+                );
             }
             state.drain(&mut packets, lab.player().pitch).unwrap();
             lab.step(state.next_tick(), |_| {});

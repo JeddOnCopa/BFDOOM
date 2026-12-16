@@ -1,4 +1,4 @@
-﻿"""Compare the approved and configurable native cores on the Windows runner."""
+"""Compare the approved and configurable native cores on the Windows runner."""
 import hashlib
 import io
 from pathlib import Path
@@ -19,6 +19,8 @@ def run():
     if not libraries:
         raise FileNotFoundError(f"BFVM library missing under {dependencies}")
     bfvm = max(libraries, key=lambda path: path.stat().st_mtime_ns)
+    search = [item for path in sorted({lib.parent for lib in dependencies.rglob("*.rlib")})
+              for item in ("-L", f"dependency={path}")]
     archived = subprocess.check_output(
         ["git", "archive", "--format=zip", BASE, "bfsdl"], cwd=ROOT
     )
@@ -33,7 +35,6 @@ def run():
             build.mkdir(exist_ok=True)
             lib = build / "libbfsdl.rlib"
             exe = build / "probe.exe"
-            search = ["-L", f"dependency={bfvm.parent}"]
             subprocess.run(RUST + ["--crate-type", "rlib", "--crate-name", "bfsdl",
                             str(source_root / "bfsdl/src/lib.rs"),
                             "--extern", f"bfvm={bfvm}", *search, "-o", str(lib)], check=True)
