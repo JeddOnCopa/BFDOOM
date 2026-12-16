@@ -126,6 +126,20 @@ impl Controls {
         }
     }
 
+    /// Unconsumed mouse motion in the same units as the player's heading and pitch.
+    pub fn look_fraction(&self) -> (f64, f64) {
+        (self.fraction, -self.vertical_fraction)
+    }
+
+    /// At a pitch stop, discard only the fraction pointing beyond that stop.
+    pub fn clamp_look_fraction(&mut self, pitch: u8) {
+        if (pitch == 0 && self.vertical_fraction > 0.0)
+            || (pitch == 16 && self.vertical_fraction < 0.0)
+        {
+            self.vertical_fraction = 0.0;
+        }
+    }
+
     pub fn mouse(&mut self, down: bool, bytes: &mut Vec<u8>) {
         if !self.focused || self.paused || self.mouse_down == down {
             return;

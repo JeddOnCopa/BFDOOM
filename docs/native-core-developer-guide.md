@@ -67,3 +67,7 @@ La ruta `--native-core-preview` conecta el laboratorio al renderizador sin pasar
 ## Phase V — Consolidation
 
 El adaptador experimental usa la navegación de sesión histórica. Lab emite el resultado y conserva estadísticas a partir de eventos confirmados. El minimapa y la reacción de guardia se actualizan desde datos del juego. [Defectos, campaña y validación](genesis-native-consolidation.md)
+
+## Precisión de entrada
+
+El perfil Rust comparte el giro fraccionario entre cámara y disparo. El flujo histórico sigue procesando los paquetes enteros. [AW-BUG-007 y validación](genesis-input-precision.md)

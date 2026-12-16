@@ -64,6 +64,17 @@ pub fn resolve_hit(
     bodies: impl IntoIterator<Item = (u8, crate::spatial::Body)>,
     obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
 ) -> Option<Hit> {
+    resolve_hit_with_look(weapon, aim, offsets, (0.0, 0.0), bodies, obstacles)
+}
+
+pub(crate) fn resolve_hit_with_look(
+    weapon: Weapon,
+    aim: Aim,
+    offsets: (i16, i16),
+    fraction: (f64, f64),
+    bodies: impl IntoIterator<Item = (u8, crate::spatial::Body)>,
+    obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
+) -> Option<Hit> {
     use crate::spatial_protocol::{
         attack_endpoint, native_distance_band, native_range, silhouette_volumes,
     };
@@ -79,6 +90,20 @@ pub fn resolve_hit(
         native_range(slot),
         (i32::from(offsets.0), i32::from(offsets.1)),
     );
+    let end = if fraction == (0.0, 0.0) {
+        end
+    } else {
+        let range = native_range(slot);
+        let ((fx, fy), pitch) = crate::native::precise_look(aim.yaw, aim.pitch, fraction);
+        let lateral = f64::from(i32::from(offsets.0) * range / 256);
+        [
+            aim.eye[0] + (fx * f64::from(range) - fy * lateral).round() as i32,
+            aim.eye[1] + (fy * f64::from(range) + fx * lateral).round() as i32,
+            aim.eye[2]
+                + ((pitch - 8.0) * f64::from(range / 8)).round() as i32
+                + i32::from(offsets.1) * range / 512,
+        ]
+    };
     let volumes = bodies
         .into_iter()
         .flat_map(|(id, body)| silhouette_volumes(body).map(|volume| (id, volume)));
@@ -429,6 +454,33 @@ impl<const N: usize> CombatCore<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substep_camera_direction_is_used_for_the_actual_hit() {
+        use crate::spatial::{Body, Point};
+        let fraction = (0.5, 0.0);
+        let ((x, y), _) = crate::native::precise_look(0, 8, fraction);
+        let body = Body {
+            center: Point {
+                x: 2000,
+                y: 128 + (2000.0 * y / x).round() as i32,
+            },
+            half_width: 6,
+            height: 200,
+        };
+        let aim = Aim {
+            eye: [0, 128, 128],
+            yaw: 0,
+            pitch: 8,
+        };
+        assert!(resolve_hit(Weapon::Pistol, aim, (0, 0), [(0, body)], []).is_none());
+        assert_eq!(
+            resolve_hit_with_look(Weapon::Pistol, aim, (0, 0), fraction, [(0, body)], [])
+                .unwrap()
+                .target,
+            EntityId(0)
+        );
+    }
 
     #[test]
     fn typed_spatial_shot_respects_range_and_occlusion_without_bfn() {

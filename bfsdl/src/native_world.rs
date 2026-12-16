@@ -206,7 +206,16 @@ impl Lab {
         })
     }
 
-    pub fn step(&mut self, input: TickInput, mut emit: impl FnMut(WorldEvent)) {
+    pub fn step(&mut self, input: TickInput, emit: impl FnMut(WorldEvent)) {
+        self.step_with_look(input, (0.0, 0.0), emit);
+    }
+
+    pub(crate) fn step_with_look(
+        &mut self,
+        input: TickInput,
+        fraction: (f64, f64),
+        mut emit: impl FnMut(WorldEvent),
+    ) {
         if input.player.paused || input.combat.paused || self.outcome != Outcome::Running {
             return;
         }
@@ -270,7 +279,14 @@ impl Lab {
                     .enumerate()
                     .filter(|(index, _)| live[*index])
                     .map(|(index, actor)| (index as u8, actor.body));
-                crate::native_core::resolve_hit(weapon, pose.aim, offsets, bodies, map.obstacles())
+                crate::native_core::resolve_hit_with_look(
+                    weapon,
+                    pose.aim,
+                    offsets,
+                    fraction,
+                    bodies,
+                    map.obstacles(),
+                )
             },
             |event| {
                 if let Event::Damage { target, .. } = event {

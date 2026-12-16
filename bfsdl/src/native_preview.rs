@@ -261,6 +261,13 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
                         * if args.invert_y { -1.0 } else { 1.0 };
                     controls.relative(x, &mut packets);
                     controls.vertical(y, &mut packets);
+                    state.drain(&mut packets, lab.player().pitch)?;
+                    controls.clamp_look_fraction(
+                        lab.player()
+                            .pitch
+                            .saturating_add_signed(state.pitch)
+                            .min(16),
+                    );
                     if options.effects {
                         sway.push(x, y / 0.12, now);
                     }
@@ -310,7 +317,12 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
                 bindings.set_context_weapon(Some(slot), &mut controls, &mut packets);
                 state.drain(&mut packets, lab.player().pitch)?;
                 let tick_started = Instant::now();
-                presentation.step(&mut lab, state.next_tick(), tick_started);
+                presentation.step_with_look(
+                    &mut lab,
+                    state.next_tick(),
+                    tick_started,
+                    controls.look_fraction(),
+                );
                 simulation.push(tick_started.elapsed());
                 if lab.outcome() != Outcome::Running {
                     display.capture(false);
@@ -326,7 +338,7 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
         if let Some(skipped) = pacer.poll(Instant::now()) {
             dropped += skipped;
             let frame_started = Instant::now();
-            presentation.draw(
+            presentation.draw_with_look(
                 &lab,
                 size,
                 rays,
@@ -341,6 +353,7 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
                 args.weapon_vibration.unwrap_or(0.40),
                 args.layered_viewmodel,
                 (state.yaw, state.pitch),
+                controls.look_fraction(),
             )?;
             raster.push(frame_started.elapsed());
             let capture = (frames == 0)

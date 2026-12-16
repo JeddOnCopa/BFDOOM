@@ -486,6 +486,83 @@ pub struct RenderPose {
     pub kinetic_weapon: Option<WeaponPose>,
 }
 
+/// Interpolate the angular interval between the established integer headings.
+/// Integer inputs retain the historical vector exactly.
+pub(crate) fn precise_look(yaw: u8, pitch: u8, fraction: (f64, f64)) -> ((f64, f64), f64) {
+    let (x, y) = aim_vector(yaw);
+    let direction = if fraction.0 == 0.0 {
+        (x, y)
+    } else {
+        let stride = if fraction.0 > 0.0 { 1 } else { -1 };
+        let (nx, ny) = aim_vector(yaw.wrapping_add_signed(stride));
+        let arc = (x * ny - y * nx).atan2(x * nx + y * ny);
+        let (sin, cos) = (arc * fraction.0.abs()).sin_cos();
+        (x * cos - y * sin, x * sin + y * cos)
+    };
+    (direction, (f64::from(pitch) + fraction.1).clamp(0.0, 16.0))
+}
+
+#[cfg(test)]
+mod mouse_precision_tests {
+    use super::*;
+    use crate::controls::Controls;
+
+    #[test]
+    fn same_packet_turns_with_immediate_fraction_at_every_presentation_rate() {
+        let run = |fps, delta, count| {
+            let mut controls = Controls::new(true);
+            let mut packets = Vec::new();
+            controls.focus(true, &mut packets);
+            let mut heading = 0i32;
+            let mut samples = 0;
+            for tick in 0..count {
+                controls.relative(delta, &mut packets);
+                for packet in packets.chunks_exact(3) {
+                    assert_eq!(packet[0], 130);
+                    heading += i32::from(i16::from_le_bytes([packet[1], packet[2]]));
+                }
+                packets.clear();
+                for _ in 0..((tick + 1) * fps / 60 - tick * fps / 60) {
+                    let ((x, y), _) = precise_look(heading as u8, 8, controls.look_fraction());
+                    assert!((x * x + y * y - 1.0).abs() < 1e-12);
+                    samples += 1;
+                }
+            }
+            assert!(samples > 0);
+            (heading, controls.look_fraction())
+        };
+        for turn in [64, 128, 256] {
+            for rate in [30, 60, 120] {
+                assert_eq!(run(rate, 0.25, turn * 4), (turn as i32, (0.0, 0.0)));
+                assert_eq!(run(rate, -32.0, turn / 32).0, -(turn as i32));
+            }
+        }
+        let (integer, fraction) = run(120, 0.25, 1);
+        assert_eq!(integer, 0);
+        assert_ne!(precise_look(0, 8, fraction).0, aim_vector(0));
+    }
+
+    #[test]
+    fn wrap_reversal_and_pitch_stops_do_not_jump() {
+        let a = precise_look(255, 8, (0.75, 0.125));
+        let b = precise_look(0, 8, (-0.25, 0.125));
+        assert!((a.0 .0 - b.0 .0).abs() < 1e-12 && (a.0 .1 - b.0 .1).abs() < 1e-12);
+        assert_eq!(a.1, 8.125);
+        let mut controls = Controls::new(true);
+        let mut packets = Vec::new();
+        controls.focus(true, &mut packets);
+        controls.vertical(-0.75, &mut packets);
+        controls.clamp_look_fraction(16);
+        controls.vertical(0.125, &mut packets);
+        assert_eq!(precise_look(0, 16, controls.look_fraction()).1, 15.875);
+        controls.relative(0.125, &mut packets);
+        controls.relative(-0.125, &mut packets);
+        assert_eq!(controls.look_fraction().0, 0.0);
+        controls.pause(&mut packets);
+        assert_eq!(controls.look_fraction(), (0.0, 0.0));
+    }
+}
+
 pub(crate) fn aim_vector(yaw: u8) -> (f64, f64) {
     let angle = f64::from(yaw) * std::f64::consts::TAU / 256.0;
     let x = (64.0 * angle.cos()).round();
@@ -567,6 +644,18 @@ impl Renderer {
         options: Options,
         rgb: &mut Vec<u8>,
         font: impl Fn(char) -> Option<[u8; 8]>,
+        pose: RenderPose,
+    ) -> Duration {
+        self.draw_with_look(world, lens, options, rgb, font, pose, (0.0, 0.0))
+    }
+
+    pub fn draw_with_look(
+        &mut self,
+        world: &World<'_>,
+        lens: Lens,
+        options: Options,
+        rgb: &mut Vec<u8>,
+        font: impl Fn(char) -> Option<[u8; 8]>,
         RenderPose {
             origin,
             eye_subunits,
@@ -574,14 +663,15 @@ impl Renderer {
             hitboxes,
             kinetic_weapon,
         }: RenderPose,
+        fraction: (f64, f64),
     ) -> Duration {
         let (width, height) = lens.size;
         let view = height - 12;
         rgb.resize(width * height * 3, 0);
         self.depths.resize(lens.rays, f64::INFINITY);
         let eye = eye_subunits / 16.0;
-        let (fx, fy) = aim_vector(world.yaw);
-        let horizon = view as f64 / 2.0 + (f64::from(world.pitch) - 8.0) * lens.focal / 8.0;
+        let ((fx, fy), pitch) = precise_look(world.yaw, world.pitch, fraction);
+        let horizon = view as f64 / 2.0 + (pitch - 8.0) * lens.focal / 8.0;
         let started = Instant::now();
         self.hits.clear();
         for ray in 0..lens.rays {

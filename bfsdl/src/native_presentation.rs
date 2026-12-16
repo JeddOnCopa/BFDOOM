@@ -51,9 +51,19 @@ impl Default for Presentation {
 
 impl Presentation {
     pub fn step(&mut self, lab: &mut Lab, input: TickInput, now: Instant) {
+        self.step_with_look(lab, input, now, (0.0, 0.0));
+    }
+
+    pub fn step_with_look(
+        &mut self,
+        lab: &mut Lab,
+        input: TickInput,
+        now: Instant,
+        fraction: (f64, f64),
+    ) {
         self.events.clear();
         let previous = lab.combat().snapshot().tick;
-        lab.step(input, |event| self.events.push(event));
+        lab.step_with_look(input, fraction, |event| self.events.push(event));
         let state = lab.snapshot();
         if state.combat.tick == previous {
             return;
@@ -171,6 +181,44 @@ impl Presentation {
         layered: bool,
         pending_look: (i8, i8),
     ) -> Result<(), &'static str> {
+        self.draw_with_look(
+            lab,
+            size,
+            rays,
+            fov,
+            options,
+            pixels,
+            font,
+            now,
+            paused,
+            hitboxes,
+            sway,
+            vibration,
+            layered,
+            pending_look,
+            (0.0, 0.0),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_look(
+        &mut self,
+        lab: &Lab,
+        size: (usize, usize),
+        rays: usize,
+        fov: f64,
+        options: crate::hybrid::Options,
+        pixels: &mut Vec<u8>,
+        font: impl Fn(char) -> Option<[u8; 8]>,
+        now: Instant,
+        paused: bool,
+        hitboxes: bool,
+        sway: (f64, f64),
+        vibration: f64,
+        layered: bool,
+        pending_look: (i8, i8),
+        fraction: (f64, f64),
+    ) -> Result<(), &'static str> {
         let state = lab.snapshot();
         let yaw = state.player.yaw.wrapping_add_signed(pending_look.0);
         let adjusted_fov = (fov - self.ads * 12.0).max(60.0);
@@ -194,7 +242,7 @@ impl Presentation {
         });
         let eye = self.stance.eye(&world, now);
         let origin = self.camera.origin(&world, now);
-        self.renderer.draw_with_pose(
+        self.renderer.draw_with_look(
             &world,
             native::Lens::new(size, rays, adjusted_fov)?,
             options,
@@ -220,6 +268,7 @@ impl Presentation {
                     spread: Some(state.spread),
                 }),
             },
+            fraction,
         );
         self.feedback
             .draw(pixels, size, !options.effects, options.monochrome);
