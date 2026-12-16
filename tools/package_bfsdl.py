@@ -98,7 +98,11 @@ OVERDRIVE_NAME = "ArithmeticWarfare-Genesis-Overdrive-Preview-Windows-x64"
 FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
 
 
-def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False, arsenal=False, gunplay=False, hostility=False, intelligence=False):
+NATIVE_ASCENSION_NAME = "ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64"
+
+
+def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False, arsenal=False, gunplay=False, hostility=False, intelligence=False, ascension=False):
+    intelligence = intelligence or ascension
     hostility = hostility or intelligence
     gunplay = gunplay or hostility
     first_look = first_look or overdrive or arsenal or gunplay
@@ -137,7 +141,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     version = "0.10.4-Nightfall" if nightfall else "0.10.3" if native else "0.10.1" if visual else VERSION
     release = f"ArithmeticWarfare-v0.10.5-{target}" if genesis else f"BFEngine-v{version}-{target}"
     if first_look:
-        release = COMBAT_INTELLIGENCE_NAME if intelligence else HOSTILITY_NAME if hostility else GUNPLAY_NAME if gunplay else ARSENAL_NAME if arsenal else OVERDRIVE_NAME if overdrive else FIRST_LOOK_NAME
+        release = NATIVE_ASCENSION_NAME if ascension else COMBAT_INTELLIGENCE_NAME if intelligence else HOSTILITY_NAME if hostility else GUNPLAY_NAME if gunplay else ARSENAL_NAME if arsenal else OVERDRIVE_NAME if overdrive else FIRST_LOOK_NAME
     stage = output / release
     stage.mkdir(parents=True)
     shutil.copy2(binary, stage / name)
@@ -148,7 +152,7 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     if genesis:
         instructions = "arithmetic-warfare-run.md"
     if first_look:
-        instructions = "genesis-combat-intelligence-run.md" if intelligence else "genesis-hostility-evolution-run.md" if hostility else "genesis-gunplay-evolution-run.md" if gunplay else "genesis-arsenal-evolution-run.md" if arsenal else "genesis-overdrive-ii-run.md" if overdrive else "genesis-first-look-run.md"
+        instructions = "genesis-native-awakening-run.md" if ascension else "genesis-combat-intelligence-run.md" if intelligence else "genesis-hostility-evolution-run.md" if hostility else "genesis-gunplay-evolution-run.md" if gunplay else "genesis-arsenal-evolution-run.md" if arsenal else "genesis-overdrive-ii-run.md" if overdrive else "genesis-first-look-run.md"
         shutil.copyfile(ROOT / "docs" / "genesis-bindings.example.txt", stage / "bindings.example.txt")
     shutil.copyfile(ROOT / "docs" / instructions, stage / "RUN.md")
     if multiple:
@@ -197,13 +201,14 @@ def main():
     mode.add_argument("--gunplay-evolution", action="store_true")
     mode.add_argument("--hostility-evolution", action="store_true")
     mode.add_argument("--combat-intelligence", action="store_true")
+    mode.add_argument("--native-ascension", action="store_true")
     parser.add_argument("--artifact", type=Path, default=ROOT / "realtime.bf")
     args = parser.parse_args()
     print(package_release(args.binary, args.target,
                           json.loads(args.metadata.read_text(encoding="utf-8-sig")),
                           args.dependencies.read_text(encoding="utf-8-sig"),
                           args.linkage.read_text(encoding="utf-8-sig"), args.output,
-                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look, args.overdrive, args.arsenal_evolution, args.gunplay_evolution, args.hostility_evolution, args.combat_intelligence))
+                          args.artifact, args.visual, args.native, args.nightfall, args.genesis, args.first_look, args.overdrive, args.arsenal_evolution, args.gunplay_evolution, args.hostility_evolution, args.combat_intelligence, args.native_ascension))
 
 
 if __name__ == "__main__":

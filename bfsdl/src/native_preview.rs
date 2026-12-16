@@ -120,6 +120,8 @@ pub(super) fn run(mut args: Args) -> Result<()> {
 }
 
 fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
+    let validation = validation_script(args);
+    let mut active_end = None;
     let mut lab = Lab::gunplay()?;
     let mut presentation = Presentation::default();
     let sdl = sdl3::init()?;
@@ -317,6 +319,10 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
                 bindings.set_context_weapon(Some(slot), &mut controls, &mut packets);
                 state.drain(&mut packets, lab.player().pitch)?;
                 let tick_started = Instant::now();
+                if validation {
+                    packets.extend(validation_input(lab.combat().snapshot().tick));
+                    state.drain(&mut packets, lab.player().pitch)?;
+                }
                 presentation.step_with_look(
                     &mut lab,
                     state.next_tick(),
@@ -326,6 +332,7 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
                 simulation.push(tick_started.elapsed());
                 if lab.outcome() != Outcome::Running {
                     display.capture(false);
+                    active_end.get_or_insert_with(Instant::now);
                     nav.dispatch(Action::End(lab.outcome() == Outcome::Victory));
                     if args.seconds.is_none() {
                         continue 'session;
@@ -335,7 +342,10 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
             }
         }
 
-        if let Some(skipped) = pacer.poll(Instant::now()) {
+        if let Some(skipped) = (lab.outcome() == Outcome::Running)
+            .then(|| pacer.poll(Instant::now()))
+            .flatten()
+        {
             dropped += skipped;
             let frame_started = Instant::now();
             presentation.draw_with_look(
@@ -370,8 +380,11 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
         }
         thread::sleep(Duration::from_millis(1));
     }
-    let elapsed = started.elapsed().as_secs_f64();
-    eprintln!("core=rust-lab frames={frames} fps={:.2} ticks={} dropped_frames={dropped} dropped_wall_ticks={} outcome={:?}",
+    let elapsed = active_end
+        .unwrap_or_else(Instant::now)
+        .duration_since(started)
+        .as_secs_f64();
+    eprintln!("core=rust-lab active_seconds={elapsed:.3} frames={frames} fps={:.2} ticks={} dropped_frames={dropped} dropped_wall_ticks={} outcome={:?}",
         frames as f64 / elapsed.max(f64::EPSILON), lab.combat().snapshot().tick, clock.dropped(), lab.outcome());
     simulation.report("native_simulation");
     raster.report("native_render");
@@ -387,6 +400,90 @@ fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires SDL3 dummy or graphical video driver"]
+    fn precision_sdl_input_and_menu_evidence() {
+        let sdl = sdl3::init().unwrap();
+        let window = sdl
+            .video()
+            .unwrap()
+            .window("Precision validation", 960, 540)
+            .build()
+            .unwrap();
+        let window_id = window.id();
+        let mut display = Display {
+            canvas: create_renderer(window, None).unwrap(),
+            mouse: sdl.mouse(),
+            captured: false,
+        };
+        let mut events = sdl.event_pump().unwrap();
+        let event = sdl.event().unwrap();
+        let mut controls = Controls::new(true);
+        let mut packets = Vec::new();
+        controls.focus(true, &mut packets);
+        let mut state = InputState::default();
+        for (index, dx) in [0.125, 0.125, -0.0625, 64.0, 128.0, 64.0]
+            .into_iter()
+            .enumerate()
+        {
+            event
+                .push_event(Event::MouseMotion {
+                    timestamp: 0,
+                    window_id,
+                    which: 0,
+                    mousestate: sdl3::mouse::MouseState::from_sdl_state(0),
+                    x: 0.0,
+                    y: 0.0,
+                    xrel: dx,
+                    yrel: 0.0,
+                })
+                .unwrap();
+            let delivered = events
+                .poll_iter()
+                .find_map(|event| match event {
+                    Event::MouseMotion { xrel, .. } => Some(xrel),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(delivered, dx);
+            controls.relative(delivered, &mut packets);
+            state.drain(&mut packets, 8).unwrap();
+            println!(
+                "relative sample={index} input={dx} yaw={} fraction={}",
+                state.yaw,
+                controls.look_fraction().0
+            );
+        }
+        assert_eq!(state.yaw, 0);
+        assert_eq!(controls.look_fraction().0, 0.1875);
+        controls.pause(&mut packets);
+        state.drain(&mut packets, 8).unwrap();
+        assert_eq!(controls.look_fraction(), (0.0, 0.0));
+        for (name, result) in [
+            ("pause", None),
+            ("victory-menu", Some(true)),
+            ("defeat-menu", Some(false)),
+        ] {
+            let mut nav = Navigation::default();
+            nav.dispatch(Action::Play);
+            nav.dispatch(Action::Select(interface::Scenario::Genesis550));
+            nav.dispatch(Action::Loaded);
+            let text = if let Some(won) = result {
+                nav.dispatch(Action::End(won));
+                "Turns 7  Shots 5  Kills 2"
+            } else {
+                nav.dispatch(Action::Pause);
+                ""
+            };
+            let capture = std::env::var_os("AW_PRECISION_TEST_EVIDENCE")
+                .map(PathBuf::from)
+                .map(|dir| dir.join(format!("{name}.bmp")));
+            display
+                .draw_menu_frame(&interface::menu_rows(&nav, text, None), capture.as_deref())
+                .unwrap();
+        }
+    }
+
     #[test]
     #[ignore = "requires SDL3 and a graphical or dummy video driver"]
     fn native_preview_presents_without_a_brainfuck_artifact() {
