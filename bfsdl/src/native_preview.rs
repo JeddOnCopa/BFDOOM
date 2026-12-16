@@ -1,5 +1,6 @@
 use super::*;
 use bfsdl::{
+    movement_config::MovementConfig,
     native_core::{Input as CombatInput, Weapon},
     native_player::PlayerInput,
     native_presentation::Presentation,
@@ -88,6 +89,7 @@ impl InputState {
 }
 
 pub(super) fn run(mut args: Args) -> Result<()> {
+    let movement = MovementConfig::load(args.movement_config.as_deref())?;
     let path = preferences_path();
     let mut nav = Navigation::default();
     if let Some(preferences) = path
@@ -103,7 +105,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     loop {
         let before = nav.preferences;
         nav.dispatch(Action::Loaded);
-        let effect = run_session(&args, &mut nav)?;
+        let effect = run_session(&args, &mut nav, movement)?;
         if before != nav.preferences {
             save_preferences(path.as_deref(), nav.preferences);
             args.size = Some(nav.preferences.size());
@@ -119,10 +121,10 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     }
 }
 
-fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
+fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> Result<Effect> {
     let validation = validation_script(args);
     let mut active_end = None;
-    let mut lab = Lab::gunplay()?;
+    let mut lab = Lab::gunplay_with_movement(movement)?;
     let mut presentation = Presentation::default();
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -500,6 +502,31 @@ mod tests {
             ..Args::default()
         })
         .unwrap();
+    }
+
+    #[test]
+    fn original_bindings_start_slide_and_clear_holds_on_focus_loss() {
+        let mut lab = Lab::gunplay_with_movement(MovementConfig::default()).unwrap();
+        let mut bindings = load_bindings(None).unwrap();
+        let mut controls = Controls::new(true);
+        let mut packets = Vec::new();
+        let mut state = InputState::default();
+        controls.focus(true, &mut packets);
+        for key in ["w", "left shift"] {
+            bindings.event(key, true, &mut controls, &mut packets, true, true);
+        }
+        state.drain(&mut packets, lab.player().pitch).unwrap();
+        lab.step(state.next_tick(), |_| {});
+        assert!(lab.player().sprint);
+        bindings.event("c", true, &mut controls, &mut packets, true, true);
+        state.drain(&mut packets, lab.player().pitch).unwrap();
+        lab.step(state.next_tick(), |_| {});
+        assert_eq!(lab.player().slide, 13);
+        controls.focus(false, &mut packets);
+        bindings.reset();
+        state.drain(&mut packets, lab.player().pitch).unwrap();
+        let input = state.next_tick().player;
+        assert!(!input.forward && !input.sprint && !input.crouch);
     }
 
     #[test]

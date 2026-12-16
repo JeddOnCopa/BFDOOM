@@ -1,6 +1,7 @@
 //! BFN v3 player rules expressed in typed state. Horizontal intent retains
 //! the historical signed-byte remainder and sixteenth-cell grid.
 
+use crate::movement_config::MovementConfig;
 use crate::native_core::{Aim, Weapon};
 use crate::spatial::{Body, Point};
 
@@ -65,6 +66,8 @@ pub struct CombatPose {
 pub struct Player {
     state: PlayerSnapshot,
     remainder: [i8; 2],
+    custom_walk_remainder: [i32; 2],
+    movement: MovementConfig,
     age: Option<u16>,
     profile: JumpProfile,
     ceiling: u16,
@@ -76,6 +79,16 @@ impl Player {
         yaw: u8,
         profile: JumpProfile,
         ceiling: u16,
+    ) -> Result<Self, &'static str> {
+        Self::with_movement(position, yaw, profile, ceiling, MovementConfig::default())
+    }
+
+    pub fn with_movement(
+        position: Point,
+        yaw: u8,
+        profile: JumpProfile,
+        ceiling: u16,
+        movement: MovementConfig,
     ) -> Result<Self, &'static str> {
         if !(256..=768).contains(&ceiling) || position.x % 16 != 0 || position.y % 16 != 0 {
             return Err("invalid BFN v3 player position or ceiling");
@@ -97,6 +110,8 @@ impl Player {
                 guard: false,
             },
             remainder: [0; 2],
+            custom_walk_remainder: [0; 2],
+            movement,
             age: None,
             profile,
             ceiling,
@@ -140,7 +155,7 @@ impl Player {
             && !input.guard;
         state.slide = state.slide.saturating_sub(1);
         if was_sprint && input.crouch && self.age.is_none() {
-            state.slide = 13;
+            state.slide = self.movement.slide_ticks;
         }
         if self.age.is_some() {
             state.slide = 0;
@@ -163,6 +178,14 @@ impl Player {
             self.remainder = [0; 2];
         }
         state.ads = input.ads && weapon != Weapon::Knife && state.recovery == 0 && !input.guard;
+        let custom_walk = self.movement.walk_speed_percent != 100
+            && state.slide == 0
+            && !state.sprint
+            && !state.ads
+            && !input.crouch;
+        if !custom_walk {
+            self.custom_walk_remainder = [0; 2];
+        }
         let before = state.position;
         let forward = i8::from(input.forward) - i8::from(input.back);
         let side = i8::from(input.right) - i8::from(input.left);
@@ -181,11 +204,11 @@ impl Player {
             let angle = f64::from(state.yaw.wrapping_add(offset)) * std::f64::consts::TAU / 256.0;
             let (sin, cos) = angle.sin_cos();
             let divisor = if state.slide > 7 {
-                36
+                self.movement.slide_fast_divisor
             } else if state.slide > 0 {
-                54
+                self.movement.slide_slow_divisor
             } else if state.sprint {
-                43
+                self.movement.sprint_divisor
             } else {
                 64
             };
@@ -201,12 +224,23 @@ impl Player {
                         component -= component / 3;
                     }
                     if input.crouch {
-                        component /= 2;
+                        component /= self.movement.crouch_divisor;
                     }
                 }
-                let sum = component.wrapping_add(self.remainder[axis]);
-                let delta = i16::from(sum / divisor) * 16;
-                self.remainder[axis] = sum % divisor;
+                let delta = if custom_walk {
+                    // Only an explicitly tuned standing walk uses hundredths of intent.
+                    // The default profile follows the original signed-byte calculation.
+                    self.remainder[axis] = 0;
+                    let sum = i32::from(component) * self.movement.walk_speed_percent
+                        + self.custom_walk_remainder[axis];
+                    let divisor = i32::from(divisor) * 100;
+                    self.custom_walk_remainder[axis] = sum % divisor;
+                    (sum / divisor) as i16 * 16
+                } else {
+                    let sum = component.wrapping_add(self.remainder[axis]);
+                    self.remainder[axis] = sum % divisor;
+                    i16::from(sum / divisor) * 16
+                };
                 let before_move = body;
                 let (dx, dy) = if axis == 0 { (delta, 0) } else { (0, delta) };
                 body.advance_with(dx, dy, &clear);
@@ -215,6 +249,7 @@ impl Player {
                 {
                     body = before_move;
                     self.remainder[axis] = 0;
+                    self.custom_walk_remainder[axis] = 0;
                 }
             }
             state.position = body.center;

@@ -101,7 +101,23 @@ impl Lab {
         ))?)
     }
 
+    pub fn gunplay_with_movement(
+        movement: crate::movement_config::MovementConfig,
+    ) -> Result<Self, &'static str> {
+        Self::with_movement(
+            Map::parse(include_str!("../assets/native/gunplay-lab.awmap"))?,
+            movement,
+        )
+    }
+
     fn new(map: Map) -> Result<Self, &'static str> {
+        Self::with_movement(map, crate::movement_config::MovementConfig::default())
+    }
+
+    fn with_movement(
+        map: Map,
+        movement: crate::movement_config::MovementConfig,
+    ) -> Result<Self, &'static str> {
         let mut health = [0; SLOTS];
         let mut enemies = Vec::with_capacity(map.enemies.len());
         for (index, spawn) in map.enemies.iter().enumerate() {
@@ -125,7 +141,7 @@ impl Lab {
             });
         }
         Ok(Self {
-            player: Player::new(map.player, 0, JumpProfile::Ms550, 768)?,
+            player: Player::with_movement(map.player, 0, JumpProfile::Ms550, 768, movement)?,
             map,
             combat: CombatCore::with_inventory(
                 5,

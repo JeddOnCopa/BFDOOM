@@ -1,0 +1,20 @@
+schema_version = 1
+
+[player.movement]
+# Porcentaje de la caminata recta original de 3,75 cuadros/s.
+walk_speed_percent = 100
+
+[player.sprint]
+# Divisor del acumulador histórico por eje. Un divisor menor aumenta la velocidad.
+divisor = 43
+
+[player.crouch]
+# Divide la intención de movimiento por eje al agacharse.
+intent_divisor = 2
+
+[player.slide]
+# Duración en ticks de 1/60 s. Los últimos 7 ticks son la fase lenta.
+duration_ticks = 13
+# Divisores del acumulador por eje para cada fase.
+fast_divisor = 36
+slow_divisor = 54

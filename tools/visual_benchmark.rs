@@ -25,6 +25,9 @@ mod ir;
 mod materials;
 #[path = "../bfvm/src/memory.rs"]
 mod memory;
+#[cfg(test)]
+#[path = "../bfsdl/src/movement_config.rs"]
+mod movement_config;
 #[path = "../bfsdl/src/native.rs"]
 mod native;
 #[cfg(test)]
@@ -32,7 +35,6 @@ mod native;
 mod native_core;
 #[path = "../bfsdl/src/native_map.rs"]
 mod native_map;
-#[cfg(test)]
 #[path = "../bfsdl/src/native_player.rs"]
 mod native_player;
 #[cfg(test)]
