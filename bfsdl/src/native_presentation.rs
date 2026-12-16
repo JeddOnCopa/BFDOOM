@@ -10,7 +10,7 @@ use std::time::Instant;
 struct Effects {
     flash: u8,
     swing: u8,
-    bob: u8,
+    bob: f64,
     hint: u8,
     hint_ticks: u8,
     actors: [(u8, u8); MAX_ACTORS],
@@ -80,9 +80,8 @@ impl Presentation {
         for (_, timer) in &mut effect.actors {
             *timer = timer.saturating_sub(1);
         }
-        if state.player.velocity.x != 0 || state.player.velocity.y != 0 {
-            effect.bob = (effect.bob + 1) % 16;
-        }
+        let velocity = state.player.velocity;
+        effect.bob = (effect.bob + f64::from(velocity.x).hypot(f64::from(velocity.y)) / 4.0) % 16.0;
 
         let mut hit = false;
         let mut damage = None;
@@ -380,7 +379,7 @@ fn world_view<'a>(
         ],
         flash: effects.flash,
         swing: effects.swing,
-        bob: effects.bob,
+        bob: effects.bob as u8,
         switching: state.switching,
         guard_impact: effects.guard_impact,
         actors,

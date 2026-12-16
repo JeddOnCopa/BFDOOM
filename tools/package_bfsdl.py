@@ -162,6 +162,12 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     licenses.mkdir()
     dependency_notices(metadata, tree, licenses)
 
+    if ascension:
+        (stage / "config").mkdir()
+        (stage / "docs").mkdir()
+        for filename in ("movement.toml", "movement.default.toml"):
+            shutil.copyfile(ROOT / "config" / filename, stage / "config" / filename)
+        shutil.copyfile(ROOT / "docs" / "movement-tuning-guide.md", stage / "docs" / "movement-tuning-guide.md")
     files = sorted(path for path in stage.rglob("*") if path.is_file())
     (stage / "SHA256SUMS").write_text(
         "".join(f"{digest(path)}  {path.relative_to(stage).as_posix()}\n" for path in files),

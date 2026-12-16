@@ -71,3 +71,7 @@ El adaptador experimental usa la navegación de sesión histórica. Lab emite el
 ## Precisión de entrada
 
 El perfil Rust comparte el giro fraccionario entre cámara y disparo. El flujo histórico sigue procesando los paquetes enteros. [AW-BUG-007 y validación](genesis-input-precision.md)
+
+## Movement Evolution
+
+El perfil nativo lee los parámetros de movilidad y resistencia al iniciar. Usa `--movement-config FILE` para replays o comparaciones con un perfil fijado. Conserva en la evidencia la línea `movement-v1` de la sesión junto con la ruta y el archivo utilizado. Los diferenciales de posición contra BFVM usan el integrador histórico de prueba. [Diseño y trazabilidad](genesis-movement-evolution.md) · [Guía de ajuste](movement-tuning-guide.md)

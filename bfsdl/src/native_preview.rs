@@ -88,6 +88,8 @@ impl InputState {
 }
 
 pub(super) fn run(mut args: Args) -> Result<()> {
+    let movement = bfsdl::movement::Movement::load(args.movement_config.as_deref())?;
+    eprintln!("{movement}");
     let path = preferences_path();
     let mut nav = Navigation::default();
     if let Some(preferences) = path
@@ -103,7 +105,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     loop {
         let before = nav.preferences;
         nav.dispatch(Action::Loaded);
-        let effect = run_session(&args, &mut nav)?;
+        let effect = run_session(&args, &mut nav, movement)?;
         if before != nav.preferences {
             save_preferences(path.as_deref(), nav.preferences);
             args.size = Some(nav.preferences.size());
@@ -119,10 +121,14 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     }
 }
 
-fn run_session(args: &Args, nav: &mut Navigation) -> Result<Effect> {
+fn run_session(
+    args: &Args,
+    nav: &mut Navigation,
+    movement: bfsdl::movement::Movement,
+) -> Result<Effect> {
     let validation = validation_script(args);
     let mut active_end = None;
-    let mut lab = Lab::gunplay()?;
+    let mut lab = Lab::gunplay_with_movement(movement)?;
     let mut presentation = Presentation::default();
     let sdl = sdl3::init()?;
     let video = sdl.video()?;

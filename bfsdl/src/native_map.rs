@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(map.tile(10, 7), Tile::Door);
         let run = || {
             let mut player = Player::new(map.player, 128, JumpProfile::Ms550, 768).unwrap();
-            for _ in 0..60 {
+            for _ in 0..180 {
                 player.step(
                     PlayerInput {
                         forward: true,

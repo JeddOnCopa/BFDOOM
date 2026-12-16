@@ -1,0 +1,18 @@
+schema_version = 1
+
+[player.movement]
+walk_speed = 0.50
+sprint_speed = 1.00
+crouch_speed = 0.25
+slide_initial_speed = 1.75
+slide_target_distance = 2.00
+slide_minimum_sprint_seconds = 1.00
+
+[player.slide]
+speed_curve = [1.0, 0.885714, 0.742857, 0.60]
+
+[player.stamina]
+maximum_sprint_seconds = 6.00
+slide_recovery_seconds = 3.00
+natural_recovery_seconds = 8.00
+recovery_delay_seconds = 1.00

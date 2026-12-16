@@ -25,6 +25,9 @@ mod ir;
 mod materials;
 #[path = "../bfvm/src/memory.rs"]
 mod memory;
+#[cfg(test)]
+#[path = "../bfsdl/src/movement.rs"]
+mod movement;
 #[path = "../bfsdl/src/native.rs"]
 mod native;
 #[cfg(test)]
@@ -32,7 +35,6 @@ mod native;
 mod native_core;
 #[path = "../bfsdl/src/native_map.rs"]
 mod native_map;
-#[cfg(test)]
 #[path = "../bfsdl/src/native_player.rs"]
 mod native_player;
 #[cfg(test)]
@@ -754,7 +756,7 @@ mod integration {
             let mut host = spatial_protocol::SpatialActors::default();
             host.enable_gunplay_preview(true);
             host.enable_combat_intelligence(true);
-            let mut lab = Lab::gunplay().unwrap();
+            let mut lab = Lab::historical_gunplay().unwrap();
             let mut landed = false;
             for tick in 1..=220 {
                 let state = lab.player();
@@ -845,7 +847,7 @@ mod integration {
         pipe.output.clear();
         let mut actors = spatial_protocol::SpatialActors::default();
         actors.enable_combat_intelligence(true);
-        let mut lab = Lab::gunplay().unwrap();
+        let mut lab = Lab::historical_gunplay().unwrap();
         let mut opened = false;
         for tick in 1..=112 {
             let select = (tick == 55).then_some(native_core::Weapon::Shotgun);
@@ -1053,6 +1055,7 @@ mod integration {
             768,
         )
         .unwrap();
+        player.use_historical_movement();
         let mut combat = CombatCore::new(5, Weapon::Pistol, 6, 12, []).unwrap();
         let mut host = spatial_protocol::SpatialActors::default();
         let (mut collisions, mut slews, mut wall_slides) = (0, 0, 0);

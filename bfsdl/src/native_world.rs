@@ -101,7 +101,28 @@ impl Lab {
         ))?)
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub fn historical_gunplay() -> Result<Self, &'static str> {
+        let mut lab = Self::gunplay()?;
+        lab.player.use_historical_movement();
+        Ok(lab)
+    }
+
+    pub fn gunplay_with_movement(
+        movement: crate::movement::Movement,
+    ) -> Result<Self, &'static str> {
+        Self::with_movement(
+            Map::parse(include_str!("../assets/native/gunplay-lab.awmap"))?,
+            movement,
+        )
+    }
+
     fn new(map: Map) -> Result<Self, &'static str> {
+        Self::with_movement(map, crate::movement::Movement::default())
+    }
+
+    fn with_movement(map: Map, movement: crate::movement::Movement) -> Result<Self, &'static str> {
         let mut health = [0; SLOTS];
         let mut enemies = Vec::with_capacity(map.enemies.len());
         for (index, spawn) in map.enemies.iter().enumerate() {
@@ -125,7 +146,7 @@ impl Lab {
             });
         }
         Ok(Self {
-            player: Player::new(map.player, 0, JumpProfile::Ms550, 768)?,
+            player: Player::with_movement(map.player, 0, JumpProfile::Ms550, 768, movement)?,
             map,
             combat: CombatCore::with_inventory(
                 5,
@@ -684,11 +705,11 @@ mod tests {
         let run = |fps| {
             let mut lab = Lab::gunplay().unwrap();
             let mut log = Vec::new();
-            for tick in 0..220 {
+            for tick in 0..860 {
                 let combat = Input {
                     fire: (2..64).contains(&tick),
                     reload: tick == 100,
-                    select: (tick == 135).then_some(Weapon::Shotgun),
+                    select: (tick == 430).then_some(Weapon::Shotgun),
                     ..Input::default()
                 };
                 let state = lab.player();
@@ -705,15 +726,15 @@ mod tests {
                 let player = PlayerInput {
                     yaw_delta: yaw.wrapping_sub(state.yaw) as i8,
                     crouch: tick < 64,
-                    forward: (64..205).contains(&tick),
-                    sprint: (64..105).contains(&tick),
+                    forward: (64..825).contains(&tick),
+                    sprint: (64..124).contains(&tick),
                     ..PlayerInput::default()
                 };
                 lab.step(
                     TickInput {
                         player,
                         combat,
-                        interact: tick >= 160,
+                        interact: tick >= 600,
                     },
                     |event| log.push(event),
                 );

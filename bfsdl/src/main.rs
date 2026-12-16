@@ -37,6 +37,7 @@ struct Args {
     source: Option<PathBuf>,
     native_core_preview: bool,
     bindings: Option<PathBuf>,
+    movement_config: Option<PathBuf>,
     extended_knife: bool,
     hostility_preview: bool,
     gunplay_preview: bool,
@@ -67,8 +68,15 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
+            }
+            Some("--movement-config") => {
+                args.movement_config = Some(
+                    raw.next()
+                        .ok_or("--movement-config requires a file")?
+                        .into(),
+                );
             }
             Some("--bindings") => {
                 args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
@@ -161,6 +169,9 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.movement_config.is_some() && !args.native_core_preview {
+        return Err("--movement-config requires --native-core-preview".into());
     }
     if args.native_core_preview && (args.source.is_some() || args.extended_knife) {
         return Err(
