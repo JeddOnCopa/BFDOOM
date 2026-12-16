@@ -438,15 +438,19 @@ mod tests {
                     yrel: 0.0,
                 })
                 .unwrap();
-            let delivered = events
+            let delivered: Vec<_> = events
                 .poll_iter()
-                .find_map(|event| match event {
-                    Event::MouseMotion { xrel, .. } => Some(xrel),
+                .filter_map(|event| match event {
+                    Event::MouseMotion {
+                        xrel,
+                        window_id: source,
+                        ..
+                    } if source == window_id => Some(xrel),
                     _ => None,
                 })
-                .unwrap();
-            assert_eq!(delivered, dx);
-            controls.relative(delivered, &mut packets);
+                .collect();
+            assert_eq!(delivered, [dx]);
+            controls.relative(delivered[0], &mut packets);
             state.drain(&mut packets, 8).unwrap();
             println!(
                 "relative sample={index} input={dx} yaw={} fraction={}",
