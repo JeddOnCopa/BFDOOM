@@ -1,8 +1,8 @@
-name: Native Ascension First Native Contact Windows
+name: Movement Evolution Windows Validation
 
 on:
   push:
-    branches: [validation/arithmetic-warfare-native-ascension-precision]
+    branches: [validation/arithmetic-warfare-movement-evolution]
 
 permissions:
   contents: read
@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           target=x86_64-pc-windows-msvc
-          name="ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64"
+          name="ArithmeticWarfare-Genesis-Movement-Evolution-Preview-Windows-x64"
           python tools/package_bfsdl.py --native-ascension --artifact build --binary build/ArithmeticWarfare.exe --target "$target" --metadata metadata.json --dependencies dependencies.txt --linkage native-linkage.txt
           (cd dist && sha256sum -c "$name.zip.sha256")
           python -m zipfile -e "dist/$name.zip" unpacked
@@ -82,12 +82,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: native-ascension-windows-evidence
+          name: movement-evolution-windows-evidence
           path: native-ascension-evidence
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64
+          name: ArithmeticWarfare-Genesis-Movement-Evolution-Preview-Windows-x64
           if-no-files-found: error
           path: |
             dist/*.zip

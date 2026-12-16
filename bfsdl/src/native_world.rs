@@ -702,8 +702,8 @@ mod tests {
 
     #[test]
     fn native_lab_interactions_and_shots_are_repeatable() {
-        let run = |fps| {
-            let mut lab = Lab::gunplay().unwrap();
+        let run = |fps, movement| {
+            let mut lab = Lab::gunplay_with_movement(movement).unwrap();
             let mut log = Vec::new();
             for tick in 0..860 {
                 let combat = Input {
@@ -769,9 +769,15 @@ mod tests {
                 log,
             )
         };
-        let baseline = run(30);
-        assert_eq!(baseline, run(60));
-        assert_eq!(baseline, run(120));
+        use crate::movement::Movement;
+        let alternate = include_str!("../../config/movement.default.toml")
+            .replace("walk_speed = 0.50", "walk_speed = 0.51");
+        for movement in [Movement::default(), Movement::parse(&alternate).unwrap()] {
+            let baseline = run(30, movement);
+            assert_eq!(baseline, run(60, movement));
+            assert_eq!(baseline, run(120, movement));
+            println!("860-tick movement replay at 30/60/120 FPS: {movement}");
+        }
     }
 
     #[test]

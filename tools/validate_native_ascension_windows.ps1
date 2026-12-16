@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$name = 'ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64'
+$name = 'ArithmeticWarfare-Genesis-Movement-Evolution-Preview-Windows-x64'
 $root = (Resolve-Path "unpacked/$name").Path
 $evidence = (New-Item -ItemType Directory -Force native-ascension-evidence).FullName
 $exe = Join-Path $root 'ArithmeticWarfare.exe'
@@ -21,6 +21,49 @@ try {
     'Launcher remained active after two seconds with no arguments.' | Add-Content "$evidence/launcher.txt"
 } finally {
     if (!$launcher.HasExited) { Stop-Process -Id $launcher.Id }
+}
+
+# Run from a different directory so discovery must use the executable location.
+$editable = Join-Path $root 'config/movement.toml'
+$reference = Join-Path $root 'config/movement.default.toml'
+$original = [IO.File]::ReadAllBytes($editable)
+$exeHash = (Get-FileHash $exe).Hash
+$custom = [IO.File]::ReadAllText($reference).Replace('walk_speed = 0.50', 'walk_speed = 0.60')
+$alternate = Join-Path $evidence 'alternate.toml'
+[IO.File]::WriteAllText($alternate, $custom)
+$env:AW_MOVEMENT_VALIDATION = '1'
+function Test-MovementProfile($label, $expected, [string[]]$extra = @()) {
+    $log = Join-Path $evidence "movement-$label.txt"
+    $args = @('--native-core-preview','--no-mouse','--seconds','1') + $extra
+    $profileHash = (Get-FileHash $editable).Hash
+    $process = Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $env:RUNNER_TEMP -WindowStyle Hidden -RedirectStandardError $log -PassThru -Wait
+    if ($process.ExitCode -ne 0 -or (Get-Content $log -Raw) -notmatch "probe_walk_subunits=$expected(?:\r?\n|$)") {
+        throw "Movement profile $label failed. See $log"
+    }
+    if ((Get-FileHash $exe).Hash -ne $exeHash -or (Get-FileHash $editable).Hash -ne $profileHash) {
+        throw "Unexpected executable or profile modification during $label"
+    }
+    "executable_sha256=$exeHash editable_sha256=$profileHash" | Add-Content $log
+}
+try {
+    Test-MovementProfile A 1280
+    [IO.File]::WriteAllText($editable, $custom)
+    Test-MovementProfile B 1536
+    [IO.File]::WriteAllBytes($editable, $original)
+    Test-MovementProfile A-restored 1280
+    Test-MovementProfile alternate 1536 @('--movement-config', ('"' + $alternate + '"'))
+    Test-MovementProfile reference 1280 @('--movement-config', ('"' + $reference + '"'))
+    [IO.File]::WriteAllText($editable, $custom.Replace('walk_speed = 0.60', 'walk_speed = -0.60'))
+    $invalidHash = (Get-FileHash $editable).Hash
+    $bad = Join-Path $evidence 'movement-invalid.txt'
+    $result = Start-Process -FilePath $exe -ArgumentList '--native-core-preview','--no-mouse','--seconds','1' -WorkingDirectory $env:RUNNER_TEMP -WindowStyle Hidden -RedirectStandardError $bad -PassThru -Wait
+    if ($result.ExitCode -eq 0 -or (Get-Content $bad -Raw) -notmatch 'movement.toml.*walk_speed' -or (Get-FileHash $editable).Hash -ne $invalidHash) {
+        throw 'Invalid movement profile was accepted, overwritten, or lacked a diagnostic'
+    }
+    Test-MovementProfile invalid-with-reference 1280 @('--movement-config', ('"' + $reference + '"'))
+} finally {
+    [IO.File]::WriteAllBytes($editable, $original)
+    Remove-Item Env:AW_MOVEMENT_VALIDATION
 }
 
 $isolated = (New-Item -ItemType Directory "$env:RUNNER_TEMP/aw-native-only").FullName

@@ -90,6 +90,32 @@ impl InputState {
 pub(super) fn run(mut args: Args) -> Result<()> {
     let movement = bfsdl::movement::Movement::load(args.movement_config.as_deref())?;
     eprintln!("{movement}");
+    if args.mouse_off
+        && args.seconds.is_some()
+        && std::env::var("SDL_VIDEODRIVER").as_deref() == Ok("dummy")
+        && std::env::var("AW_MOVEMENT_VALIDATION").as_deref() == Ok("1")
+    {
+        use bfsdl::{
+            native_player::{JumpProfile, Player},
+            spatial::Point,
+        };
+        let start = Point { x: 128, y: 128 };
+        let mut player = Player::with_movement(start, 0, JumpProfile::Ms550, 768, movement)?;
+        for _ in 0..600 {
+            player.step(
+                PlayerInput {
+                    forward: true,
+                    ..PlayerInput::default()
+                },
+                Weapon::Pistol,
+                |_| true,
+            );
+        }
+        eprintln!(
+            "probe_walk_subunits={}",
+            player.snapshot().position.x - start.x
+        );
+    }
     let path = preferences_path();
     let mut nav = Navigation::default();
     if let Some(preferences) = path
