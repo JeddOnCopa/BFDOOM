@@ -1,4 +1,4 @@
-?$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $name = 'ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64'
 $root = (Resolve-Path "unpacked/$name").Path
 $evidence = (New-Item -ItemType Directory -Force native-ascension-evidence).FullName
