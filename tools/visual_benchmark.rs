@@ -61,6 +61,8 @@ mod spatial_protocol;
 mod anatomy;
 #[path = "../bfsdl/src/anatomy_rig.rs"]
 mod anatomy_rig;
+#[path = "../bfsdl/src/runtime_anatomy.rs"]
+mod runtime_anatomy;
 #[path = "../bfsdl/src/viewmodel.rs"]
 mod viewmodel;
 #[path = "../bfvm/src/vm.rs"]

@@ -37,6 +37,7 @@ struct Args {
     source: Option<PathBuf>,
     native_core_preview: bool,
     industrial_preview: bool,
+    anatomical_preview: bool,
     bindings: Option<PathBuf>,
     movement_config: Option<PathBuf>,
     extended_knife: bool,
@@ -69,7 +70,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--movement-config") => {
@@ -82,6 +83,7 @@ fn options() -> Result<Option<Args>> {
             Some("--bindings") => {
                 args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
             }
+            Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--industrial-preview") => args.industrial_preview = true,
             Some("--layered-viewmodel") => args.layered_viewmodel = true,
             Some("--hostility-preview") => args.hostility_preview = true,
@@ -122,6 +124,7 @@ fn options() -> Result<Option<Args>> {
                     Some("320x200") => (320, 200),
                     Some("640x360") => (640, 360),
                     Some("960x540") => (960, 540),
+                    Some("1280x720") => (1280, 720),
                     _ => return Err("unsupported resolution".into()),
                 });
             }
@@ -171,6 +174,14 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.size == Some((1280, 720)) && !args.anatomical_preview {
+        return Err("1280x720 requires --anatomical-preview".into());
+    }
+    if args.anatomical_preview && (!args.native_core_preview || args.layered_viewmodel) {
+        return Err(
+            "--anatomical-preview requires --native-core-preview and the 3D viewmodel".into(),
+        );
     }
     if args.industrial_preview && !args.native_core_preview {
         return Err("--industrial-preview requires --native-core-preview".into());

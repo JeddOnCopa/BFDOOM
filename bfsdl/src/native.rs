@@ -36,8 +36,8 @@ pub struct Lens {
 
 impl Lens {
     pub fn new(size: (usize, usize), rays: usize, fov: f64) -> Result<Self, &'static str> {
-        if !(160..=960).contains(&size.0)
-            || !(100..=540).contains(&size.1)
+        if !(160..=1280).contains(&size.0)
+            || !(100..=720).contains(&size.1)
             || !(1..=size.0).contains(&rays)
             || !(60.0..=110.0).contains(&fov)
         {
@@ -209,6 +209,7 @@ pub struct Renderer {
     graphics_profile: crate::graphics_profile::GraphicsProfile,
     viewmodel_time: Duration,
     weapon_depth: Vec<f32>,
+    hand_preview: Option<crate::runtime_anatomy::HandBuffers>,
     actor_raster_time: Duration,
     scene_times: [Duration; 3],
     reticle_motion: ReticleMotion,
@@ -582,6 +583,19 @@ fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
 }
 
 impl Renderer {
+    pub fn enable_anatomical_preview(&mut self, enabled: bool) {
+        self.hand_preview = enabled.then(|| {
+            crate::runtime_anatomy::asset();
+            crate::runtime_anatomy::HandBuffers::default()
+        });
+    }
+
+    pub fn anatomy_times(&self) -> [Duration; 2] {
+        self.hand_preview
+            .as_ref()
+            .map_or([Duration::ZERO; 2], |hand| hand.times)
+    }
+
     pub fn set_graphics_profile(&mut self, profile: crate::graphics_profile::GraphicsProfile) {
         self.graphics_profile = profile;
     }
@@ -951,6 +965,7 @@ impl Renderer {
                 view,
                 rgb,
                 &mut self.weapon_depth,
+                self.hand_preview.as_mut(),
                 pose,
                 options.effects,
             );
@@ -1245,6 +1260,7 @@ fn kinetic_viewmodel(
     view: usize,
     rgb: &mut [u8],
     weapon_depth: &mut Vec<f32>,
+    hands: Option<&mut crate::runtime_anatomy::HandBuffers>,
     WeaponPose {
         sprint,
         sliding,
@@ -1289,11 +1305,12 @@ fn kinetic_viewmodel(
     {
         let vertical = f64::from(world.vertical_velocity) / 24.0;
         let stance = (192.0 - f64::from(world.spatial_eye() - world.vertical_position)) / 192.0;
-        crate::viewmodel::volume::draw(
+        crate::viewmodel::volume::draw_preview(
             rgb,
             width,
             view,
             weapon_depth,
+            hands,
             crate::viewmodel::volume::Pose {
                 weapon,
                 swing: (f32::from(world.swing) / 8.0).clamp(0.0, 1.0),

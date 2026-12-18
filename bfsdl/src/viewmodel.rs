@@ -942,6 +942,18 @@ pub mod volume {
 
     impl<F: FnMut(usize, usize, [u8; 3])> Raster<'_, F> {
         fn triangle(&mut self, [a, b, c]: [Point; 3], color: [u8; 3], grain: Grain) {
+            let shades =
+                [0, 3, 6, 10].map(|offset| color.map(|channel| channel.saturating_sub(offset)));
+            self.triangle_shaded([a, b, c], |w, _| {
+                shades[grain.sample((w[1] * 12.0) as u8, (w[2] * 12.0) as u8)]
+            });
+        }
+
+        fn triangle_shaded(
+            &mut self,
+            [a, b, c]: [Point; 3],
+            shade: impl Fn([f32; 3], f32) -> [u8; 3],
+        ) {
             let area = edge(a, b, c[0], c[1]);
             if area.abs() < 0.001 {
                 return;
@@ -960,8 +972,6 @@ pub mod volume {
                 low as usize..high as usize
             };
             let xs = extent(0, self.size.0);
-            let shades =
-                [0, 3, 6, 10].map(|offset| color.map(|channel| channel.saturating_sub(offset)));
             for y in extent(1, self.size.1) {
                 for x in xs.clone() {
                     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -977,8 +987,7 @@ pub mod volume {
                     let index = y * self.size.0 + x;
                     if inverse > self.depth[index] {
                         self.depth[index] = inverse;
-                        let texel = grain.sample((w[1] * 12.0) as u8, (w[2] * 12.0) as u8);
-                        (self.pixel)(x, y, shades[texel]);
+                        (self.pixel)(x, y, shade(w, inverse));
                     }
                 }
             }
@@ -1083,11 +1092,77 @@ pub mod volume {
         rgb[index..index + 3].copy_from_slice(&color);
     }
 
+    fn draw_baked_hand(
+        raster: &mut Raster<'_, impl FnMut(usize, usize, [u8; 3])>,
+        hands: &mut crate::runtime_anatomy::HandBuffers,
+        root: Transform,
+        anchor: Point,
+        left: bool,
+        curl: f32,
+        flash: f32,
+    ) {
+        use crate::runtime_anatomy::{asset, texel};
+        let data = asset();
+        let start = std::time::Instant::now();
+        hands.skin(curl);
+        let side = if left { -1.0 } else { 1.0 };
+        hands.projected.clear();
+        // Asset axes are across the palm, toward the fingers, and dorsal.
+        // Position the wrist down and rearward while the fingers wrap inward.
+        hands.projected.extend(hands.posed.iter().map(|v| {
+            let [x, y, z] = v.position;
+            let point = root.apply([
+                anchor[0] + side * (x * 0.27 + z * 0.27 - y * 0.14),
+                anchor[1] + (-z * 0.30 - y * 0.34),
+                anchor[2] + y * 0.42 + x * 0.08,
+            ]);
+            if point[2] >= NEAR {
+                raster.projection.project(point)
+            } else {
+                [0.; 3]
+            }
+        }));
+        hands.times[0] += start.elapsed();
+        let start = std::time::Instant::now();
+        for &face in &data.faces {
+            let indices = face.map(usize::from);
+            let projected = indices.map(|i| hands.projected[i]);
+            if projected.iter().any(|p| p[2] == 0.) {
+                continue;
+            }
+            let uv = indices.map(|i| data.vertices[i].uv);
+            let normals = indices.map(|i| hands.posed[i].normal);
+            let light = normals
+                .map(|n| (0.77 + 0.17 * n[2] + 0.08 * n[1] - 0.08 * n[0] * side).clamp(0.50, 1.0));
+            let reciprocal = projected.map(|p| p[2]);
+            raster.triangle_shaded(projected, |weights, depth| {
+                let w = std::array::from_fn::<_, 3, _>(|i| weights[i] * reciprocal[i] / depth);
+                let u = w[0] * uv[0][0] + w[1] * uv[1][0] + w[2] * uv[2][0];
+                let v = w[0] * uv[0][1] + w[1] * uv[1][1] + w[2] * uv[2][1];
+                let light = w[0] * light[0] + w[1] * light[1] + w[2] * light[2];
+                texel(u, v).map(|x| (f32::from(x) * light + flash * 0.35).min(255.) as u8)
+            });
+        }
+        hands.times[1] += start.elapsed();
+    }
+
+    #[cfg(test)]
     pub fn draw(
         rgb: &mut [u8],
         width: usize,
         view_height: usize,
         depth: &mut Vec<f32>,
+        pose: Pose,
+    ) {
+        draw_preview(rgb, width, view_height, depth, None, pose);
+    }
+
+    pub(crate) fn draw_preview(
+        rgb: &mut [u8],
+        width: usize,
+        view_height: usize,
+        depth: &mut Vec<f32>,
+        hands: Option<&mut crate::runtime_anatomy::HandBuffers>,
         pose: Pose,
     ) {
         let step = (width / 160).max(1);
@@ -1112,45 +1187,80 @@ pub mod volume {
         let model = pose.weapon.profile();
         let reload = reload_pose(pose.weapon, pose.reload);
         let light = pose.recoil * 48.0;
-        for (index, mut hand) in HANDS.into_iter().enumerate() {
-            if index >= 2 && (pose.sprint > 0.65 || pose.sliding || model.muzzle.is_none()) {
-                continue;
-            }
-            if index >= 2 {
-                for (center, offset) in hand.center.iter_mut().zip(model.support) {
-                    *center += offset;
+        if let Some(hands) = hands {
+            hands.times.fill(std::time::Duration::ZERO);
+            draw_baked_hand(
+                &mut raster,
+                hands,
+                transform,
+                HANDS[0].center,
+                false,
+                0.73,
+                light,
+            );
+            if pose.sprint <= 0.65 && !pose.sliding && model.muzzle.is_some() {
+                let mut anchor = HANDS[2].center;
+                for (pos, offset) in anchor.iter_mut().zip(model.support) {
+                    *pos += offset;
                 }
                 if let Some(prop) = reload.prop {
-                    let grip = if index == 2 {
-                        [-0.04, 0.07, -0.06]
-                    } else {
-                        [-0.13, 0.20, -0.31]
-                    };
-                    for ((center, position), offset) in
-                        hand.center.iter_mut().zip(prop.center).zip(grip)
+                    for ((pos, target), offset) in
+                        anchor.iter_mut().zip(prop.center).zip([-0.04, 0.07, -0.06])
                     {
-                        *center += (position + offset - *center) * reload.reach;
+                        *pos += (target + offset - *pos) * reload.reach;
                     }
                 }
+                draw_baked_hand(
+                    &mut raster,
+                    hands,
+                    transform,
+                    anchor,
+                    true,
+                    0.59 - 0.24 * reload.reach,
+                    light,
+                );
             }
-            raster.mesh(hand, transform, light * 0.55);
-            if index % 2 == 0 {
-                let [x, y, z] = hand.center;
-                let cuff = tapered(
-                    [x, y + 0.075, z - 0.11],
-                    [0.082, 0.075, 0.094],
-                    [31, 56, 57],
-                    0.83,
-                );
-                raster.mesh(surface(cuff, Grain::Fabric), transform, light * 0.45);
-                let sign = if index == 0 { -1.0 } else { 1.0 };
-                let fingers = tapered(
-                    [x + sign * 0.052, y - 0.023, z + 0.088],
-                    [0.042, 0.051, 0.087],
-                    [70, 77, 78],
-                    0.69,
-                );
-                raster.mesh(surface(fingers, Grain::Fabric), transform, light * 0.52);
+        } else {
+            for (index, mut hand) in HANDS.into_iter().enumerate() {
+                if index >= 2 && (pose.sprint > 0.65 || pose.sliding || model.muzzle.is_none()) {
+                    continue;
+                }
+                if index >= 2 {
+                    for (center, offset) in hand.center.iter_mut().zip(model.support) {
+                        *center += offset;
+                    }
+                    if let Some(prop) = reload.prop {
+                        let grip = if index == 2 {
+                            [-0.04, 0.07, -0.06]
+                        } else {
+                            [-0.13, 0.20, -0.31]
+                        };
+                        for ((center, position), offset) in
+                            hand.center.iter_mut().zip(prop.center).zip(grip)
+                        {
+                            *center += (position + offset - *center) * reload.reach;
+                        }
+                    }
+                }
+                raster.mesh(hand, transform, light * 0.55);
+                if index % 2 == 0 {
+                    let [x, y, z] = hand.center;
+                    let cuff = tapered(
+                        [x, y + 0.075, z - 0.11],
+                        [0.082, 0.075, 0.094],
+                        [31, 56, 57],
+                        0.83,
+                    );
+                    raster.mesh(surface(cuff, Grain::Fabric), transform, light * 0.45);
+                    let sign = if index == 0 { -1.0 } else { 1.0 };
+                    let fingers = tapered(
+                        [x + sign * 0.052, y - 0.023, z + 0.088],
+                        [0.042, 0.051, 0.087],
+                        [70, 77, 78],
+                        0.69,
+                    );
+                    raster.mesh(surface(fingers, Grain::Fabric), transform, light * 0.52);
+                }
             }
         }
         for (index, mut gun) in model.mesh.iter().copied().enumerate() {

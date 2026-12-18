@@ -50,6 +50,14 @@ impl Default for Presentation {
 }
 
 impl Presentation {
+    pub fn enable_anatomical_preview(&mut self, enabled: bool) {
+        self.renderer.enable_anatomical_preview(enabled);
+    }
+
+    pub fn anatomy_times(&self) -> [std::time::Duration; 2] {
+        self.renderer.anatomy_times()
+    }
+
     pub fn set_graphics_profile(&mut self, profile: crate::graphics_profile::GraphicsProfile) {
         self.renderer.set_graphics_profile(profile);
     }

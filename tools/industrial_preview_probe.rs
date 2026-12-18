@@ -26,6 +26,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .ok_or("expected evidence directory")?;
     let output = Path::new(&output);
+    let anatomy = std::env::args().nth(2).as_deref() == Some("--anatomy");
+    let names = if anatomy {
+        ["stable-hands", "baked-hands"]
+    } else {
+        ["reference", "industrial"]
+    };
     for (i, surface) in Surface::ALL.into_iter().enumerate() {
         let mut pixels = Vec::with_capacity(128 * 128 * 3);
         for y in 0..128 {
@@ -39,10 +45,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &pixels,
         )?;
     }
-    for size in [(640, 360), (960, 540)] {
+    let sizes = if anatomy {
+        [(960, 540), (1280, 720)]
+    } else {
+        [(640, 360), (960, 540)]
+    };
+    for size in sizes {
         let mut labs = [Lab::gunplay()?, Lab::gunplay()?];
         let mut renderers = [Presentation::default(), Presentation::default()];
         renderers[1].set_graphics_profile(GraphicsProfile::Industrial);
+        if anatomy {
+            renderers[0].set_graphics_profile(GraphicsProfile::Industrial);
+            let load = Instant::now();
+            renderers[1].enable_anatomical_preview(true);
+            if size.0 == 960 {
+                println!(
+                    "first asset decode: {:.3} ms",
+                    load.elapsed().as_secs_f64() * 1000.
+                );
+            }
+        }
+        let mut hand_times: [Vec<u128>; 2] = std::array::from_fn(|_| Vec::new());
         let mut buffers = [Vec::new(), Vec::new()];
         let mut samples = [Vec::new(), Vec::new()];
         let started = Instant::now();
@@ -54,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 player: PlayerInput {
                     forward: (12..50).contains(&tick),
                     right: (64..95).contains(&tick),
+                    ads: anatomy && (53..75).contains(&tick),
                     yaw_delta: if (32..52).contains(&tick) { 1 } else { 0 },
                     ..PlayerInput::default()
                 },
@@ -95,22 +119,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 if tick >= 10 {
                     samples[i].push(start.elapsed().as_nanos());
+                    if anatomy && i == 1 {
+                        for (samples, time) in
+                            hand_times.iter_mut().zip(renderers[i].anatomy_times())
+                        {
+                            samples.push(time.as_nanos());
+                        }
+                    }
                 }
             }
             // At the first frame both presentations have the same visual history.
-            if tick == 0 {
+            if tick == 0 || (anatomy && matches!(tick, 67 | 103)) {
                 assert_ne!(buffers[0], buffers[1]);
-                for (i, name) in ["reference", "industrial"].iter().enumerate() {
+                for (i, name) in names.iter().enumerate() {
                     ppm(
-                        &output.join(format!("{name}-{}.ppm", size.1)),
+                        &output.join(if anatomy {
+                            format!("{name}-{}-{tick}.ppm", size.1)
+                        } else {
+                            format!("{name}-{}.ppm", size.1)
+                        }),
                         size,
                         &buffers[i],
                     )?;
                 }
             }
         }
+        if anatomy {
+            for (name, samples) in ["skin and projection", "hand raster and shading"]
+                .into_iter()
+                .zip(&mut hand_times)
+            {
+                samples.sort_unstable();
+                let at = |p: usize| samples[(samples.len() * p).div_ceil(100) - 1] as f64 / 1e6;
+                println!(
+                    "{name} {}x{} P50={:.3} P95={:.3} P99={:.3} max={:.3} ms",
+                    size.0,
+                    size.1,
+                    at(50),
+                    at(95),
+                    at(99),
+                    at(100)
+                );
+            }
+        }
         assert!(moved && shots > 0);
-        for (i, name) in ["reference", "industrial"].iter().enumerate() {
+        for (i, name) in names.iter().enumerate() {
             let data = &mut samples[i];
             data.sort_unstable();
             let at = |p: usize| data[(data.len() * p).div_ceil(100) - 1] as f64 / 1e6;

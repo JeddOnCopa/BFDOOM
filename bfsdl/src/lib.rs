@@ -21,6 +21,7 @@ pub mod native_presentation;
 pub mod native_world;
 mod navigation;
 pub mod pacing;
+mod runtime_anatomy;
 pub mod spatial;
 pub mod spatial_protocol;
 mod viewmodel;

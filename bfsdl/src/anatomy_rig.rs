@@ -6,10 +6,10 @@ pub const JOINTS: usize = 18;
 type Point = [f32; 3];
 
 #[derive(Clone, Copy)]
-struct Joint {
-    parent: u8,
-    pivot: Point,
-    axis: Point,
+pub(crate) struct Joint {
+    pub(crate) parent: u8,
+    pub(crate) pivot: Point,
+    pub(crate) axis: Point,
 }
 
 #[derive(Clone, Copy)]
@@ -45,28 +45,28 @@ impl Pose {
 }
 
 #[derive(Clone, Copy)]
-struct Transform {
+pub(crate) struct Transform {
     rows: [[f32; 3]; 3],
     translation: Point,
 }
 
 impl Transform {
-    const IDENTITY: Self = Self {
+    pub(crate) const IDENTITY: Self = Self {
         rows: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
         translation: [0.; 3],
     };
 
-    fn vector(self, p: Point) -> Point {
+    pub(crate) fn vector(self, p: Point) -> Point {
         self.rows
             .map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2])
     }
 
-    fn point(self, p: Point) -> Point {
+    pub(crate) fn point(self, p: Point) -> Point {
         let p = self.vector(p);
         std::array::from_fn(|i| p[i] + self.translation[i])
     }
 
-    fn around(joint: Joint, angle: f32) -> Self {
+    pub(crate) fn around(joint: Joint, angle: f32) -> Self {
         let [x, y, z] = joint.axis;
         let (s, c) = angle.sin_cos();
         let k = 1. - c;
@@ -83,7 +83,7 @@ impl Transform {
         local
     }
 
-    fn compose(self, child: Self) -> Self {
+    pub(crate) fn compose(self, child: Self) -> Self {
         let cols = std::array::from_fn(|i| self.vector(child.rows.map(|row| row[i])));
         Self {
             rows: std::array::from_fn(|i| cols.map(|col| col[i])),

@@ -126,6 +126,7 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
     let mut active_end = None;
     let mut lab = Lab::gunplay_with_movement(movement)?;
     let mut presentation = Presentation::default();
+    presentation.enable_anatomical_preview(args.anatomical_preview);
     if args.industrial_preview {
         presentation.set_graphics_profile(bfsdl::graphics_profile::GraphicsProfile::Industrial);
     }
