@@ -122,6 +122,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exported_bind_pose_and_four_weight_skin_reuse_the_buffer() {
+        let mut hand = HandBuffers::default();
+        let mesh = asset();
+        hand.skin(0.);
+        assert!(hand.posed.iter().zip(&mesh.vertices).all(|(posed, bind)| {
+            posed
+                .position
+                .iter()
+                .zip(bind.vertex.position)
+                .all(|(a, b)| (a - b).abs() < 1e-5)
+        }));
+        let capacity = hand.posed.capacity();
+        for grip in [0.25, 0.6, 1.0] {
+            hand.skin(grip);
+            assert_eq!(hand.posed.capacity(), capacity);
+            assert!(hand
+                .posed
+                .iter()
+                .zip(&mesh.vertices)
+                .any(|(a, b)| a.position != b.vertex.position));
+            assert!(hand.posed.iter().all(|v| {
+                v.position.into_iter().all(f32::is_finite)
+                    && (v.normal.iter().map(|n| n * n).sum::<f32>() - 1.).abs() < 1e-4
+            }));
+        }
+    }
+
+    #[test]
     fn exported_data_validates_with_expected_topology() {
         let a = asset();
         assert_eq!(a.faces.len(), 4184);
