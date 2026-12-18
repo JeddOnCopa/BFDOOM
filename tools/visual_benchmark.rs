@@ -23,6 +23,8 @@ mod io;
 mod ir;
 #[path = "../bfsdl/src/graphics_profile.rs"]
 mod graphics_profile;
+#[path = "../bfsdl/src/industrial.rs"]
+mod industrial;
 #[path = "../bfsdl/src/materials.rs"]
 mod materials;
 #[path = "../bfvm/src/memory.rs"]

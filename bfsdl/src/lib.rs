@@ -9,6 +9,7 @@ pub mod hybrid;
 pub mod interface;
 mod materials;
 pub mod graphics_profile;
+pub mod industrial;
 pub mod movement_config;
 pub mod native;
 pub mod native_core;
