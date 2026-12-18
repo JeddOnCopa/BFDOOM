@@ -68,5 +68,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     times.sort_unstable();
     let p95 = times[(times.len() * 95).div_ceil(100) - 1] as f64 / 1e6;
     println!("512×512 static drawing, P95 {p95:.3} ms");
+    use bfsdl::anatomy_rig::{founder_rig, Pose, JOINTS};
+    let rig = founder_rig();
+    let mut skinned = Vec::with_capacity(mesh.vertices.len());
+    for (i, blend) in [0., 0.25, 0.5, 0.75, 1.].into_iter().enumerate() {
+        rig.skin(Pose::OPEN.blend(Pose::CURLED, blend), &mut skinned);
+        background(&mut rgb);
+        draw_anatomy(&mut rgb, SIZE, &mut depth, &skinned, [0.58, -0.25], false);
+        capture(&output.join(format!("anatomy-curl-{i}.ppm")), &rgb)?;
+    }
+    rig.skin(Pose::RELAXED, &mut skinned);
+    background(&mut rgb);
+    draw_anatomy(&mut rgb, SIZE, &mut depth, &skinned, [-0.7, -0.4], true);
+    capture(&output.join("anatomy-relaxed.ppm"), &rgb)?;
+    let mut skin = Vec::new();
+    let mut raster = Vec::new();
+    for tick in 0..100 {
+        let start = Instant::now();
+        rig.skin(
+            Pose::OPEN.blend(Pose::CURLED, tick as f32 / 100.),
+            &mut skinned,
+        );
+        let end = Instant::now();
+        draw_anatomy(
+            &mut rgb,
+            SIZE,
+            &mut depth,
+            &skinned,
+            [tick as f32 * 0.02, 0.1],
+            false,
+        );
+        if tick >= 10 {
+            skin.push((end - start).as_nanos());
+            raster.push(end.elapsed().as_nanos());
+        }
+    }
+    for (name, samples) in [
+        ("CPU skinning", &mut skin),
+        ("skinned drawing", &mut raster),
+    ] {
+        samples.sort_unstable();
+        let p95 = samples[(samples.len() * 95).div_ceil(100) - 1] as f64 / 1e6;
+        println!("{name} P95 {p95:.3} ms");
+    }
+    println!(
+        "{JOINTS} joints, {} rig bytes, {} output bytes per instance",
+        rig.bytes(),
+        std::mem::size_of_val(skinned.as_slice())
+    );
     Ok(())
 }

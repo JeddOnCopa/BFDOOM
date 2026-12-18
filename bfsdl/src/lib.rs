@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anatomy;
+pub mod anatomy_rig;
 pub mod bindings;
 pub mod bridge;
 pub mod combat_feedback;
