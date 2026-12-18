@@ -175,8 +175,8 @@ fn options() -> Result<Option<Args>> {
             _ => return Err("expected one Brainfuck artifact".into()),
         }
     }
-    if args.size == Some((1280, 720)) && !args.anatomical_preview {
-        return Err("1280x720 requires --anatomical-preview".into());
+    if args.size == Some((1280, 720)) && !args.native_core_preview {
+        return Err("1280x720 requires --native-core-preview".into());
     }
     if args.anatomical_preview && (!args.native_core_preview || args.layered_viewmodel) {
         return Err(

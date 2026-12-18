@@ -176,6 +176,8 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
     let mut pacer = FramePacer::new(started, args.fps.unwrap_or(NativeFps::Sixty));
     let (mut frames, mut dropped) = (0, 0);
     let mut pixels = Vec::new();
+    let mut skin_and_projection = Samples::default();
+    let mut hand_raster = Samples::default();
     let (mut simulation, mut raster, mut total, mut upload, mut present) = (
         Samples::default(),
         Samples::default(),
@@ -372,6 +374,11 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
                 controls.look_fraction(),
             )?;
             raster.push(frame_started.elapsed());
+            if args.anatomical_preview {
+                let [skin, draw] = presentation.anatomy_times();
+                skin_and_projection.push(skin);
+                hand_raster.push(draw);
+            }
             let capture = (frames == 0)
                 .then_some(args.capture_frame.as_deref())
                 .flatten();
@@ -395,6 +402,10 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
     simulation.report("native_simulation");
     raster.report("native_render");
     total.report("frame_total");
+    if args.anatomical_preview {
+        skin_and_projection.report("skin_and_projection");
+        hand_raster.report("hand_raster");
+    }
     upload.report("texture_upload");
     present.report("sdl_present");
     if args.seconds.is_some() && frames == 0 {
@@ -406,6 +417,140 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires SDL3 dummy or graphical video driver"]
+    fn anatomical_arsenal_captures() -> Result<()> {
+        use bfsdl::native_core::{Input, Weapon};
+        let sdl = sdl3::init()?;
+        let size = (960, 540);
+        let window = sdl
+            .video()?
+            .window("Anatomical Ascension", 960, 540)
+            .build()?;
+        let mut display = Display {
+            canvas: create_renderer(window, None)?,
+            mouse: sdl.mouse(),
+            captured: false,
+        };
+        let creator = display.canvas.texture_creator();
+        let mut texture = creator.create_texture_streaming(PixelFormat::RGB24, 960, 540)?;
+        let mut lab = Lab::gunplay()?;
+        let mut presentation = Presentation::default();
+        presentation.enable_anatomical_preview(true);
+        presentation.set_graphics_profile(bfsdl::graphics_profile::GraphicsProfile::Industrial);
+        let started = Instant::now();
+        let mut tick = 0;
+        let step = |lab: &mut Lab, presentation: &mut Presentation, tick: &mut u64, input| {
+            *tick += 1;
+            presentation.step(
+                lab,
+                input,
+                started + Duration::from_nanos(*tick * 16_666_667),
+            );
+        };
+        // Reuse the tested laboratory route to acquire the shotgun and its shells.
+        for frame in 0..135 {
+            let player = lab.player();
+            let yaw = if frame < 64 {
+                let (_, _, target, _) = lab.actors().next().unwrap();
+                (f64::from(target.center.y - player.position.y)
+                    .atan2(f64::from(target.center.x - player.position.x))
+                    * 256.0
+                    / std::f64::consts::TAU)
+                    .round() as i32 as u8
+            } else {
+                0
+            };
+            step(
+                &mut lab,
+                &mut presentation,
+                &mut tick,
+                TickInput {
+                    player: PlayerInput {
+                        yaw_delta: yaw.wrapping_sub(player.yaw) as i8,
+                        forward: frame >= 64,
+                        sprint: (64..105).contains(&frame),
+                        crouch: frame < 64,
+                        ..PlayerInput::default()
+                    },
+                    combat: Input {
+                        fire: (2..64).contains(&frame),
+                        reload: frame == 100,
+                        ..Input::default()
+                    },
+                    interact: false,
+                },
+            );
+        }
+        let evidence = std::env::var_os("AW_PRECISION_TEST_EVIDENCE").map(PathBuf::from);
+        let mut pixels = Vec::new();
+        for (name, weapon) in [
+            ("pistol", Weapon::Pistol),
+            ("rifle", Weapon::Rifle),
+            ("shotgun", Weapon::Shotgun),
+            ("knife", Weapon::Knife),
+        ] {
+            for stance in [false, true] {
+                for frame in 0..35 {
+                    step(
+                        &mut lab,
+                        &mut presentation,
+                        &mut tick,
+                        TickInput {
+                            player: PlayerInput {
+                                ads: stance && weapon != Weapon::Knife,
+                                guard: stance && weapon == Weapon::Knife,
+                                ..PlayerInput::default()
+                            },
+                            combat: Input {
+                                select: (frame == 0 && !stance).then_some(weapon),
+                                ..Input::default()
+                            },
+                            interact: false,
+                        },
+                    );
+                }
+                assert_eq!(lab.combat().weapon().weapon, weapon);
+                assert_eq!(lab.player().ads, stance && weapon != Weapon::Knife);
+                let label = if !stance {
+                    "idle"
+                } else if weapon == Weapon::Knife {
+                    "guard"
+                } else {
+                    "ads"
+                };
+                let capture = evidence
+                    .as_ref()
+                    .map(|dir| dir.join(format!("anatomy-{name}-{label}.bmp")));
+                presentation.draw(
+                    &lab,
+                    size,
+                    960,
+                    90.,
+                    hybrid::Options {
+                        minimap: true,
+                        effects: true,
+                        monochrome: false,
+                    },
+                    &mut pixels,
+                    |ch| BASIC_FONTS.get(ch),
+                    started + Duration::from_nanos(tick * 16_666_667),
+                    false,
+                    false,
+                    (0., 0.),
+                    0.,
+                    false,
+                    (0, 0),
+                )?;
+                assert!(display
+                    .draw_pixels(&mut texture, &pixels, size, capture.as_deref())?
+                    .is_some());
+                println!("anatomical {name} {label}, slot={}", weapon.slot());
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires SDL3 dummy or graphical video driver"]
     fn precision_sdl_input_and_menu_evidence() {

@@ -98,7 +98,7 @@ OVERDRIVE_NAME = "ArithmeticWarfare-Genesis-Overdrive-Preview-Windows-x64"
 FIRST_LOOK_NAME = "ArithmeticWarfare-Genesis-FirstLook-Windows-x64"
 
 
-NATIVE_ASCENSION_NAME = "ArithmeticWarfare-Genesis-Native-Ascension-Precision-Preview-Windows-x64"
+NATIVE_ASCENSION_NAME = "ArithmeticWarfare-Genesis-Anatomical-Ascension-Preview-Windows-x64"
 
 
 def package_release(binary, target, metadata, tree, linkage, output, artifact=ROOT / "realtime.bf", visual=False, native=False, nightfall=False, genesis=False, first_look=False, overdrive=False, arsenal=False, gunplay=False, hostility=False, intelligence=False, ascension=False):
@@ -163,11 +163,22 @@ def package_release(binary, target, metadata, tree, linkage, output, artifact=RO
     dependency_notices(metadata, tree, licenses)
 
     if ascension:
+        launch = {
+            "Play-Anatomical-Ascension.bat": "--industrial-preview --anatomical-preview --resolution 1280x720 --fps 60",
+            "Play-Performance.bat": "--industrial-preview --anatomical-preview --resolution 960x540 --fps 60",
+            "Play-120FPS.bat": "--industrial-preview --anatomical-preview --resolution 1280x720 --fps 120",
+            "Play-Reference.bat": "--resolution 960x540 --fps 60",
+        }
+        for launcher, flags in launch.items():
+            (stage / launcher).write_bytes(
+                f'@echo off\r\n"%~dp0ArithmeticWarfare.exe" --native-core-preview {flags} %*\r\n'.encode("ascii")
+            )
         (stage / "config").mkdir()
         (stage / "docs").mkdir()
         for filename in ("movement.toml", "movement.default.toml"):
             shutil.copyfile(ROOT / "config" / filename, stage / "config" / filename)
-        shutil.copyfile(ROOT / "docs" / "movement-tuning-guide.md", stage / "docs" / "movement-tuning-guide.md")
+        for filename in ("movement-tuning-guide.md", "anatomical-runtime-preview.md"):
+            shutil.copyfile(ROOT / "docs" / filename, stage / "docs" / filename)
     files = sorted(path for path in stage.rglob("*") if path.is_file())
     (stage / "SHA256SUMS").write_text(
         "".join(f"{digest(path)}  {path.relative_to(stage).as_posix()}\n" for path in files),
