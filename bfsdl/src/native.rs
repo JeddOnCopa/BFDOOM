@@ -674,6 +674,9 @@ impl Renderer {
         let view = height - 12;
         rgb.resize(width * height * 3, 0);
         self.depths.resize(lens.rays, f64::INFINITY);
+        let industrial =
+            self.graphics_profile == crate::graphics_profile::GraphicsProfile::Industrial;
+        use crate::industrial::Surface;
         let eye = eye_subunits / 16.0;
         let ((fx, fy), pitch) = precise_look(world.yaw, world.pitch, fraction);
         let horizon = view as f64 / 2.0 + (pitch - 8.0) * lens.focal / 8.0;
@@ -692,6 +695,44 @@ impl Renderer {
             .enumerate()
         {
             let offset = y as f64 + 0.5 - horizon;
+            if industrial {
+                let vertical = if offset < 0.0 {
+                    (WALL_HEIGHT - eye).max(0.1)
+                } else {
+                    eye
+                };
+                let dist = vertical * lens.focal / offset.abs().max(0.1);
+                let surface = if offset < 0.0 {
+                    Surface::Grate
+                } else {
+                    Surface::Floor
+                };
+                let step = dist / lens.focal;
+                let depth = dist.min(40.0);
+                let color = [30, 37, 43];
+                if dist >= 40.0 {
+                    for pixel in row.chunks_exact_mut(3) {
+                        pixel.copy_from_slice(&color);
+                    }
+                } else {
+                    let fixed = |coordinate: f64| (coordinate * 65536.0).round() as i32;
+                    let mut u =
+                        fixed(origin.0 + fx * dist + fy * (width as f64 / 2.0 - 0.5) * step);
+                    let mut v =
+                        fixed(origin.1 + fy * dist - fx * (width as f64 / 2.0 - 0.5) * step);
+                    let du = fixed(-fy * step);
+                    let dv = fixed(fx * step);
+                    let sampler = surface.plane_sampler(step * 128.0);
+                    let light = ((256.0 / (1.0 + depth * 0.10)).max(72.0)) as u16;
+                    for pixel in row.chunks_exact_mut(3) {
+                        let texel = sampler.sample(u, v);
+                        pixel.copy_from_slice(&texel.map(|c| ((u16::from(c) * light) >> 8) as u8));
+                        u += du;
+                        v += dv;
+                    }
+                }
+                continue;
+            }
             let color = if offset <= 0.0 {
                 [18, 29, 39]
             } else {
@@ -742,7 +783,31 @@ impl Renderer {
             for y in span(top, bottom, view) {
                 let v =
                     (((y as f64 + 0.5 - top) / (bottom - top)).clamp(0.0, 0.999) * 16.0) as usize;
-                if previous_v != v {
+                if industrial && hit.material != b'X' {
+                    let vf = ((y as f64 + 0.5 - top) / (bottom - top)).clamp(0.0, 0.999);
+                    let phase = ray / 2;
+                    let surface = match hit.material {
+                        b'D' if (2..14).contains(&u) && (2..15).contains(&v) => Surface::Panel,
+                        b'D' => Surface::Steel,
+                        _ if vf < 0.08 => Surface::BrushedMetal,
+                        _ if vf > 0.88 => Surface::Polymer,
+                        _ if hit.x_face => Surface::WornConcrete,
+                        _ => Surface::Concrete,
+                    };
+                    let texel = surface.sample(hit.u, vf, 128.0 / (bottom - top).max(1.0));
+                    color = shade(texel, depth);
+                    // A thin accent changes only presentation and shares wall depth.
+                    if options.effects
+                        && hit.material == b'#'
+                        && hit.x_face
+                        && (0.11..0.13).contains(&vf)
+                    {
+                        color = shade(
+                            Surface::Emissive.sample(hit.u, vf + (phase % 2) as f64 / 32.0, 2.0),
+                            depth * 0.5,
+                        );
+                    }
+                } else if previous_v != v {
                     previous_v = v;
                     let material = match hit.material {
                         b'#' => {

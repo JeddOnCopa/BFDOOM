@@ -126,6 +126,9 @@ fn run_session(args: &Args, nav: &mut Navigation, movement: MovementConfig) -> R
     let mut active_end = None;
     let mut lab = Lab::gunplay_with_movement(movement)?;
     let mut presentation = Presentation::default();
+    if args.industrial_preview {
+        presentation.set_graphics_profile(bfsdl::graphics_profile::GraphicsProfile::Industrial);
+    }
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let mut window = video

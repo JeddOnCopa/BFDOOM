@@ -36,6 +36,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Args {
     source: Option<PathBuf>,
     native_core_preview: bool,
+    industrial_preview: bool,
     bindings: Option<PathBuf>,
     movement_config: Option<PathBuf>,
     extended_knife: bool,
@@ -68,7 +69,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--movement-config") => {
@@ -81,6 +82,7 @@ fn options() -> Result<Option<Args>> {
             Some("--bindings") => {
                 args.bindings = Some(raw.next().ok_or("--bindings requires a file")?.into())
             }
+            Some("--industrial-preview") => args.industrial_preview = true,
             Some("--layered-viewmodel") => args.layered_viewmodel = true,
             Some("--hostility-preview") => args.hostility_preview = true,
             Some("--extended-knife") => args.extended_knife = true,
@@ -169,6 +171,9 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.industrial_preview && !args.native_core_preview {
+        return Err("--industrial-preview requires --native-core-preview".into());
     }
     if args.movement_config.is_some() && !args.native_core_preview {
         return Err("--movement-config requires --native-core-preview".into());
