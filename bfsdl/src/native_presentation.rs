@@ -50,6 +50,10 @@ impl Default for Presentation {
 }
 
 impl Presentation {
+    pub fn set_graphics_profile(&mut self, profile: crate::graphics_profile::GraphicsProfile) {
+        self.renderer.set_graphics_profile(profile);
+    }
+
     pub fn step(&mut self, lab: &mut Lab, input: TickInput, now: Instant) {
         self.step_with_look(lab, input, now, (0.0, 0.0));
     }

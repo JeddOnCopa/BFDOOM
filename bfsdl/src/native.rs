@@ -206,6 +206,7 @@ impl ReticleMotion {
 
 #[derive(Default)]
 pub struct Renderer {
+    graphics_profile: crate::graphics_profile::GraphicsProfile,
     viewmodel_time: Duration,
     weapon_depth: Vec<f32>,
     actor_raster_time: Duration,
@@ -581,6 +582,10 @@ fn shade(color: [u8; 3], depth: f64) -> [u8; 3] {
 }
 
 impl Renderer {
+    pub fn set_graphics_profile(&mut self, profile: crate::graphics_profile::GraphicsProfile) {
+        self.graphics_profile = profile;
+    }
+
     pub fn enable_hostility_preview(&mut self, enabled: bool) {
         self.limit_hostility_preview(if enabled { MAX_ACTORS } else { 0 });
     }

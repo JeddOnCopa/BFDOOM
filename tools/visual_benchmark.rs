@@ -21,6 +21,8 @@ mod hybrid;
 mod io;
 #[path = "../bfvm/src/ir.rs"]
 mod ir;
+#[path = "../bfsdl/src/graphics_profile.rs"]
+mod graphics_profile;
 #[path = "../bfsdl/src/materials.rs"]
 mod materials;
 #[path = "../bfvm/src/memory.rs"]
