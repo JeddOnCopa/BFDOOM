@@ -1028,6 +1028,61 @@ pub mod volume {
         }
     }
 
+    /// Draw the isolated anatomy preview through the production viewmodel rasterizer.
+    pub fn draw_anatomy(
+        rgb: &mut [u8],
+        size: (usize, usize),
+        depth: &mut Vec<f32>,
+        vertices: &[crate::anatomy::Vertex],
+        view: [f32; 2],
+        mirrored: bool,
+    ) {
+        let (width, height) = size;
+        depth.resize(width * height, 0.0);
+        depth.fill(0.0);
+        let projection = Projection::new(width, height, 1);
+        let mut raster = Raster {
+            size,
+            depth,
+            projection,
+            pixel: |x, y, color| hybrid_pixel(rgb, width, x, y, color),
+        };
+        let mesh = crate::anatomy::founder_mesh();
+        assert_eq!(vertices.len(), mesh.vertices.len());
+        let (sy, cy) = view[0].sin_cos();
+        let (sx, cx) = view[1].sin_cos();
+        let mirror = if mirrored { -1.0 } else { 1.0 };
+        let orient = |[x, y, z]: Point| {
+            let x = x * mirror;
+            let a = sy * x + cy * z;
+            [cy * x - sy * z, -cx * y + sx * a, sx * y + cx * a]
+        };
+        for &indices in &mesh.triangles {
+            let verts = indices.map(|i| vertices[usize::from(i)]);
+            let direction = orient(std::array::from_fn(|axis| {
+                verts.iter().map(|vertex| vertex.normal[axis]).sum::<f32>() / 3.0
+            }));
+            let tint = if verts[0].position[2] < 0.0 {
+                [178, 125, 101]
+            } else {
+                [165, 112, 84]
+            };
+            let light = (0.57 + 0.35 * (-direction[2] - 0.3 * direction[0] - 0.25 * direction[1]))
+                .clamp(0.32, 1.0);
+            let color = tint.map(|c| (c as f32 * light) as u8);
+            let points = verts.map(|vertex| {
+                let [x, y, z] = orient(vertex.position);
+                projection.project([x, y, z + 2.55])
+            });
+            raster.triangle(points, color, Grain::Polymer);
+        }
+    }
+
+    fn hybrid_pixel(rgb: &mut [u8], width: usize, x: usize, y: usize, color: [u8; 3]) {
+        let index = (y * width + x) * 3;
+        rgb[index..index + 3].copy_from_slice(&color);
+    }
+
     pub fn draw(
         rgb: &mut [u8],
         width: usize,
