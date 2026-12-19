@@ -1,0 +1,45 @@
+name: GPU Environment Preview Windows
+on:
+  push:
+    branches: [validation/arithmetic-warfare-gpu-environment]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Build MSVC with static SDL3
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-pc-windows-msvc
+          mkdir -p build
+          printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/gpu-crt.cmake"
+          export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/gpu-crt.cmake")"
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare --message-format=json-render-diagnostics > gpu-build.jsonl
+          python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
+          cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
+          cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
+      - name: Verify linkage and package
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'MSVC dumpbin not found' }
+          & $dumpbin /DEPENDENTS build/ArithmeticWarfare.exe | Out-File -Encoding utf8 native-linkage.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/gpu/package_environment.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ArithmeticWarfare-Genesis-GPU-Environment-Preview-Windows-x64
+          path: dist/*
+          if-no-files-found: error
