@@ -1,0 +1,501 @@
+//! SDL GPU path used only by the native laboratory environment preview.
+use super::*;
+use bfsdl::{
+    gpu_scene::{self, Environment},
+    industrial::Surface,
+};
+use sdl3::{
+    gpu::*,
+    properties::{Properties, Setter},
+};
+
+struct Scene {
+    geometry: Environment,
+    buffer: Buffer,
+    atlas: sdl3::gpu::Texture<'static>,
+    sampler: Sampler,
+    pipeline: GraphicsPipeline,
+    encode: bool,
+}
+
+impl Scene {
+    fn new(
+        gpu: &sdl3::gpu::Device,
+        window: &sdl3::video::Window,
+        map: &bfsdl::native_map::Map,
+    ) -> Result<Self> {
+        let start = Instant::now();
+        let geometry = Environment::from_map(map);
+        let target = gpu.get_swapchain_texture_format(window);
+        let encode = !matches!(
+            target,
+            TextureFormat::R8g8b8a8UnormSrgb | TextureFormat::B8g8r8a8UnormSrgb
+        );
+        let vs = gpu
+            .create_shader()
+            .with_code(
+                ShaderFormat::DXBC,
+                include_bytes!("../assets/gpu/industrial.vert.dxbc"),
+                ShaderStage::Vertex,
+            )
+            .with_entrypoint(c"VSMain")
+            .with_uniform_buffers(1)
+            .build()?;
+        let ps = gpu
+            .create_shader()
+            .with_code(
+                ShaderFormat::DXBC,
+                include_bytes!("../assets/gpu/industrial.frag.dxbc"),
+                ShaderStage::Fragment,
+            )
+            .with_entrypoint(c"PSMain")
+            .with_samplers(1)
+            .build()?;
+        let pipeline = gpu
+            .create_graphics_pipeline()
+            .with_vertex_shader(&vs)
+            .with_fragment_shader(&ps)
+            .with_primitive_type(PrimitiveType::TriangleList)
+            .with_vertex_input_state(
+                VertexInputState::new()
+                    .with_vertex_buffer_descriptions(&[VertexBufferDescription::new()
+                        .with_slot(0)
+                        .with_pitch(24)
+                        .with_input_rate(VertexInputRate::Vertex)])
+                    .with_vertex_attributes(&[
+                        VertexAttribute::new()
+                            .with_format(VertexElementFormat::Float3)
+                            .with_location(0)
+                            .with_buffer_slot(0),
+                        VertexAttribute::new()
+                            .with_format(VertexElementFormat::Float3)
+                            .with_location(1)
+                            .with_buffer_slot(0)
+                            .with_offset(12),
+                    ]),
+            )
+            .with_rasterizer_state(
+                RasterizerState::new()
+                    .with_fill_mode(FillMode::Fill)
+                    .with_cull_mode(CullMode::None),
+            )
+            .with_depth_stencil_state(
+                DepthStencilState::new()
+                    .with_enable_depth_test(true)
+                    .with_enable_depth_write(true)
+                    .with_compare_op(CompareOp::Less),
+            )
+            .with_target_info(
+                GraphicsPipelineTargetInfo::new()
+                    .with_color_target_descriptions(&[
+                        ColorTargetDescription::new().with_format(target)
+                    ])
+                    .with_has_depth_stencil_target(true)
+                    .with_depth_stencil_format(TextureFormat::D16Unorm),
+            )
+            .build()?;
+        let atlas = gpu.create_texture(
+            TextureCreateInfo::new()
+                .with_type(TextureType::_2DArray)
+                .with_width(128)
+                .with_height(128)
+                .with_layer_count_or_depth(Surface::ALL.len() as u32)
+                .with_num_levels(3)
+                .with_format(TextureFormat::R8g8b8a8UnormSrgb)
+                .with_usage(TextureUsage::SAMPLER),
+        )?;
+        let sampler = gpu.create_sampler(
+            SamplerCreateInfo::new()
+                .with_min_filter(Filter::Nearest)
+                .with_mag_filter(Filter::Nearest)
+                .with_mipmap_mode(SamplerMipmapMode::Nearest)
+                .with_address_mode_u(SamplerAddressMode::Repeat)
+                .with_address_mode_v(SamplerAddressMode::Repeat)
+                .with_max_lod(2.),
+        )?;
+        let vbytes = (geometry.vertices.len() * 24) as u32;
+        let buffer = gpu
+            .create_buffer()
+            .with_size(vbytes)
+            .with_usage(BufferUsageFlags::VERTEX)
+            .build()?;
+        let vertices = gpu
+            .create_transfer_buffer()
+            .with_size(vbytes)
+            .with_usage(TransferBufferUsage::UPLOAD)
+            .build()?;
+        let mut vm = vertices.map::<[f32; 6]>(gpu, false);
+        vm.mem_mut().copy_from_slice(&geometry.vertices);
+        vm.unmap();
+
+        const MIPS: [u32; 3] = [128, 64, 32];
+        let bytes = Surface::ALL.len() as u32 * MIPS.iter().map(|s| s * s * 4).sum::<u32>();
+        let pixels = gpu
+            .create_transfer_buffer()
+            .with_size(bytes)
+            .with_usage(TransferBufferUsage::UPLOAD)
+            .build()?;
+        let mut pm = pixels.map::<u8>(gpu, false);
+        let mut regions = Vec::new();
+        let mut offset = 0;
+        for (layer, surface) in Surface::ALL.into_iter().enumerate() {
+            for (mip, size) in MIPS.into_iter().enumerate() {
+                regions.push((offset, layer as u32, mip as u32, size));
+                for y in 0..size {
+                    for x in 0..size {
+                        let pixel = surface.sample(
+                            x as f64 / size as f64,
+                            y as f64 / size as f64,
+                            (1 << mip) as f64,
+                        );
+                        let i = offset as usize;
+                        pm.mem_mut()[i..i + 4]
+                            .copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                        offset += 4;
+                    }
+                }
+            }
+        }
+        pm.unmap();
+        eprintln!(
+            "gpu_prepare_cpu_us={} vertices={} vertex_bytes={vbytes} texture_bytes={bytes}",
+            start.elapsed().as_micros(),
+            geometry.vertices.len()
+        );
+        let start = Instant::now();
+        let mut command = gpu.acquire_command_buffer()?;
+        let copy = match gpu.begin_copy_pass(&command) {
+            Ok(pass) => pass,
+            Err(error) => {
+                command.cancel();
+                return Err(error.into());
+            }
+        };
+        copy.upload_to_gpu_buffer(
+            TransferBufferLocation::new().with_transfer_buffer(&vertices),
+            BufferRegion::new().with_buffer(&buffer).with_size(vbytes),
+            false,
+        );
+        for (offset, layer, mip, size) in regions {
+            copy.upload_to_gpu_texture(
+                TextureTransferInfo::new()
+                    .with_transfer_buffer(&pixels)
+                    .with_offset(offset),
+                TextureRegion::new()
+                    .with_texture(&atlas)
+                    .with_width(size)
+                    .with_height(size)
+                    .with_depth(1)
+                    .with_layer(layer)
+                    .with_mip_level(mip),
+                false,
+            );
+        }
+        gpu.end_copy_pass(copy);
+        let encoded = start.elapsed();
+        let fence = command.submit_and_acquire_fence(gpu)?;
+        gpu.wait_fences(true, &[fence])?;
+        eprintln!(
+            "gpu_upload_encode_cpu_us={} gpu_upload_submit_wait_cpu_us={}",
+            encoded.as_micros(),
+            (start.elapsed() - encoded).as_micros()
+        );
+        Ok(Self {
+            geometry,
+            buffer,
+            atlas,
+            sampler,
+            pipeline,
+            encode,
+        })
+    }
+
+    fn draw(&self, pass: &RenderPass, map: &bfsdl::native_map::Map) {
+        pass.bind_graphics_pipeline(&self.pipeline);
+        pass.bind_vertex_buffers(0, &[BufferBinding::new().with_buffer(&self.buffer)]);
+        pass.bind_fragment_samplers(
+            0,
+            &[TextureSamplerBinding::new()
+                .with_texture(&self.atlas)
+                .with_sampler(&self.sampler)],
+        );
+        for range in self.geometry.visible(map) {
+            pass.draw_primitives(
+                (range.end - range.start) as usize,
+                1,
+                range.start as usize,
+                0,
+            );
+        }
+    }
+}
+
+pub(super) fn run(args: Args) -> Result<()> {
+    use bfsdl::native_presentation::Presentation;
+    use bfsdl::native_world::{Lab, Outcome};
+    let movement = bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?;
+    let mut lab = Lab::gunplay_with_movement(movement)?;
+    let mut presentation = Presentation::default();
+    let size = args.size.unwrap_or((960, 540));
+    let sdl = sdl3::init()?;
+    let video = sdl.video()?;
+    let window = video
+        .window(
+            "Arithmetic Warfare — GPU environment preview",
+            size.0 as u32,
+            size.1 as u32,
+        )
+        .build()?;
+    let properties = Properties::new()?;
+    properties.set("SDL.gpu.device.create.name", "direct3d12")?;
+    properties.set("SDL.gpu.device.create.shaders.dxbc", true)?;
+    let gpu = sdl3::gpu::Device::new_with_properties(properties)?.with_window(&window)?;
+    let (width, height) = window.size_in_pixels();
+    let mut depth = gpu.create_texture(
+        TextureCreateInfo::new()
+            .with_type(TextureType::_2D)
+            .with_width(width)
+            .with_height(height)
+            .with_layer_count_or_depth(1)
+            .with_num_levels(1)
+            .with_format(TextureFormat::D16Unorm)
+            .with_usage(TextureUsage::DEPTH_STENCIL_TARGET),
+    )?;
+    let scene = Scene::new(&gpu, &window, lab.map())?;
+    let mouse = sdl.mouse();
+    let mut events = sdl.event_pump()?;
+    let mut controls = Controls::new(true);
+    let mut packets = Vec::new();
+    let mut bindings = load_bindings(args.bindings.as_deref())?;
+    bindings.set_context_weapon(Some(0), &mut controls, &mut packets);
+    let mut state = InputState::default();
+    controls.focus(window.has_input_focus() || args.mouse_off, &mut packets);
+    mouse.set_relative_mouse_mode(&window, controls.focused && !args.mouse_off);
+    let mut fov = args.fov.unwrap_or(90.);
+    let started = Instant::now();
+    let mut previous = started;
+    let mut clock = Clock::default();
+    let mut pacer = FramePacer::new(started, args.fps.unwrap_or(NativeFps::Sixty));
+    let mut encoded = Samples::default();
+    let mut submitted = Samples::default();
+    let mut acquired = Samples::default();
+    let mut last = None;
+    let mut frames = 0;
+    let mut skipped_frames = 0;
+    'session: loop {
+        let now = Instant::now();
+        if args
+            .seconds
+            .is_some_and(|limit| now.duration_since(started).as_secs() >= limit)
+        {
+            break;
+        }
+        for event in events.poll_iter() {
+            let reset = match event {
+                Event::Quit { .. }
+                | Event::Window {
+                    win_event: WindowEvent::CloseRequested,
+                    ..
+                }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::X),
+                    ..
+                } => break 'session,
+                Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } => {
+                    controls.focus(false, &mut packets);
+                    true
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusGained,
+                    ..
+                } => {
+                    controls.focus(true, &mut packets);
+                    true
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    repeat: false,
+                    ..
+                } if controls.focused => {
+                    controls.pause(&mut packets);
+                    true
+                }
+                Event::KeyDown {
+                    keycode: Some(key @ (Keycode::F6 | Keycode::F7)),
+                    repeat: false,
+                    ..
+                } => {
+                    fov = native::step_fov(fov, key == Keycode::F7);
+                    false
+                }
+                Event::MouseMotion { xrel, yrel, .. } if !args.mouse_off => {
+                    let scale = 1. - presentation.ads() as f32 * 0.35;
+                    controls.relative(
+                        xrel * args.sensitivity_x.unwrap_or(1.) * scale,
+                        &mut packets,
+                    );
+                    controls.vertical(
+                        yrel * args.sensitivity_y.unwrap_or(0.12)
+                            * scale
+                            * if args.invert_y { -1. } else { 1. },
+                        &mut packets,
+                    );
+                    state.drain(&mut packets, lab.player().pitch)?;
+                    controls.clamp_look_fraction(
+                        lab.player()
+                            .pitch
+                            .saturating_add_signed(state.pitch)
+                            .min(16),
+                    );
+                    false
+                }
+                Event::MouseButtonDown { mouse_btn, .. }
+                | Event::MouseButtonUp { mouse_btn, .. }
+                    if !args.mouse_off =>
+                {
+                    if let Some(source) = mouse_binding(mouse_btn) {
+                        bindings.event(
+                            source,
+                            matches!(event, Event::MouseButtonDown { .. }),
+                            &mut controls,
+                            &mut packets,
+                            true,
+                            true,
+                        );
+                    }
+                    false
+                }
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat: false,
+                    ..
+                } => {
+                    bindings.event(&key.name(), true, &mut controls, &mut packets, true, true);
+                    false
+                }
+                Event::KeyUp {
+                    keycode: Some(key), ..
+                } => {
+                    bindings.event(&key.name(), false, &mut controls, &mut packets, true, true);
+                    false
+                }
+                _ => false,
+            };
+            if reset {
+                bindings.reset();
+                mouse.set_relative_mouse_mode(
+                    &window,
+                    controls.focused && !controls.paused && !args.mouse_off,
+                );
+            }
+        }
+        state.drain(&mut packets, lab.player().pitch)?;
+        if !controls.paused && controls.focused && lab.outcome() == Outcome::Running {
+            for _ in 0..clock.add(now.duration_since(previous)) {
+                bindings.set_context_weapon(
+                    Some(lab.combat().weapon().weapon.slot() as u8),
+                    &mut controls,
+                    &mut packets,
+                );
+                state.drain(&mut packets, lab.player().pitch)?;
+                presentation.step_with_look(
+                    &mut lab,
+                    state.next_tick(),
+                    Instant::now(),
+                    controls.look_fraction(),
+                );
+                if lab.outcome() != Outcome::Running {
+                    mouse.set_relative_mouse_mode(&window, false);
+                    break;
+                }
+            }
+        }
+        previous = now;
+        if let Some(skipped) = pacer.poll(now) {
+            skipped_frames += skipped;
+            let start = Instant::now();
+            let mut command = gpu.acquire_command_buffer()?;
+            match command.acquire_swapchain_texture(&window) {
+                Ok(Some(image)) => {
+                    acquired.push(start.elapsed());
+                    if (image.width(), image.height()) != (width, height) {
+                        command.submit()?;
+                        return Err("GPU preview drawable changed size".into());
+                    }
+                    let start = Instant::now();
+                    let (origin, eye, direction, pitch, adjusted) = presentation
+                        .environment_camera(
+                            &lab,
+                            now,
+                            fov,
+                            (state.yaw, state.pitch),
+                            controls.look_fraction(),
+                        );
+                    let uniforms = gpu_scene::camera_uniform(
+                        origin,
+                        eye,
+                        direction,
+                        pitch,
+                        adjusted,
+                        height as f32 / width as f32,
+                        scene.encode,
+                    );
+                    command.push_vertex_uniform_data(0, &uniforms);
+                    let color = ColorTargetInfo::default()
+                        .with_texture(&image)
+                        .with_load_op(LoadOp::CLEAR)
+                        .with_store_op(StoreOp::STORE)
+                        .with_clear_color(sdl3::pixels::Color::RGB(18, 29, 39));
+                    let z = DepthStencilTargetInfo::default()
+                        .with_texture(&mut depth)
+                        .with_clear_depth(1.)
+                        .with_load_op(LoadOp::CLEAR)
+                        .with_cycle(true);
+                    let pass = match gpu.begin_render_pass(&command, &[color], Some(&z)) {
+                        Ok(pass) => pass,
+                        Err(error) => {
+                            command.submit()?;
+                            return Err(error.into());
+                        }
+                    };
+                    scene.draw(&pass, lab.map());
+                    gpu.end_render_pass(pass);
+                    encoded.push(start.elapsed());
+                    let start = Instant::now();
+                    last = Some(command.submit_and_acquire_fence(&gpu)?);
+                    submitted.push(start.elapsed());
+                    frames += 1;
+                }
+                Ok(None) => {
+                    command.cancel();
+                    skipped_frames += 1;
+                }
+                Err(error) => {
+                    command.cancel();
+                    return Err(error.into());
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    if let Some(fence) = last {
+        let start = Instant::now();
+        gpu.wait_fences(true, &[fence])?;
+        eprintln!("gpu_shutdown_wait_cpu_us={}", start.elapsed().as_micros());
+    }
+    mouse.set_relative_mouse_mode(&window, false);
+    acquired.report("gpu_acquire_cpu");
+    encoded.report("gpu_render_encode_cpu");
+    submitted.report("gpu_submit_present_cpu");
+    eprintln!(
+        "gpu_frames={frames} missed={skipped_frames} dropped_ticks={} GPU timestamps unavailable",
+        clock.dropped()
+    );
+    if frames == 0 {
+        return Err("GPU preview submitted no frames".into());
+    }
+    Ok(())
+}

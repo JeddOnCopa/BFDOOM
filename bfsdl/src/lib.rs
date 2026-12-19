@@ -8,6 +8,7 @@ pub mod combat_feedback;
 pub mod controls;
 pub mod frame;
 pub mod hybrid;
+pub mod gpu_scene;
 pub mod interface;
 mod materials;
 pub mod graphics_profile;

@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "gpu_environment.rs"]
+mod gpu_environment;
 use bfsdl::{
     movement_config::MovementConfig,
     native_core::{Input as CombatInput, Weapon},
@@ -89,6 +92,9 @@ impl InputState {
 }
 
 pub(super) fn run(mut args: Args) -> Result<()> {
+    if args.gpu_preview {
+        return gpu_environment::run(args);
+    }
     let movement = MovementConfig::load(args.movement_config.as_deref())?;
     let path = preferences_path();
     let mut nav = Navigation::default();

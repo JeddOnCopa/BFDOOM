@@ -1,0 +1,37 @@
+cbuffer Camera : register(b0, space1) {
+    float4 originPitch;
+    float4 headingFocal;
+    float4 presentation;
+};
+struct Vertex {
+    float3 world : TEXCOORD0;
+    float3 uvLayer : TEXCOORD1;
+};
+struct Varying {
+    float4 clip : SV_Position;
+    float3 uvLayer : TEXCOORD0;
+    float distance : TEXCOORD1;
+    nointerpolation float encode : TEXCOORD2;
+};
+Varying VSMain(Vertex v) {
+    float3 rel = v.world - originPitch.xyz;
+    float depth = dot(rel.xy, headingFocal.xy);
+    float right = dot(rel.xy, float2(-headingFocal.y, headingFocal.x));
+    Varying p;
+    p.clip = float4(right * headingFocal.z,
+                   (rel.z - originPitch.w * depth) * headingFocal.w,
+                   (depth - 0.125) * (80.0 / 79.875), depth);
+    p.uvLayer = v.uvLayer;
+    p.distance = depth;
+    p.encode = presentation.x;
+    return p;
+}
+Texture2DArray<float4> surfaces : register(t0, space2);
+SamplerState surfaceSampler : register(s0, space2);
+float4 PSMain(Varying p) : SV_Target0 {
+    float3 albedo = surfaces.Sample(surfaceSampler, p.uvLayer).rgb;
+    float shade = max(0.28, 1.0 / (1.0 + max(0.0,p.distance) * 0.10));
+    float3 litColor = saturate(albedo * shade);
+    float3 encoded = lerp(12.92 * litColor, 1.055 * pow(litColor,1.0/2.4)-0.055, step(0.0031308,litColor));
+    return float4(lerp(litColor,encoded,p.encode),1);
+}

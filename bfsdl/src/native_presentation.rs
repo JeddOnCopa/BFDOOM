@@ -50,6 +50,28 @@ impl Default for Presentation {
 }
 
 impl Presentation {
+    pub fn environment_camera(
+        &mut self,
+        lab: &Lab,
+        now: Instant,
+        fov: f64,
+        pending_look: (i8, i8),
+        fraction: (f64, f64),
+    ) -> ((f64, f64), f64, (f64, f64), f64, f64) {
+        let state = lab.snapshot();
+        let mut world = world_view(&state, &self.effects, &self.explored, false);
+        world.yaw = world.yaw.wrapping_add_signed(pending_look.0);
+        world.pitch = world.pitch.saturating_add_signed(pending_look.1).min(16);
+        let (direction, pitch) = native::precise_look(world.yaw, world.pitch, fraction);
+        (
+            self.camera.origin(&world, now),
+            self.stance.eye(&world, now) / 16.,
+            direction,
+            pitch,
+            (fov - self.ads * 12.).max(60.),
+        )
+    }
+
     pub fn enable_anatomical_preview(&mut self, enabled: bool) {
         self.renderer.enable_anatomical_preview(enabled);
     }
