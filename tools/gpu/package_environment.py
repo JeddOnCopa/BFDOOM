@@ -52,25 +52,17 @@ def smoke(stage, report):
                             cwd=stage, env=dummy, text=True, capture_output=True, timeout=30)
     result.check_returncode()
     report.write_text(f"Software SDL dummy: exit 0\n{result.stdout}\n{result.stderr}", encoding="utf-8")
-    try:
-        gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "2", "--no-mouse"],
-                             cwd=stage, text=True, capture_output=True, timeout=15)
-    except subprocess.TimeoutExpired as error:
-        def partial(value):
-            return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
-
-        status = ("Direct3D 12 runner attempt: timeout. Startup and presentation unconfirmed.\n"
-                  f"{partial(error.stdout)}\n{partial(error.stderr)}")
-        print(status)
-        with report.open("a", encoding="utf-8") as stream:
-            stream.write(status + "\n")
-        return
-    status = f"Direct3D 12 runner attempt: exit {gpu.returncode}\n{gpu.stdout}\n{gpu.stderr}"
+    gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "6", "--no-mouse"],
+                         cwd=stage, text=True, capture_output=True, timeout=30)
+    status = f"Direct3D 12 runner: exit {gpu.returncode}\n{gpu.stdout}\n{gpu.stderr}"
     print(status)
     with report.open("a", encoding="utf-8") as stream:
         stream.write(status)
-    if gpu.returncode and not re.search(r"no .*device|no .*adapter|not supported|unsupported|failed to .*device|could not .*device|CreateDXGIFactory|D3D12CreateDevice|DXGI_ERROR_UNSUPPORTED|no available video", status, re.I):
-        gpu.check_returncode()
+    gpu.check_returncode()
+    frames = re.search(r"^gpu_frames=(\d+)\b", gpu.stderr, re.MULTILINE)
+    if (not frames or int(frames[1]) < 120 or "assertion" in status.lower()
+            or "gpu_shutdown_wait_cpu_us=" not in gpu.stderr):
+        raise ValueError("D3D12 must submit at least 120 frames, fence, and exit without assertions")
 
 
 def main():

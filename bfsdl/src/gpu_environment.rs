@@ -453,6 +453,9 @@ pub(super) fn run(args: Args) -> Result<()> {
                         .with_texture(&mut depth)
                         .with_clear_depth(1.)
                         .with_load_op(LoadOp::CLEAR)
+                        .with_store_op(StoreOp::DONT_CARE)
+                        .with_stencil_load_op(LoadOp::DONT_CARE)
+                        .with_stencil_store_op(StoreOp::DONT_CARE)
                         .with_cycle(true);
                     let pass = match gpu.begin_render_pass(&command, &[color], Some(&z)) {
                         Ok(pass) => pass,
