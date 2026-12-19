@@ -1249,9 +1249,41 @@ mod gunplay_reticle_tests {
     }
 }
 
-fn weapon_vibration(tick: u16, shot: f64, intensity: f64) -> f64 {
+pub(crate) fn weapon_vibration(tick: u16, shot: f64, intensity: f64) -> f64 {
     let sign = if tick & 1 == 0 { 1.0 } else { -1.0 };
     sign * shot.clamp(0.0, 1.0).powi(2) * intensity * 2.0
+}
+
+pub(crate) fn volume_pose(
+    world: &World<'_>,
+    weapon: crate::viewmodel::volume::Weapon,
+    sprint: f64,
+    sliding: bool,
+    (sway_x, sway_y): (f64, f64),
+    ads: f64,
+    shot: f64,
+    bob: f64,
+    ring: f64,
+) -> crate::viewmodel::volume::Pose {
+    let slot = world.hud[1];
+    let vertical = f64::from(world.vertical_velocity) / 24.0;
+    let stance = (192.0 - f64::from(world.spatial_eye() - world.vertical_position)) / 192.0;
+    crate::viewmodel::volume::Pose {
+        weapon,
+        swing: (f32::from(world.swing) / 8.0).clamp(0.0, 1.0),
+        guard: slot == 2 && world.hud[3] != 0,
+        ads: ads as f32,
+        sprint: sprint as f32,
+        sliding,
+        recoil: shot as f32,
+        shake: (ring * 0.012) as f32,
+        reload: world.hud[5],
+        switching: world.switching,
+        motion: [
+            (sway_x * 0.009 + bob * 0.012) as f32,
+            (sway_y * 0.009 + vertical * 0.02 + stance * 0.08) as f32,
+        ],
+    }
 }
 
 fn kinetic_viewmodel(
@@ -1303,30 +1335,23 @@ fn kinetic_viewmodel(
     if let Some(weapon) =
         crate::viewmodel::volume::Weapon::from_slot(slot).filter(|_| !layered_viewmodel)
     {
-        let vertical = f64::from(world.vertical_velocity) / 24.0;
-        let stance = (192.0 - f64::from(world.spatial_eye() - world.vertical_position)) / 192.0;
         crate::viewmodel::volume::draw_preview(
             rgb,
             width,
             view,
             weapon_depth,
             hands,
-            crate::viewmodel::volume::Pose {
+            volume_pose(
+                world,
                 weapon,
-                swing: (f32::from(world.swing) / 8.0).clamp(0.0, 1.0),
-                guard: slot == 2 && world.hud[3] != 0,
-                ads: ads as f32,
-                sprint: sprint as f32,
+                sprint,
                 sliding,
-                recoil: shot as f32,
-                shake: (ring * 0.012) as f32,
-                reload: world.hud[5],
-                switching: world.switching,
-                motion: [
-                    (sway_x * 0.009 + bob * 0.012) as f32,
-                    (sway_y * 0.009 + vertical * 0.02 + stance * 0.08) as f32,
-                ],
-            },
+                (sway_x, sway_y),
+                ads,
+                shot,
+                bob,
+                ring,
+            ),
         );
         return;
     }

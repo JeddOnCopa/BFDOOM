@@ -72,6 +72,48 @@ impl Presentation {
         )
     }
 
+    pub fn gpu_pistol_pose(
+        &self,
+        lab: &Lab,
+        sway: (f64, f64),
+        vibration: f64,
+        effects: bool,
+    ) -> Option<crate::viewmodel::volume::Pose> {
+        use crate::viewmodel::volume::Weapon;
+        let state = lab.snapshot();
+        let world = world_view(&state, &self.effects, &self.explored, false);
+        if Weapon::from_slot(world.hud[1]) != Some(Weapon::Pistol) {
+            return None;
+        }
+        let shot = if effects {
+            f64::from(world.flash) / 8.0
+        } else {
+            0.0
+        };
+        let bob = if effects {
+            (f64::from(world.bob) * 0.24).sin()
+        } else {
+            0.0
+        };
+        let sway = if effects {
+            (sway.0, sway.1 + f64::from(world.guard_impact) * 0.18)
+        } else {
+            (0., 0.)
+        };
+        let ring = native::weapon_vibration(world.tick, shot, vibration);
+        Some(native::volume_pose(
+            &world,
+            Weapon::Pistol,
+            self.sprint,
+            state.player.slide != 0,
+            sway,
+            self.ads,
+            shot,
+            bob,
+            ring,
+        ))
+    }
+
     pub fn enable_anatomical_preview(&mut self, enabled: bool) {
         self.renderer.enable_anatomical_preview(enabled);
     }

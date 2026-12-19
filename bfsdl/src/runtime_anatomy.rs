@@ -110,6 +110,10 @@ pub(crate) fn asset() -> &'static Asset {
     })
 }
 
+pub(crate) fn skin_rgb() -> &'static [u8] {
+    RGB
+}
+
 pub(crate) fn texel(u: f32, v: f32) -> [u8; 3] {
     let x = ((u * SIDE as f32) as usize).min(SIDE - 1);
     let y = ((v * SIDE as f32) as usize).min(SIDE - 1);

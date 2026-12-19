@@ -1,6 +1,8 @@
 //! SDL GPU path used only by the native laboratory environment preview.
 use super::*;
 
+#[path = "gpu_arsenal.rs"]
+mod arsenal;
 #[path = "gpu_submission.rs"]
 mod submission;
 use bfsdl::{
@@ -270,6 +272,11 @@ pub(super) fn run(args: Args) -> Result<()> {
             .with_usage(TextureUsage::DEPTH_STENCIL_TARGET),
     )?;
     let scene = Scene::new(&gpu, &window, lab.map())?;
+    let mut arsenal = args
+        .gpu_arsenal
+        .then(|| arsenal::Arsenal::new(&gpu, &window))
+        .transpose()?;
+    let mut sway = native::WeaponMotion::default();
     let mouse = sdl.mouse();
     let mut events = sdl.event_pump()?;
     let mut controls = Controls::new(true);
@@ -348,16 +355,20 @@ pub(super) fn run(args: Args) -> Result<()> {
                 }
                 Event::MouseMotion { xrel, yrel, .. } if !args.mouse_off => {
                     let scale = 1. - presentation.ads() as f32 * 0.35;
-                    controls.relative(
-                        xrel * args.sensitivity_x.unwrap_or(1.) * scale,
-                        &mut packets,
-                    );
-                    controls.vertical(
-                        yrel * args.sensitivity_y.unwrap_or(0.12)
-                            * scale
-                            * if args.invert_y { -1. } else { 1. },
-                        &mut packets,
-                    );
+                    let x = xrel * args.sensitivity_x.unwrap_or(1.) * scale;
+                    let y = yrel
+                        * args.sensitivity_y.unwrap_or(0.12)
+                        * scale
+                        * if args.invert_y { -1. } else { 1. };
+                    controls.relative(x, &mut packets);
+                    controls.vertical(y, &mut packets);
+                    if arsenal.is_some()
+                        && !args.reduced_effects
+                        && controls.focused
+                        && !controls.paused
+                    {
+                        sway.push(x, y / 0.12, now);
+                    }
                     state.drain(&mut packets, lab.player().pitch)?;
                     controls.clamp_look_fraction(
                         lab.player()
@@ -401,6 +412,7 @@ pub(super) fn run(args: Args) -> Result<()> {
             };
             if reset {
                 bindings.reset();
+                sway = native::WeaponMotion::default();
                 mouse.set_relative_mouse_mode(
                     &window,
                     controls.focused && !controls.paused && !args.mouse_off,
@@ -466,6 +478,28 @@ pub(super) fn run(args: Args) -> Result<()> {
                         height as f32 / width as f32,
                         scene.encode,
                     );
+                    let draw_arsenal = arsenal
+                        .as_mut()
+                        .filter(|_| lab.combat().weapon().weapon.slot() == 0);
+                    let draw_arsenal = if let Some(weapon) = draw_arsenal {
+                        if weapon.prepare(
+                            &presentation,
+                            &lab,
+                            sway.sample(now),
+                            args.weapon_vibration.unwrap_or(0.40),
+                            !args.reduced_effects,
+                        ) {
+                            if let Err(error) = weapon.upload(&gpu, &command) {
+                                Pending::submit(&gpu, command)?.finish()?;
+                                return Err(error);
+                            }
+                            Some(weapon)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
                     command.push_vertex_uniform_data(0, &uniforms);
                     let color = ColorTargetInfo::default()
                         .with_texture(&image)
@@ -486,7 +520,27 @@ pub(super) fn run(args: Args) -> Result<()> {
                             return Err(error.into());
                         }
                     };
+                    if draw_arsenal.is_some() {
+                        gpu.set_viewport(
+                            &pass,
+                            Viewport::new(0., 0., width as f32, height as f32, 0.5, 1.),
+                        );
+                    }
                     scene.draw(&pass, lab.map());
+                    if let Some(weapon) = draw_arsenal {
+                        gpu.set_viewport(
+                            &pass,
+                            Viewport::new(0., 0., width as f32, height as f32, 0., 0.5),
+                        );
+                        let lens = [
+                            1.68 * height as f32 / width as f32,
+                            1.68,
+                            if scene.encode { 0. } else { 1. },
+                            0.,
+                        ];
+                        command.push_vertex_uniform_data(0, &lens);
+                        weapon.draw(&pass);
+                    }
                     gpu.end_render_pass(pass);
                     encoded.push(start.elapsed());
                     let start = Instant::now();

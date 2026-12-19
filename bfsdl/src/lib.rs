@@ -26,3 +26,4 @@ mod runtime_anatomy;
 pub mod spatial;
 pub mod spatial_protocol;
 mod viewmodel;
+pub use viewmodel::volume::GpuViewmodel;

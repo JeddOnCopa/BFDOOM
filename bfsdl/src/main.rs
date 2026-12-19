@@ -39,6 +39,7 @@ struct Args {
     industrial_preview: bool,
     gpu_preview: bool,
     gpu_exploration: bool,
+    gpu_arsenal: bool,
     anatomical_preview: bool,
     bindings: Option<PathBuf>,
     movement_config: Option<PathBuf>,
@@ -72,7 +73,7 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
                 return Ok(None);
             }
             Some("--movement-config") => {
@@ -87,6 +88,7 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--gpu-preview") => args.gpu_preview = true,
+            Some("--gpu-arsenal") => args.gpu_arsenal = true,
             Some("--gpu-exploration") => args.gpu_exploration = true,
             Some("--industrial-preview") => args.industrial_preview = true,
             Some("--layered-viewmodel") => args.layered_viewmodel = true,
@@ -183,6 +185,9 @@ fn options() -> Result<Option<Args>> {
         return Err("1280x720 requires --native-core-preview".into());
     }
     args.gpu_preview |= args.gpu_exploration;
+    if args.gpu_arsenal && !args.gpu_preview {
+        return Err("--gpu-arsenal requires --gpu-preview or --gpu-exploration".into());
+    }
     if args.gpu_preview
         && (!args.native_core_preview
             || args.anatomical_preview

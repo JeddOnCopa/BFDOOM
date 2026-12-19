@@ -1,9 +1,13 @@
 """Compile the GA-C shaders with Windows' built-in D3DCompiler 47."""
 import ctypes as C
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "tools/gpu/industrial.hlsl"
+NAME = sys.argv[1] if len(sys.argv) == 2 else "industrial"
+if NAME not in {"industrial", "arsenal"}:
+    raise SystemExit("Expected industrial or arsenal")
+SOURCE = ROOT / "tools/gpu" / f"{NAME}.hlsl"
 OUTPUT = ROOT / "bfsdl/assets/gpu"
 DLL = C.WinDLL("d3dcompiler_47.dll", winmode=0x800)
 COMPILE = DLL.D3DCompile
@@ -44,6 +48,6 @@ if __name__ == "__main__":
     OUTPUT.mkdir(parents=True, exist_ok=True)
     source = SOURCE.read_bytes()
     for suffix, entry, profile in (("vert", b"VSMain", b"vs_5_1"), ("frag", b"PSMain", b"ps_5_1")):
-        path = OUTPUT / f"industrial.{suffix}.dxbc"
+        path = OUTPUT / f"{NAME}.{suffix}.dxbc"
         path.write_bytes(compile_shader(source, entry, profile))
         print(path.name, path.stat().st_size)

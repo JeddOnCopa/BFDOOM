@@ -1111,11 +1111,7 @@ pub mod volume {
         // Position the wrist down and rearward while the fingers wrap inward.
         hands.projected.extend(hands.posed.iter().map(|v| {
             let [x, y, z] = v.position;
-            let point = root.apply([
-                anchor[0] + side * (x * 0.27 + z * 0.27 - y * 0.14),
-                anchor[1] + (-z * 0.30 - y * 0.34),
-                anchor[2] + y * 0.42 + x * 0.08,
-            ]);
+            let point = hand_point(root, anchor, side, [x, y, z]);
             if point[2] >= NEAR {
                 raster.projection.project(point)
             } else {
@@ -1189,37 +1185,9 @@ pub mod volume {
         let light = pose.recoil * 48.0;
         if let Some(hands) = hands {
             hands.times.fill(std::time::Duration::ZERO);
-            draw_baked_hand(
-                &mut raster,
-                hands,
-                transform,
-                HANDS[0].center,
-                false,
-                0.73,
-                light,
-            );
-            if pose.sprint <= 0.65 && !pose.sliding && model.muzzle.is_some() {
-                let mut anchor = HANDS[2].center;
-                for (pos, offset) in anchor.iter_mut().zip(model.support) {
-                    *pos += offset;
-                }
-                if let Some(prop) = reload.prop {
-                    for ((pos, target), offset) in
-                        anchor.iter_mut().zip(prop.center).zip([-0.04, 0.07, -0.06])
-                    {
-                        *pos += (target + offset - *pos) * reload.reach;
-                    }
-                }
-                draw_baked_hand(
-                    &mut raster,
-                    hands,
-                    transform,
-                    anchor,
-                    true,
-                    0.59 - 0.24 * reload.reach,
-                    light,
-                );
-            }
+            visit_hands(&pose, |anchor, left, curl| {
+                draw_baked_hand(&mut raster, hands, transform, anchor, left, curl, light);
+            });
         } else {
             for (index, mut hand) in HANDS.into_iter().enumerate() {
                 if index >= 2 && (pose.sprint > 0.65 || pose.sliding || model.muzzle.is_none()) {
@@ -1263,6 +1231,41 @@ pub mod volume {
                 }
             }
         }
+        visit_weapon(&pose, |part, light| raster.mesh(part, transform, light));
+    }
+
+    fn hand_point(root: Transform, anchor: Point, side: f32, [x, y, z]: Point) -> Point {
+        root.apply([
+            anchor[0] + side * (x * 0.27 + z * 0.27 - y * 0.14),
+            anchor[1] + (-z * 0.30 - y * 0.34),
+            anchor[2] + y * 0.42 + x * 0.08,
+        ])
+    }
+
+    fn visit_hands(pose: &Pose, mut emit: impl FnMut(Point, bool, f32)) {
+        let model = pose.weapon.profile();
+        let reload = reload_pose(pose.weapon, pose.reload);
+        emit(HANDS[0].center, false, 0.73);
+        if pose.sprint <= 0.65 && !pose.sliding && model.muzzle.is_some() {
+            let mut anchor = HANDS[2].center;
+            for (pos, offset) in anchor.iter_mut().zip(model.support) {
+                *pos += offset;
+            }
+            if let Some(prop) = reload.prop {
+                for ((pos, target), offset) in
+                    anchor.iter_mut().zip(prop.center).zip([-0.04, 0.07, -0.06])
+                {
+                    *pos += (target + offset - *pos) * reload.reach;
+                }
+            }
+            emit(anchor, true, 0.59 - 0.24 * reload.reach);
+        }
+    }
+
+    fn visit_weapon(pose: &Pose, mut emit: impl FnMut(BoxPart, f32)) {
+        let model = pose.weapon.profile();
+        let reload = reload_pose(pose.weapon, pose.reload);
+        let light = pose.recoil * 48.0;
         for (index, mut gun) in model.mesh.iter().copied().enumerate() {
             if pose.weapon == Weapon::Rifle && index == 5 && reload.prop.is_some() {
                 continue;
@@ -1270,10 +1273,10 @@ pub mod volume {
             if index == model.cycle {
                 gun.center[2] -= pose.recoil * 0.10;
             }
-            raster.mesh(gun, transform, light);
+            emit(gun, light);
         }
         if let Some(prop) = reload.prop {
-            raster.mesh(prop, transform, 0.0);
+            emit(prop, 0.0);
         }
         if let Some(z) = model.muzzle.filter(|_| pose.recoil > 0.50) {
             let spread = if pose.weapon == Weapon::Shotgun {
@@ -1282,7 +1285,98 @@ pub mod volume {
                 0.15
             };
             let flash = tapered([0.0, 0.085, z], [spread, 0.105, 0.085], [253, 165, 56], 0.2);
-            raster.mesh(flash, transform, 45.0);
+            emit(flash, 45.0);
+        }
+    }
+
+    /// CPU skinning and pose reuse for the GPU preview. The posed vertex stream
+    /// is retained between frames. Geometry, UVs and materials are unchanged.
+    #[derive(Default)]
+    pub struct GpuViewmodel {
+        hands: crate::runtime_anatomy::HandBuffers,
+        pub vertices: Vec<[f32; 12]>,
+    }
+
+    impl GpuViewmodel {
+        pub fn capacity() -> usize {
+            6 * crate::runtime_anatomy::asset().faces.len()
+                + 36 * (Weapon::Pistol.profile().mesh.len() + 2)
+        }
+
+        pub fn skin_rgb() -> &'static [u8] {
+            crate::runtime_anatomy::skin_rgb()
+        }
+
+        pub fn prepare(&mut self, pose: Pose) {
+            self.vertices.clear();
+            let transform = root(&pose);
+            let asset = crate::runtime_anatomy::asset();
+            visit_hands(&pose, |anchor, left, curl| {
+                let side = if left { -1. } else { 1. };
+                self.hands.skin(curl);
+                for face in &asset.faces {
+                    for &i in face {
+                        let i = usize::from(i);
+                        let v = self.hands.posed[i];
+                        let [x, y, z] = hand_point(transform, anchor, side, v.position);
+                        let [u, w] = asset.vertices[i].uv;
+                        let [nx, ny, nz] = v.normal;
+                        let light =
+                            (0.77 + 0.17 * nz + 0.08 * ny - 0.08 * nx * side).clamp(0.50, 1.0);
+                        self.vertices.push([
+                            x,
+                            y,
+                            z,
+                            u,
+                            w,
+                            light,
+                            pose.recoil * 48. * 0.35 / 255.,
+                            0.,
+                            0.,
+                            0.,
+                            0.,
+                            0.,
+                        ]);
+                    }
+                }
+            });
+            visit_weapon(&pose, |part, light| {
+                let corners: [Point; 8] = std::array::from_fn(|i| {
+                    transform.apply(std::array::from_fn(|axis| {
+                        let taper = if axis < 2 && i & 4 != 0 {
+                            part.taper
+                        } else {
+                            1.
+                        };
+                        part.center[axis]
+                            + part.half[axis] * taper * if i & (1 << axis) == 0 { -1. } else { 1. }
+                    }))
+                });
+                for ([a, b, c, d], shade) in FACES.into_iter().zip(SHADE) {
+                    let [r, g, b_color] = part
+                        .color
+                        .map(|c| (f32::from(c) * shade + light).min(255.) / 255.);
+                    for tri in [[a, b, c], [a, c, d]] {
+                        for (i, uv) in tri.into_iter().zip([[0., 0.], [1., 0.], [0., 1.]]) {
+                            let [x, y, z] = corners[i];
+                            self.vertices.push([
+                                x,
+                                y,
+                                z,
+                                uv[0],
+                                uv[1],
+                                r,
+                                g,
+                                b_color,
+                                1. + part.grain as u8 as f32,
+                                0.,
+                                0.,
+                                0.,
+                            ]);
+                        }
+                    }
+                }
+            });
         }
     }
 
@@ -1325,6 +1419,40 @@ pub mod volume {
                 switching: 0,
                 motion: [0.0; 2],
             }
+        }
+
+        #[test]
+        fn gpu_pistol_stream_reuses_storage_and_tracks_authoritative_poses() {
+            let mut stream = GpuViewmodel::default();
+            stream.vertices.reserve_exact(GpuViewmodel::capacity());
+            let storage = stream.vertices.capacity();
+            let idle = pose(Weapon::Pistol);
+            stream.prepare(idle);
+            let original = stream.vertices.clone();
+            let hand_count = crate::runtime_anatomy::asset().faces.len() * 3;
+            assert_eq!(
+                original.iter().filter(|v| v[8] == 0.).count(),
+                hand_count * 2
+            );
+            assert!(original.iter().all(|v| v.iter().all(|x| x.is_finite())));
+            for changed in [
+                Pose { ads: 1., ..idle },
+                Pose {
+                    motion: [0.1, 0.2],
+                    ..idle
+                },
+                Pose { recoil: 1., ..idle },
+                Pose { reload: 22, ..idle },
+            ] {
+                stream.prepare(changed);
+                assert_ne!(stream.vertices, original);
+                assert_eq!(stream.vertices.capacity(), storage);
+            }
+            stream.prepare(Pose { sprint: 1., ..idle });
+            assert_eq!(
+                stream.vertices.iter().filter(|v| v[8] == 0.).count(),
+                hand_count
+            );
         }
 
         #[test]
