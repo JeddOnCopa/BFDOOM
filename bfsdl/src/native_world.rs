@@ -92,6 +92,7 @@ pub struct Lab {
     key: bool,
     outcome: Outcome,
     stats: SessionStats,
+    exploration: bool,
 }
 
 impl Lab {
@@ -107,20 +108,41 @@ impl Lab {
         Self::with_movement(
             Map::parse(include_str!("../assets/native/gunplay-lab.awmap"))?,
             movement,
+            false,
+        )
+    }
+
+    pub fn exploration(
+        movement: crate::movement_config::MovementConfig,
+    ) -> Result<Self, &'static str> {
+        Self::with_movement(
+            Map::parse(include_str!("../assets/native/gunplay-lab.awmap"))?,
+            movement,
+            true,
         )
     }
 
     fn new(map: Map) -> Result<Self, &'static str> {
-        Self::with_movement(map, crate::movement_config::MovementConfig::default())
+        Self::with_movement(
+            map,
+            crate::movement_config::MovementConfig::default(),
+            false,
+        )
     }
 
     fn with_movement(
         map: Map,
         movement: crate::movement_config::MovementConfig,
+        exploration: bool,
     ) -> Result<Self, &'static str> {
         let mut health = [0; SLOTS];
-        let mut enemies = Vec::with_capacity(map.enemies.len());
-        for (index, spawn) in map.enemies.iter().enumerate() {
+        let spawns = if exploration {
+            &[][..]
+        } else {
+            map.enemies.as_slice()
+        };
+        let mut enemies = Vec::with_capacity(spawns.len());
+        for (index, spawn) in spawns.iter().enumerate() {
             health[index] = match spawn.family {
                 Family::Sentry | Family::Stalker => 2,
                 Family::Tank => 5,
@@ -154,6 +176,7 @@ impl Lab {
             key: false,
             outcome: Outcome::Running,
             stats: SessionStats::default(),
+            exploration,
         })
     }
 
@@ -337,10 +360,11 @@ impl Lab {
             self.stats.turns = (self.stats.turns + 1).min(99);
             self.enemy_turn(now, &mut emit);
         }
-        if self.combat.snapshot().health == 0 {
+        if !self.exploration && self.combat.snapshot().health == 0 {
             self.outcome = Outcome::Defeat;
             emit(WorldEvent::Defeat);
-        } else if self.map.tile(location.0, location.1) == Tile::Exit
+        } else if !self.exploration
+            && self.map.tile(location.0, location.1) == Tile::Exit
             && self.actors().all(|(_, _, _, hp)| hp == 0)
         {
             self.outcome = Outcome::Victory;
@@ -666,6 +690,48 @@ mod tests {
         assert!(!visible(lab.map(), a, b));
         assert!(visible(lab.map(), b, a));
         assert!(!visible(lab.map(), a, a));
+    }
+
+    #[test]
+    fn exploration_continues_after_normal_defeat_and_across_exit() {
+        let mut lab = Lab::exploration(crate::movement_config::MovementConfig::default()).unwrap();
+        assert!(lab.actors().next().is_none());
+        let health = lab.combat().snapshot().health;
+        for _ in 0..900 {
+            lab.step(TickInput::default(), |event| {
+                assert!(!matches!(
+                    event,
+                    WorldEvent::PlayerDamaged { .. } | WorldEvent::Victory | WorldEvent::Defeat
+                ));
+            });
+        }
+        let position = lab.player().position;
+        let mut input = TickInput::default();
+        input.player.forward = true;
+        input.player.ads = true;
+        for _ in 0..20 {
+            lab.step(input, |_| {});
+        }
+        assert_ne!(lab.player().position, position);
+        assert!(lab.player().ads);
+        assert_eq!(lab.combat().snapshot().health, health);
+        let (width, height) = lab.map.dimensions();
+        let (x, y) = (0..height as i32)
+            .flat_map(|y| (0..width as i32).map(move |x| (x, y)))
+            .find(|&(x, y)| lab.map.tile(x, y) == Tile::Exit)
+            .unwrap();
+        lab.player = Player::new(
+            Point {
+                x: x * TILE + 128,
+                y: y * TILE + 128,
+            },
+            0,
+            JumpProfile::Ms550,
+            768,
+        )
+        .unwrap();
+        lab.step(TickInput::default(), |_| {});
+        assert_eq!(lab.outcome(), Outcome::Running);
     }
 
     #[test]

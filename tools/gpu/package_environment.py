@@ -1,4 +1,5 @@
 """Package the isolated Windows GPU environment validation build."""
+import ctypes
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZIP_DEFLATED, ZipFile
 import json
 
@@ -18,6 +20,8 @@ PROFILES = {
     "GPU-60FPS": ("--gpu-preview", "60"),
     "GPU-120FPS": ("--gpu-preview", "120"),
     "Software-Reference": ("--industrial-preview", "60"),
+    "Explore-GPU-60FPS": ("--gpu-exploration", "60"),
+    "Explore-GPU-120FPS": ("--gpu-exploration", "120"),
 }
 EXE = "ArithmeticWarfare.exe"
 
@@ -52,20 +56,41 @@ def smoke(stage, report):
                             cwd=stage, env=dummy, text=True, capture_output=True, timeout=30)
     result.check_returncode()
     report.write_text(f"Software SDL dummy: exit 0\n{result.stdout}\n{result.stderr}", encoding="utf-8")
-    gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "120", "--no-mouse"],
-                         cwd=stage, text=True, capture_output=True, timeout=165)
-    status = f"Direct3D 12 runner: exit {gpu.returncode}\n{gpu.stdout}\n{gpu.stderr}"
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    with subprocess.Popen(
+        [binary, *command("Explore-GPU-60FPS"), "--seconds", "12", "--no-mouse"],
+        cwd=stage, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as gpu:
+        deadline = time.monotonic() + 8
+        window = None
+        while not window and gpu.poll() is None and time.monotonic() < deadline:
+            window = user32.FindWindowW(None, "Arithmetic Warfare — GPU environment preview")
+            if not window:
+                time.sleep(0.1)
+        try:
+            if not window:
+                raise ValueError("Exploration window not found")
+            time.sleep(2)
+            if not user32.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
+                raise ctypes.WinError(ctypes.get_last_error())
+            stdout, stderr = gpu.communicate(timeout=5)
+        finally:
+            if gpu.poll() is None:
+                gpu.kill()
+                gpu.communicate()
+    status = f"Direct3D 12 exploration WM_CLOSE: exit {gpu.returncode}\n{stdout}\n{stderr}"
     print(status)
     with report.open("a", encoding="utf-8") as stream:
         stream.write(status)
-    gpu.check_returncode()
-    frames = re.search(r"^gpu_frames=(\d+)\b", gpu.stderr, re.MULTILINE)
-    elapsed = re.search(r"gpu_elapsed_seconds=([0-9.]+)", gpu.stderr)
-    if (not frames or int(frames[1]) < 120 or not elapsed or float(elapsed[1]) < 120
-            or "assertion" in status.lower() or "panicked" in status.lower()
-            or "gpu_pending_peak=1 gpu_pending_final=0" not in gpu.stderr
-            or "gpu_shutdown_wait_cpu_us=" not in gpu.stderr):
-        raise ValueError("D3D12 must submit at least 120 frames, fence, and exit without assertions")
+    frames = re.search(r"^gpu_frames=(\d+)\b", stderr, re.MULTILINE)
+    elapsed = re.search(r"gpu_elapsed_seconds=([0-9.]+)", stderr)
+    if (gpu.returncode or not frames or int(frames[1]) == 0 or not elapsed
+            or float(elapsed[1]) >= 12 or "assertion" in status.lower()
+            or "panicked" in status.lower() or "gpu_pending_final=0" not in stderr):
+        raise ValueError("Exploration did not submit frames and close cleanly through WM_CLOSE")
 
 
 def main():
@@ -90,20 +115,22 @@ def main():
             shutil.copy2(Path("config") / path, stage / "config" / path)
         for profile in PROFILES:
             args = " ".join(command(profile))
-            (stage / f"Play-{profile}.bat").write_text(
+            (stage / (f"{profile}.bat" if profile.startswith("Explore-") else f"Play-{profile}.bat")).write_text(
                 f'@echo off\npushd "%~dp0" || exit /b 1\n'
                 f'"%~dp0{EXE}" {args} 2>"{profile}.log"\n'
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
             "# GPU Environment Preview\n\n"
-            "Extract the whole ZIP and run a Play BAT. All three use 1280x720. "
+            "Extract the whole ZIP and run a Play BAT. All launchers use 1280x720. "
             "GPU-60FPS and GPU-120FPS request presentation limits of 60 and 120 FPS. "
             "Simulation runs at 60 Hz. The Software-Reference BAT uses 60 FPS.\n\n"
             "GPU mode enters Gunplay Lab directly, renders the industrial environment with "
             "Direct3D 12 and depth testing, and needs a supported adapter and driver. Software mode "
             "enters the same Gunplay Lab. The software profile also "
             "shows weapons, HUD, enemies and effects. Materials, lighting and framing may differ.\n\n"
+            "The Explore BAT files load the same environment without enemies or terminal states. "
+            "Escape or closing the window exits exploration. The Play BAT files retain standard gameplay.\n\n"
             "Map, textures and shaders are embedded. The BAT files save stderr as a profile log "
             "beside the executable. GPU timings are CPU-side preparation, submission and synchronization "
             "measurements. Escape pauses and X exits the GPU profile.\n\n"

@@ -237,7 +237,11 @@ pub(super) fn run(args: Args) -> Result<()> {
     use bfsdl::native_presentation::Presentation;
     use bfsdl::native_world::{Lab, Outcome};
     let movement = bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?;
-    let mut lab = Lab::gunplay_with_movement(movement)?;
+    let mut lab = if args.gpu_exploration {
+        Lab::exploration(movement)?
+    } else {
+        Lab::gunplay_with_movement(movement)?
+    };
     let mut presentation = Presentation::default();
     let size = args.size.unwrap_or((960, 540));
     let sdl = sdl3::init()?;
@@ -321,6 +325,11 @@ pub(super) fn run(args: Args) -> Result<()> {
                     controls.focus(true, &mut packets);
                     true
                 }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    repeat: false,
+                    ..
+                } if args.gpu_exploration => break 'session,
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
                     repeat: false,
