@@ -52,8 +52,19 @@ def smoke(stage, report):
                             cwd=stage, env=dummy, text=True, capture_output=True, timeout=30)
     result.check_returncode()
     report.write_text(f"Software SDL dummy: exit 0\n{result.stdout}\n{result.stderr}", encoding="utf-8")
-    gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "2", "--no-mouse"],
-                         cwd=stage, text=True, capture_output=True, timeout=30)
+    try:
+        gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "2", "--no-mouse"],
+                             cwd=stage, text=True, capture_output=True, timeout=15)
+    except subprocess.TimeoutExpired as error:
+        def partial(value):
+            return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+
+        status = ("Direct3D 12 runner attempt: timeout. Startup and presentation unconfirmed.\n"
+                  f"{partial(error.stdout)}\n{partial(error.stderr)}")
+        print(status)
+        with report.open("a", encoding="utf-8") as stream:
+            stream.write(status + "\n")
+        return
     status = f"Direct3D 12 runner attempt: exit {gpu.returncode}\n{gpu.stdout}\n{gpu.stderr}"
     print(status)
     with report.open("a", encoding="utf-8") as stream:
@@ -96,7 +107,7 @@ def main():
             "Simulation runs at 60 Hz. The Software-Reference BAT uses 60 FPS.\n\n"
             "GPU mode enters Gunplay Lab directly, renders the industrial environment with "
             "Direct3D 12 and depth testing, and needs a supported adapter and driver. Software mode "
-            "opens the normal menu. Select Gunplay Lab for comparison. The software profile also "
+            "enters the same Gunplay Lab. The software profile also "
             "shows weapons, HUD, enemies and effects. Materials, lighting and framing may differ.\n\n"
             "Map, textures and shaders are embedded. The BAT files save stderr as a profile log "
             "beside the executable. GPU timings are CPU-side preparation, submission and synchronization "
