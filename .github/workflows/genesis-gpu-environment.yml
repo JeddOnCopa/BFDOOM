@@ -1,4 +1,4 @@
-name: GPU Environment Preview Windows
+name: GPU First Arsenal Contact Windows
 on:
   push:
     branches: [validation/arithmetic-warfare-gpu-environment]
@@ -40,6 +40,6 @@ jobs:
           python tools/gpu/package_environment.py
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-GPU-Environment-Preview-Windows-x64
+          name: ArithmeticWarfare-Genesis-First-Arsenal-Contact-Windows-x64
           path: dist/*
           if-no-files-found: error
