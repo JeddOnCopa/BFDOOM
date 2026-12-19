@@ -1,0 +1,44 @@
+name: First GPU Contact Windows
+on:
+  push:
+    branches: [validation/arithmetic-warfare-gpu-foundation]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Build the isolated MSVC probe with static SDL3
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          printf '%s\n' 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)' > "$RUNNER_TEMP/gpu-crt.cmake"
+          export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/gpu-crt.cmake")"
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target x86_64-pc-windows-msvc --example gpu_foundation --message-format=json-render-diagnostics > gpu-build.jsonl
+          python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "gpu_foundation"); shutil.copy2(source, "build/GpuFoundation.exe")'
+      - name: Compile bundled shaders, validate resources, and package
+        shell: pwsh
+        run: ./tools/gpu/package_first_contact.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: First-GPU-Contact-Diagnostics
+          path: gpu-evidence
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ArithmeticWarfare-Genesis-First-GPU-Contact-Windows-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
