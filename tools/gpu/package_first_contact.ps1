@@ -64,6 +64,18 @@ if ($probe.WaitForExit(10000)) {
     'Hosted runner GPU probe timed out.' | Add-Content "$evidence/diagnostic-ci.txt"
 }
 Get-Content "$evidence/runner-gpu.txt","$evidence/runner-gpu-errors.txt" | Add-Content "$evidence/diagnostic-ci.txt"
+if ($probe.HasExited -and $probe.ExitCode -eq 0) {
+    $mesh = Start-Process "$stage/GpuFoundation.exe" -ArgumentList 'direct3d12','--mesh' -WorkingDirectory $env:RUNNER_TEMP -WindowStyle Hidden -RedirectStandardOutput "$evidence/runner-mesh.txt" -RedirectStandardError "$evidence/runner-mesh-errors.txt" -PassThru
+    if (!$mesh.WaitForExit(20000)) {
+        Stop-Process -Id $mesh.Id
+        throw 'Hosted runner mesh probe timed out'
+    }
+    Get-Content "$evidence/runner-mesh.txt","$evidence/runner-mesh-errors.txt" | Add-Content "$evidence/diagnostic-ci.txt"
+    if ($mesh.ExitCode -ne 0) {
+        Get-Content "$evidence/runner-mesh.txt","$evidence/runner-mesh-errors.txt"
+        throw "Hosted runner mesh probe failed: $($mesh.ExitCode)"
+    }
+}
 'Intel Iris Xe physical verification remains pending.' | Add-Content "$evidence/diagnostic-ci.txt"
 Copy-Item "$evidence/diagnostic-ci.txt" $stage
 $manifest = foreach ($file in (Get-ChildItem $stage -Recurse -File | Sort-Object FullName)) {
