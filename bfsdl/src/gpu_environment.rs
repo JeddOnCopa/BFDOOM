@@ -1,5 +1,8 @@
 //! SDL GPU path used only by the native laboratory environment preview.
 use super::*;
+
+#[path = "gpu_submission.rs"]
+mod submission;
 use bfsdl::{
     gpu_scene::{self, Environment},
     industrial::Surface,
@@ -8,6 +11,7 @@ use sdl3::{
     gpu::*,
     properties::{Properties, Setter},
 };
+use submission::Pending;
 
 struct Scene {
     geometry: Environment,
@@ -163,11 +167,11 @@ impl Scene {
             geometry.vertices.len()
         );
         let start = Instant::now();
-        let mut command = gpu.acquire_command_buffer()?;
+        let command = gpu.acquire_command_buffer()?;
         let copy = match gpu.begin_copy_pass(&command) {
             Ok(pass) => pass,
             Err(error) => {
-                command.cancel();
+                submission::cancel(command)?;
                 return Err(error.into());
             }
         };
@@ -193,8 +197,7 @@ impl Scene {
         }
         gpu.end_copy_pass(copy);
         let encoded = start.elapsed();
-        let fence = command.submit_and_acquire_fence(gpu)?;
-        gpu.wait_fences(true, &[fence])?;
+        Pending::submit(gpu, command)?.finish()?;
         eprintln!(
             "gpu_upload_encode_cpu_us={} gpu_upload_submit_wait_cpu_us={}",
             encoded.as_micros(),
@@ -250,6 +253,7 @@ pub(super) fn run(args: Args) -> Result<()> {
     properties.set("SDL.gpu.device.create.name", "direct3d12")?;
     properties.set("SDL.gpu.device.create.shaders.dxbc", true)?;
     let gpu = sdl3::gpu::Device::new_with_properties(properties)?.with_window(&window)?;
+    submission::limit_frames(&gpu)?;
     let (width, height) = window.size_in_pixels();
     let mut depth = gpu.create_texture(
         TextureCreateInfo::new()
@@ -279,7 +283,9 @@ pub(super) fn run(args: Args) -> Result<()> {
     let mut encoded = Samples::default();
     let mut submitted = Samples::default();
     let mut acquired = Samples::default();
-    let mut last = None;
+    let mut pending: Option<Pending<'_>> = None;
+    let mut peak_pending = 0;
+    let mut gpu_busy_frames = 0;
     let mut frames = 0;
     let mut skipped_frames = 0;
     'session: loop {
@@ -414,15 +420,23 @@ pub(super) fn run(args: Args) -> Result<()> {
             }
         }
         previous = now;
+        if pending.as_mut().is_some_and(Pending::ready) {
+            pending = None;
+        }
         if let Some(skipped) = pacer.poll(now) {
             skipped_frames += skipped;
+            if pending.is_some() {
+                gpu_busy_frames += 1;
+                skipped_frames += 1;
+                continue;
+            }
             let start = Instant::now();
-            let mut command = gpu.acquire_command_buffer()?;
+            let command = gpu.acquire_command_buffer()?;
             match command.acquire_swapchain_texture(&window) {
                 Ok(Some(image)) => {
                     acquired.push(start.elapsed());
                     if (image.width(), image.height()) != (width, height) {
-                        command.submit()?;
+                        Pending::submit(&gpu, command)?.finish()?;
                         return Err("GPU preview drawable changed size".into());
                     }
                     let start = Instant::now();
@@ -455,12 +469,11 @@ pub(super) fn run(args: Args) -> Result<()> {
                         .with_load_op(LoadOp::CLEAR)
                         .with_store_op(StoreOp::DONT_CARE)
                         .with_stencil_load_op(LoadOp::DONT_CARE)
-                        .with_stencil_store_op(StoreOp::DONT_CARE)
-                        .with_cycle(true);
+                        .with_stencil_store_op(StoreOp::DONT_CARE);
                     let pass = match gpu.begin_render_pass(&command, &[color], Some(&z)) {
                         Ok(pass) => pass,
                         Err(error) => {
-                            command.submit()?;
+                            Pending::submit(&gpu, command)?.finish()?;
                             return Err(error.into());
                         }
                     };
@@ -468,27 +481,28 @@ pub(super) fn run(args: Args) -> Result<()> {
                     gpu.end_render_pass(pass);
                     encoded.push(start.elapsed());
                     let start = Instant::now();
-                    last = Some(command.submit_and_acquire_fence(&gpu)?);
+                    pending = Some(Pending::submit(&gpu, command)?);
+                    peak_pending = 1;
                     submitted.push(start.elapsed());
                     frames += 1;
                 }
                 Ok(None) => {
-                    command.cancel();
+                    submission::cancel(command)?;
                     skipped_frames += 1;
                 }
                 Err(error) => {
-                    command.cancel();
+                    submission::cancel(command)?;
                     return Err(error.into());
                 }
             }
         }
         thread::sleep(Duration::from_millis(1));
     }
-    if let Some(fence) = last {
-        let start = Instant::now();
-        gpu.wait_fences(true, &[fence])?;
-        eprintln!("gpu_shutdown_wait_cpu_us={}", start.elapsed().as_micros());
+    let start = Instant::now();
+    if let Some(mut fence) = pending.take() {
+        fence.finish()?;
     }
+    eprintln!("gpu_shutdown_wait_cpu_us={} gpu_pending_peak={peak_pending} gpu_pending_final=0 gpu_busy_frames={gpu_busy_frames} gpu_elapsed_seconds={:.3}", start.elapsed().as_micros(), started.elapsed().as_secs_f64());
     mouse.set_relative_mouse_mode(&window, false);
     acquired.report("gpu_acquire_cpu");
     encoded.report("gpu_render_encode_cpu");

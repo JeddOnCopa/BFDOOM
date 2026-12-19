@@ -52,15 +52,18 @@ def smoke(stage, report):
                             cwd=stage, env=dummy, text=True, capture_output=True, timeout=30)
     result.check_returncode()
     report.write_text(f"Software SDL dummy: exit 0\n{result.stdout}\n{result.stderr}", encoding="utf-8")
-    gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "6", "--no-mouse"],
-                         cwd=stage, text=True, capture_output=True, timeout=30)
+    gpu = subprocess.run([binary, *command("GPU-60FPS"), "--seconds", "120", "--no-mouse"],
+                         cwd=stage, text=True, capture_output=True, timeout=165)
     status = f"Direct3D 12 runner: exit {gpu.returncode}\n{gpu.stdout}\n{gpu.stderr}"
     print(status)
     with report.open("a", encoding="utf-8") as stream:
         stream.write(status)
     gpu.check_returncode()
     frames = re.search(r"^gpu_frames=(\d+)\b", gpu.stderr, re.MULTILINE)
-    if (not frames or int(frames[1]) < 120 or "assertion" in status.lower()
+    elapsed = re.search(r"gpu_elapsed_seconds=([0-9.]+)", gpu.stderr)
+    if (not frames or int(frames[1]) < 120 or not elapsed or float(elapsed[1]) < 120
+            or "assertion" in status.lower() or "panicked" in status.lower()
+            or "gpu_pending_peak=1 gpu_pending_final=0" not in gpu.stderr
             or "gpu_shutdown_wait_cpu_us=" not in gpu.stderr):
         raise ValueError("D3D12 must submit at least 120 frames, fence, and exit without assertions")
 

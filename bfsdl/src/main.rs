@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use bfsdl::bindings::Bindings;
 use bfsdl::interface::{self, Action, Effect, Navigation};
