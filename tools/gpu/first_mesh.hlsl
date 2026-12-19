@@ -23,7 +23,7 @@ SamplerState skinSampler : register(s0, space2);
 float4 PSMain(Varying p) : SV_Target0 {
     float3 albedo = skin.Sample(skinSampler, p.uv).rgb;
     float diffuse = max(0, dot(normalize(p.normal), normalize(float3(-0.45,0.60,-0.75))));
-    float3 linear = saturate(albedo * lerp(float3(1,1,1),float3(0.38,0.82,1),p.flags.x) * (0.38 + 0.62 * diffuse));
-    float3 encoded = lerp(12.92 * linear, 1.055 * pow(linear, 1.0/2.4) - 0.055, step(0.0031308, linear));
-    return float4(lerp(linear, encoded, p.flags.y), 1);
+    float3 litColor = saturate(albedo * lerp(float3(1,1,1),float3(0.38,0.82,1),p.flags.x) * (0.38 + 0.62 * diffuse));
+    float3 encoded = lerp(12.92 * litColor, 1.055 * pow(litColor, 1.0/2.4) - 0.055, step(0.0031308, litColor));
+    return float4(lerp(litColor, encoded, p.flags.y), 1);
 }
