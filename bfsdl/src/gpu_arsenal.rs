@@ -5,6 +5,7 @@ use sdl3::{gpu::*, video::Window};
 
 pub(super) struct Arsenal {
     mesh: GpuViewmodel,
+    ascension: bool,
     vertices: Buffer,
     transfer: TransferBuffer,
     skin: Texture<'static>,
@@ -13,24 +14,47 @@ pub(super) struct Arsenal {
 }
 
 impl Arsenal {
-    pub(super) fn new(gpu: &Device, window: &Window) -> Result<Self> {
+    pub(super) fn new(gpu: &Device, window: &Window, ascension: bool) -> Result<Self> {
+        let vertex_shader: &[u8] = if ascension {
+            include_bytes!("../assets/gpu/full_arsenal.vert.dxbc")
+        } else {
+            include_bytes!("../assets/gpu/arsenal.vert.dxbc")
+        };
+        let fragment_shader: &[u8] = if ascension {
+            include_bytes!("../assets/gpu/full_arsenal.frag.dxbc")
+        } else {
+            include_bytes!("../assets/gpu/arsenal.frag.dxbc")
+        };
+        let mut attributes = vec![
+            VertexAttribute::new()
+                .with_location(0)
+                .with_format(VertexElementFormat::Float3),
+            VertexAttribute::new()
+                .with_location(1)
+                .with_offset(12)
+                .with_format(VertexElementFormat::Float2),
+            VertexAttribute::new()
+                .with_location(2)
+                .with_offset(20)
+                .with_format(VertexElementFormat::Float4),
+        ];
+        if ascension {
+            attributes.push(
+                VertexAttribute::new()
+                    .with_location(3)
+                    .with_offset(36)
+                    .with_format(VertexElementFormat::Float3),
+            );
+        }
         let vs = gpu
             .create_shader()
-            .with_code(
-                ShaderFormat::DXBC,
-                include_bytes!("../assets/gpu/arsenal.vert.dxbc"),
-                ShaderStage::Vertex,
-            )
+            .with_code(ShaderFormat::DXBC, vertex_shader, ShaderStage::Vertex)
             .with_entrypoint(c"VSMain")
             .with_uniform_buffers(1)
             .build()?;
         let ps = gpu
             .create_shader()
-            .with_code(
-                ShaderFormat::DXBC,
-                include_bytes!("../assets/gpu/arsenal.frag.dxbc"),
-                ShaderStage::Fragment,
-            )
+            .with_code(ShaderFormat::DXBC, fragment_shader, ShaderStage::Fragment)
             .with_entrypoint(c"PSMain")
             .with_samplers(1)
             .build()?;
@@ -45,19 +69,7 @@ impl Arsenal {
                         .with_slot(0)
                         .with_pitch(48)
                         .with_input_rate(VertexInputRate::Vertex)])
-                    .with_vertex_attributes(&[
-                        VertexAttribute::new()
-                            .with_location(0)
-                            .with_format(VertexElementFormat::Float3),
-                        VertexAttribute::new()
-                            .with_location(1)
-                            .with_offset(12)
-                            .with_format(VertexElementFormat::Float2),
-                        VertexAttribute::new()
-                            .with_location(2)
-                            .with_offset(20)
-                            .with_format(VertexElementFormat::Float4),
-                    ]),
+                    .with_vertex_attributes(&attributes),
             )
             .with_rasterizer_state(
                 RasterizerState::new()
@@ -78,12 +90,17 @@ impl Arsenal {
                     .with_depth_stencil_format(TextureFormat::D16Unorm),
             )
             .build()?;
+        let layers = if ascension { 9 } else { 1 };
         let skin = gpu.create_texture(
             TextureCreateInfo::new()
-                .with_type(TextureType::_2D)
+                .with_type(if ascension {
+                    TextureType::_2DArray
+                } else {
+                    TextureType::_2D
+                })
                 .with_width(512)
                 .with_height(512)
-                .with_layer_count_or_depth(1)
+                .with_layer_count_or_depth(layers)
                 .with_num_levels(1)
                 .with_format(TextureFormat::R8g8b8a8Unorm)
                 .with_usage(TextureUsage::SAMPLER),
@@ -98,7 +115,7 @@ impl Arsenal {
 
         let staging = gpu
             .create_transfer_buffer()
-            .with_size(512 * 512 * 4)
+            .with_size(512 * 512 * 4 * layers)
             .with_usage(TransferBufferUsage::UPLOAD)
             .build()?;
         let mut mapped = staging.map::<[u8; 4]>(gpu, false);
@@ -109,6 +126,15 @@ impl Arsenal {
         {
             *out = [rgb[0], rgb[1], rgb[2], 255];
         }
+        if ascension {
+            let pixels = include_bytes!("../assets/gpu/full-arsenal-atlas.rgba");
+            for (out, rgba) in mapped.mem_mut()[512 * 512..]
+                .iter_mut()
+                .zip(pixels.chunks_exact(4))
+            {
+                *out = [rgba[0], rgba[1], rgba[2], rgba[3]];
+            }
+        }
         mapped.unmap();
         let command = gpu.acquire_command_buffer()?;
         let pass = match gpu.begin_copy_pass(&command) {
@@ -118,19 +144,30 @@ impl Arsenal {
                 return Err(error.into());
             }
         };
-        pass.upload_to_gpu_texture(
-            TextureTransferInfo::new().with_transfer_buffer(&staging),
-            TextureRegion::new()
-                .with_texture(&skin)
-                .with_width(512)
-                .with_height(512)
-                .with_depth(1),
-            false,
-        );
+        for layer in 0..layers {
+            pass.upload_to_gpu_texture(
+                TextureTransferInfo::new()
+                    .with_transfer_buffer(&staging)
+                    .with_offset(layer * 512 * 512 * 4),
+                TextureRegion::new()
+                    .with_texture(&skin)
+                    .with_width(512)
+                    .with_height(512)
+                    .with_depth(1)
+                    .with_layer(layer),
+                false,
+            );
+        }
         gpu.end_copy_pass(pass);
         Pending::submit(gpu, command)?.finish()?;
 
-        let bytes = (GpuViewmodel::capacity() * 48) as u32;
+        let mut mesh = GpuViewmodel::default();
+        let capacity = if ascension {
+            mesh.reserve_for_ascension()?
+        } else {
+            GpuViewmodel::capacity()
+        };
+        let bytes = (capacity * 48) as u32;
         let vertices = gpu
             .create_buffer()
             .with_size(bytes)
@@ -141,10 +178,10 @@ impl Arsenal {
             .with_size(bytes)
             .with_usage(TransferBufferUsage::UPLOAD)
             .build()?;
-        let mut mesh = GpuViewmodel::default();
-        mesh.vertices.reserve_exact(GpuViewmodel::capacity());
+        mesh.vertices.reserve_exact(capacity);
         Ok(Self {
             mesh,
+            ascension,
             vertices,
             transfer,
             skin,
@@ -160,12 +197,26 @@ impl Arsenal {
         sway: (f64, f64),
         vibration: f64,
         effects: bool,
-    ) -> bool {
-        let Some(pose) = presentation.gpu_pistol_pose(lab, sway, vibration, effects) else {
-            return false;
+    ) -> Result<bool> {
+        let Some(pose) =
+            presentation.gpu_pistol_pose(lab, sway, vibration, effects, self.ascension)
+        else {
+            return Ok(false);
         };
-        self.mesh.prepare(pose);
-        true
+        if self.ascension {
+            let player = lab.player();
+            let moving = player.velocity.x != 0 || player.velocity.y != 0;
+            self.mesh.prepare_ascension(
+                pose,
+                lab.combat().snapshot().tick,
+                moving,
+                player.height,
+                player.slide,
+            )?;
+        } else {
+            self.mesh.prepare(pose);
+        }
+        Ok(true)
     }
 
     pub(super) fn upload(&self, gpu: &Device, command: &CommandBuffer) -> Result<()> {

@@ -1,0 +1,58 @@
+cbuffer View : register(b0, space1) { float4 projection; };
+struct Vertex {
+    float3 position : TEXCOORD0;
+    float2 uv : TEXCOORD1;
+    float4 material : TEXCOORD2;
+    float3 normal : TEXCOORD3;
+};
+struct Varying {
+    float4 clip : SV_Position;
+    float2 uv : TEXCOORD0;
+    float4 material : TEXCOORD1;
+    nointerpolation float linearOutput : TEXCOORD2;
+    float3 normal : TEXCOORD3;
+    float3 viewPosition : TEXCOORD4;
+};
+Varying VSMain(Vertex v) {
+    Varying p;
+    float z = v.position.z;
+    p.clip = float4(v.position.x * projection.x, -v.position.y * projection.y,
+                   (z - 0.15) * (8.0 / 7.85), z);
+    p.uv = v.uv;
+    p.material = v.material;
+    p.linearOutput = projection.z;
+    p.normal = v.normal;
+    p.viewPosition = v.position;
+    return p;
+}
+Texture2DArray<float4> atlas : register(t0, space2);
+SamplerState surfaceSampler : register(s0, space2);
+float4 PSMain(Varying p) : SV_Target0 {
+    float3 rgb;
+    if (p.material.w < 0.5) {
+        rgb = saturate(atlas.Sample(surfaceSampler, float3(p.uv, 0)).rgb * p.material.x + p.material.y);
+    } else if (p.material.w < 4.5) {
+        rgb = p.material.rgb;
+    } else {
+        float layer = 1.0 + 2.0 * (round(p.material.w) - 5.0);
+        float4 base = atlas.Sample(surfaceSampler, float3(p.uv, layer));
+        float4 surface = atlas.Sample(surfaceSampler, float3(p.uv, layer + 1.0));
+        float3 normal = normalize(p.normal);
+        float3 dp1 = ddx(p.viewPosition), dp2 = ddy(p.viewPosition);
+        float2 dt1 = ddx(p.uv), dt2 = ddy(p.uv);
+        float3 tangent = cross(dp2,normal)*dt1.x + cross(normal,dp1)*dt2.x;
+        float3 bitangent = cross(dp2,normal)*dt1.y + cross(normal,dp1)*dt2.y;
+        float basis = rsqrt(max(max(dot(tangent,tangent),dot(bitangent,bitangent)),1e-16));
+        float2 perturbed = (surface.xy * 2.0 - 1.0) * float2(1.0, -1.0);
+        normal = normalize(normal * max(surface.z * 2.0 - 1.0,0.2)
+                           + (tangent*perturbed.x + bitangent*perturbed.y)*basis);
+        float3 light = normalize(float3(-0.45,-0.8,-0.40));
+        float diffuse = saturate(dot(normal,light));
+        float specular = pow(saturate(dot(normal,normalize(light - normalize(p.viewPosition)))),
+                             lerp(40.0,5.0,base.a));
+        rgb = saturate(base.rgb * (0.69 + 0.26 * diffuse + 0.13 * p.material.x)
+                       + specular * (0.06 + surface.a * 0.15));
+    }
+    float3 decoded = lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
+    return float4(lerp(rgb, decoded, p.linearOutput),1);
+}

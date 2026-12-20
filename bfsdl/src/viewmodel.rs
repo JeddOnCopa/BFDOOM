@@ -764,6 +764,13 @@ pub mod volume {
     }
 
     impl Transform {
+        fn direction(self, [x, y, z]: Point) -> Point {
+            let (ys, yc) = self.yaw;
+            let (rs, rc) = self.roll;
+            let rx = x * rc - y * rs;
+            [rx * yc + z * ys, x * rs + y * rc, z * yc - rx * ys]
+        }
+
         fn apply(self, [x, y, z]: Point) -> Point {
             let (ys, yc) = self.yaw;
             let (rs, rc) = self.roll;
@@ -1295,6 +1302,7 @@ pub mod volume {
     pub struct GpuViewmodel {
         hands: crate::runtime_anatomy::HandBuffers,
         pub vertices: Vec<[f32; 12]>,
+        ascension_equip: Option<(usize, u64)>,
     }
 
     impl GpuViewmodel {
@@ -1308,6 +1316,92 @@ pub mod volume {
         }
 
         pub fn prepare(&mut self, pose: Pose) {
+            self.prepare_inner(pose);
+        }
+
+        pub fn reserve_for_ascension(&mut self) -> Result<usize, &'static str> {
+            let models = ascension_models()?;
+            let max_vertices = models.iter().map(Vec::len).max().unwrap_or(0);
+            let hands = ascension_hands()?;
+            Ok(Self::capacity().max(hands.faces.len() * 6) + max_vertices)
+        }
+
+        pub fn prepare_ascension(
+            &mut self,
+            pose: Pose,
+            tick: u64,
+            moving: bool,
+            height: u16,
+            slide_ticks: u8,
+        ) -> Result<(), &'static str> {
+            let slot = match pose.weapon {
+                Weapon::Pistol => 0,
+                Weapon::Shotgun => 1,
+                Weapon::Knife => 2,
+                Weapon::Rifle => 3,
+            };
+            let models = ascension_models()?;
+            let hands = ascension_hands()?;
+            let mut transform = root(&pose);
+            if self
+                .ascension_equip
+                .is_none_or(|(equipped, _)| equipped != slot)
+            {
+                self.ascension_equip = Some((slot, tick));
+            }
+            let elapsed_since_equip = tick.saturating_sub(self.ascension_equip.unwrap().1);
+            let offset = ascension_offset(
+                slot,
+                &pose,
+                tick,
+                moving,
+                height,
+                slide_ticks,
+                elapsed_since_equip,
+            );
+            for (position, adjustment) in transform.shift.iter_mut().zip(offset) {
+                *position += adjustment;
+            }
+            self.vertices.clear();
+            hands.draw(slot, &pose, transform, &mut self.vertices);
+            for &[x, y, z, u, v, nx, ny, nz] in &models[slot] {
+                let [x, y, z] = transform.apply([x, y, z]);
+                let [nx, ny, nz] = transform.direction([nx, ny, nz]);
+                self.vertices.push([
+                    x,
+                    y,
+                    z,
+                    u,
+                    v,
+                    pose.recoil,
+                    0.,
+                    0.,
+                    5. + slot as f32,
+                    nx,
+                    ny,
+                    nz,
+                ]);
+            }
+            if slot != 2 && pose.recoil > 0.50 {
+                let z = [2.30, 2.94, 0., 3.18][slot];
+                let glow = [0.09, 0.13, 0., 0.11][slot] * pose.recoil.min(1.);
+                for [x, y] in [
+                    [0., -1.],
+                    [-1., 0.],
+                    [0., 1.],
+                    [0., -1.],
+                    [0., 1.],
+                    [1., 0.],
+                ] {
+                    let [x, y, z] = transform.apply([x * glow, 0.08 + y * glow, z]);
+                    self.vertices
+                        .push([x, y, z, 0., 0., 1., 0.54, 0.18, 4., 0., 0., 0.]);
+                }
+            }
+            Ok(())
+        }
+
+        fn prepare_inner(&mut self, pose: Pose) {
             self.vertices.clear();
             let transform = root(&pose);
             let asset = crate::runtime_anatomy::asset();
@@ -1378,6 +1472,214 @@ pub mod volume {
                 }
             });
         }
+    }
+
+    type AscensionVertex = [f32; 8];
+    struct AscensionHands {
+        poses: [Vec<AscensionVertex>; 3],
+        faces: Vec<[usize; 3]>,
+    }
+
+    fn read_f32(data: &[u8], offset: usize) -> f32 {
+        f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+    }
+
+    fn ascension_hands() -> Result<&'static AscensionHands, &'static str> {
+        static HANDS: std::sync::OnceLock<Result<AscensionHands, &'static str>> =
+            std::sync::OnceLock::new();
+        HANDS
+            .get_or_init(|| {
+                let data = include_bytes!("../assets/gpu/full-arsenal-hands.awh");
+                if data.get(..4) != Some(b"AWH1") || data.len() < 12 {
+                    return Err("invalid AWH header");
+                }
+                let count = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+                let faces = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+                if !(1..=20_000).contains(&count)
+                    || !(1..=20_000).contains(&faces)
+                    || data.len() != 12 + count * 32 * 3 + faces * 6
+                {
+                    return Err("invalid AWH lengths");
+                }
+                let poses = std::array::from_fn(|i| {
+                    data[12 + i * count * 32..12 + (i + 1) * count * 32]
+                        .chunks_exact(32)
+                        .map(|v| std::array::from_fn(|j| read_f32(v, j * 4)))
+                        .collect::<Vec<AscensionVertex>>()
+                });
+                let faces = data[12 + count * 32 * 3..]
+                    .chunks_exact(6)
+                    .map(|face| {
+                        std::array::from_fn(|i| {
+                            u16::from_le_bytes([face[i * 2], face[i * 2 + 1]]) as usize
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if poses.iter().flatten().flatten().any(|f| !f.is_finite())
+                    || faces.iter().flatten().any(|&index| index >= count)
+                {
+                    return Err("invalid AWH vertex or index");
+                }
+                Ok(AscensionHands { poses, faces })
+            })
+            .as_ref()
+            .map_err(|err| *err)
+    }
+
+    impl AscensionHands {
+        fn draw(
+            &self,
+            slot: usize,
+            pose: &Pose,
+            transform: Transform,
+            vertices: &mut Vec<[f32; 12]>,
+        ) {
+            let data = include_bytes!("../assets/gpu/full-arsenal-anchors.aac");
+            for side in 0..2 {
+                if side == 1 && (slot == 2 || pose.sliding || pose.sprint > 0.65) {
+                    continue;
+                }
+                let offset = 4 + (slot * 2 + side) * 48;
+                let affine: [f32; 12] = std::array::from_fn(|i| read_f32(data, offset + i * 4));
+                let grip = if side == 0 {
+                    0.68 + pose.ads * 0.25
+                } else {
+                    0.51 + pose.ads * 0.36
+                };
+                let grip =
+                    (grip - (if pose.reload != 0 { 0.24 } else { 0.0 })).clamp(0.0, 1.0) * 2.0;
+                let low = (grip as usize).min(1);
+                let mix = grip - low as f32;
+                for face in &self.faces {
+                    for &index in face {
+                        let a = self.poses[low][index];
+                        let b = self.poses[low + 1][index];
+                        let v: AscensionVertex =
+                            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * mix);
+                        let p: Point = std::array::from_fn(|i| {
+                            affine[9 + i]
+                                + affine[i * 3] * v[0]
+                                + affine[i * 3 + 1] * v[1]
+                                + affine[i * 3 + 2] * v[2]
+                        });
+                        let [x, y, z] = transform.apply([p[0], -p[2], p[1]]);
+                        let light = (0.77 + 0.17 * v[7] + 0.08 * v[6]).clamp(0.5, 1.0);
+                        vertices.push([
+                            x,
+                            y,
+                            z,
+                            v[3],
+                            v[4],
+                            light,
+                            pose.recoil * 0.06,
+                            0.,
+                            0.,
+                            0.,
+                            0.,
+                            0.,
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn ascension_offset(
+        slot: usize,
+        pose: &Pose,
+        tick: u64,
+        moving: bool,
+        height: u16,
+        slide_ticks: u8,
+        elapsed_since_equip: u64,
+    ) -> Point {
+        let clips = include_bytes!("../assets/gpu/full-arsenal-motion.aam");
+        let reload_duration = [45, 60, 0, 54][slot];
+        let (state, progress) = if pose.reload != 0 && reload_duration != 0 {
+            (
+                7,
+                1. - f32::from(pose.reload.min(reload_duration)) / f32::from(reload_duration),
+            )
+        } else if pose.switching != 0 {
+            (9, 1. - f32::from(pose.switching.min(15)) / 15.)
+        } else if elapsed_since_equip < 15 {
+            (8, elapsed_since_equip as f32 / 15.)
+        } else if slot == 2 && pose.guard {
+            (11, 0.5)
+        } else if slot == 2 && pose.swing > 0. {
+            (10, 1. - pose.swing)
+        } else if pose.recoil > 0. {
+            (6, 1. - pose.recoil.min(1.))
+        } else if pose.sliding {
+            (3, 1. - f32::from(slide_ticks.min(13)) / 13.)
+        } else if pose.ads > 0.5 {
+            (5, pose.ads * 0.5)
+        } else if height != 0 {
+            (4, (f32::from(height) / 256.).min(0.5))
+        } else {
+            let state = if pose.sprint > 0.5 {
+                2
+            } else if moving {
+                1
+            } else {
+                0
+            };
+            let offset = 4 + (slot * 12 + state) * 16;
+            let length = read_u32(clips, offset).max(1);
+            (state, (tick % u64::from(length)) as f32 / length as f32)
+        };
+        let offset = 4 + (slot * 12 + state) * 16 + 4;
+        let t = 1. - (progress.clamp(0., 1.) * 2. - 1.).abs();
+        let envelope = t * t * (3. - 2. * t);
+        std::array::from_fn(|i| read_f32(clips, offset + i * 4) * envelope)
+    }
+
+    fn read_u32(data: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+    }
+
+    fn ascension_models() -> Result<&'static [Vec<[f32; 8]>; 4], &'static str> {
+        static MODELS: std::sync::OnceLock<Result<[Vec<[f32; 8]>; 4], &'static str>> =
+            std::sync::OnceLock::new();
+        MODELS
+            .get_or_init(|| parse_ascension(include_bytes!("../assets/gpu/full-arsenal.awa")))
+            .as_ref()
+            .map_err(|error| *error)
+    }
+
+    fn parse_ascension(data: &[u8]) -> Result<[Vec<[f32; 8]>; 4], &'static str> {
+        let mut data = data
+            .strip_prefix(b"AWA1\x04\0\0\0")
+            .ok_or("invalid AWA version or slot count")?;
+        let mut result = std::array::from_fn(|_| Vec::new());
+        for model in &mut result {
+            let (header, rest) = data.split_at_checked(4).ok_or("missing AWA mesh length")?;
+            let count = u32::from_le_bytes(header.try_into().unwrap()) as usize;
+            if count == 0 || count > 60_000 || count % 3 != 0 {
+                return Err("invalid AWA triangle count");
+            }
+            let (payload, next) = rest
+                .split_at_checked(count * 32)
+                .ok_or("truncated AWA mesh")?;
+            model.reserve_exact(count);
+            for bytes in payload.chunks_exact(32) {
+                let vertex = std::array::from_fn(|i| {
+                    f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+                });
+                if !vertex.iter().all(|x| x.is_finite())
+                    || !(0.0..=1.0).contains(&vertex[3])
+                    || !(0.0..=1.0).contains(&vertex[4])
+                {
+                    return Err("invalid AWA vertex or UV");
+                }
+                model.push(vertex);
+            }
+            data = next;
+        }
+        if !data.is_empty() {
+            return Err("unexpected AWA payload");
+        }
+        Ok(result)
     }
 
     #[cfg(test)]
@@ -1453,6 +1755,51 @@ pub mod volume {
                 stream.vertices.iter().filter(|v| v[8] == 0.).count(),
                 hand_count
             );
+        }
+
+        #[test]
+        fn ascension_loads_four_distinct_meshes_and_shared_corrected_hands() {
+            assert!(parse_ascension(b"AWA1").is_err());
+            let mut stream = GpuViewmodel::default();
+            let capacity = stream.reserve_for_ascension().unwrap();
+            stream.vertices.reserve_exact(capacity);
+            let mut counts = std::collections::BTreeSet::new();
+            for (slot, weapon) in [
+                Weapon::Pistol,
+                Weapon::Shotgun,
+                Weapon::Knife,
+                Weapon::Rifle,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let idle = pose(weapon);
+                stream.prepare_ascension(idle, 10, false, 0, 0).unwrap();
+                assert!(stream.vertices.iter().any(|v| v[8] == 0.));
+                assert!(stream.vertices.iter().any(|v| v[8] == 5. + slot as f32));
+                assert!(stream
+                    .vertices
+                    .iter()
+                    .all(|v| v.iter().all(|x| x.is_finite())));
+                assert!(counts.insert(stream.vertices.len()));
+                let baseline = stream.vertices.clone();
+                stream
+                    .prepare_ascension(
+                        Pose {
+                            recoil: 0.9,
+                            swing: 0.3,
+                            ..idle
+                        },
+                        11,
+                        true,
+                        0,
+                        0,
+                    )
+                    .unwrap();
+                assert_ne!(stream.vertices, baseline);
+                assert_eq!(stream.vertices.capacity(), capacity);
+                assert_eq!(stream.vertices.iter().any(|v| v[8] == 4.), slot != 2);
+            }
         }
 
         #[test]

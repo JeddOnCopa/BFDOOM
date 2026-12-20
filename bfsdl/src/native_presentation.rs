@@ -78,15 +78,17 @@ impl Presentation {
         sway: (f64, f64),
         vibration: f64,
         effects: bool,
+        ascension: bool,
     ) -> Option<crate::viewmodel::volume::Pose> {
         use crate::viewmodel::volume::Weapon;
         let state = lab.snapshot();
         let world = world_view(&state, &self.effects, &self.explored, false);
-        if Weapon::from_slot(world.hud[1]) != Some(Weapon::Pistol) {
+        let weapon = Weapon::from_slot(world.hud[1])?;
+        if !ascension && weapon != Weapon::Pistol {
             return None;
         }
-        let shot = if effects {
-            f64::from(world.flash) / 8.0
+        let shot = if effects && weapon != Weapon::Knife {
+            f64::from(world.flash) / if weapon == Weapon::Rifle { 4.0 } else { 8.0 }
         } else {
             0.0
         };
@@ -103,7 +105,7 @@ impl Presentation {
         let ring = native::weapon_vibration(world.tick, shot, vibration);
         Some(native::volume_pose(
             &world,
-            Weapon::Pistol,
+            weapon,
             self.sprint,
             state.player.slide != 0,
             sway,

@@ -5,8 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = sys.argv[1] if len(sys.argv) == 2 else "industrial"
-if NAME not in {"industrial", "arsenal"}:
-    raise SystemExit("Expected industrial or arsenal")
+if NAME not in {"industrial", "arsenal", "full_arsenal"}:
+    raise SystemExit("Expected industrial, arsenal or full_arsenal")
 SOURCE = ROOT / "tools/gpu" / f"{NAME}.hlsl"
 OUTPUT = ROOT / "bfsdl/assets/gpu"
 DLL = C.WinDLL("d3dcompiler_47.dll", winmode=0x800)

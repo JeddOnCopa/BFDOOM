@@ -274,7 +274,7 @@ pub(super) fn run(args: Args) -> Result<()> {
     let scene = Scene::new(&gpu, &window, lab.map())?;
     let mut arsenal = args
         .gpu_arsenal
-        .then(|| arsenal::Arsenal::new(&gpu, &window))
+        .then(|| arsenal::Arsenal::new(&gpu, &window, args.arsenal_ascension))
         .transpose()?;
     let mut sway = native::WeaponMotion::default();
     let mouse = sdl.mouse();
@@ -478,9 +478,9 @@ pub(super) fn run(args: Args) -> Result<()> {
                         height as f32 / width as f32,
                         scene.encode,
                     );
-                    let draw_arsenal = arsenal
-                        .as_mut()
-                        .filter(|_| lab.combat().weapon().weapon.slot() == 0);
+                    let draw_arsenal = arsenal.as_mut().filter(|_| {
+                        args.arsenal_ascension || lab.combat().weapon().weapon.slot() == 0
+                    });
                     let draw_arsenal = if let Some(weapon) = draw_arsenal {
                         if weapon.prepare(
                             &presentation,
@@ -488,7 +488,7 @@ pub(super) fn run(args: Args) -> Result<()> {
                             sway.sample(now),
                             args.weapon_vibration.unwrap_or(0.40),
                             !args.reduced_effects,
-                        ) {
+                        )? {
                             if let Err(error) = weapon.upload(&gpu, &command) {
                                 Pending::submit(&gpu, command)?.finish()?;
                                 return Err(error);
