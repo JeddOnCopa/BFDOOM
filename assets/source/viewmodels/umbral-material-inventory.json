@@ -1,0 +1,51 @@
+{
+  "uv": {
+    "triángulos": 2596,
+    "degenerados_3d": 72,
+    "área_uv": 0.631837,
+    "cobertura_a_512": 0.632717,
+    "solapamientos_muestreados": 0
+  },
+  "bytes_png": {
+    "512": {
+      "base-color": 135736,
+      "roughness": 148213,
+      "metallic": 17729,
+      "normal": 340675
+    },
+    "1024": {
+      "base-color": 363975,
+      "roughness": 411499,
+      "metallic": 44490,
+      "normal": 1109349
+    }
+  },
+  "error_reducción_1024_a_512": {
+    "base-color": {
+      "MAE_0_a_1": 0.000278,
+      "P95_0_a_1": 0.001961
+    },
+    "roughness": {
+      "MAE_0_a_1": 0.001131,
+      "P95_0_a_1": 0.002941
+    },
+    "metallic": {
+      "MAE_0_a_1": 0.0,
+      "P95_0_a_1": 0.0
+    },
+    "normal": {
+      "MAE_0_a_1": 0.004595,
+      "P95_0_a_1": 0.012745
+    }
+  },
+  "formatos": {
+    "base-color": "sRGB",
+    "roughness": "lineal",
+    "metallic": "lineal",
+    "normal": "lineal, tangente +Y"
+  },
+  "presupuesto_R_G_B_RGB_sin_mips": {
+    "512": 2097152,
+    "1024": 8388608
+  }
+}
