@@ -1,0 +1,58 @@
+{
+  "umbral": {
+    "idle": 60,
+    "move": 24,
+    "sprint": 30,
+    "slide": 13,
+    "jump": 33,
+    "ads": 10,
+    "recoil": 12,
+    "reload": 45,
+    "equip": 15,
+    "unequip": 15,
+    "melee": 18,
+    "guard": 15
+  },
+  "escopeta": {
+    "idle": 60,
+    "move": 24,
+    "sprint": 30,
+    "slide": 13,
+    "jump": 33,
+    "ads": 10,
+    "recoil": 30,
+    "reload": 60,
+    "equip": 15,
+    "unequip": 15,
+    "melee": 18,
+    "guard": 15
+  },
+  "cuchillo": {
+    "idle": 60,
+    "move": 24,
+    "sprint": 30,
+    "slide": 13,
+    "jump": 33,
+    "ads": 10,
+    "recoil": 18,
+    "reload": 0,
+    "equip": 15,
+    "unequip": 15,
+    "melee": 18,
+    "guard": 15
+  },
+  "rifle": {
+    "idle": 60,
+    "move": 24,
+    "sprint": 30,
+    "slide": 13,
+    "jump": 33,
+    "ads": 10,
+    "recoil": 6,
+    "reload": 54,
+    "equip": 15,
+    "unequip": 15,
+    "melee": 18,
+    "guard": 15
+  }
+}
