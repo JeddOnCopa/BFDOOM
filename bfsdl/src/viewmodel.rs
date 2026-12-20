@@ -1333,6 +1333,7 @@ pub mod volume {
             moving: bool,
             height: u16,
             slide_ticks: u8,
+            contact_light: f32,
         ) -> Result<(), &'static str> {
             let slot = match pose.weapon {
                 Weapon::Pistol => 0,
@@ -1374,7 +1375,7 @@ pub mod volume {
                     u,
                     v,
                     pose.recoil,
-                    0.,
+                    contact_light,
                     0.,
                     5. + slot as f32,
                     nx,
@@ -1774,7 +1775,7 @@ pub mod volume {
             .enumerate()
             {
                 let idle = pose(weapon);
-                stream.prepare_ascension(idle, 10, false, 0, 0).unwrap();
+                stream.prepare_ascension(idle, 10, false, 0, 0, 0.).unwrap();
                 assert!(stream.vertices.iter().any(|v| v[8] == 0.));
                 assert!(stream.vertices.iter().any(|v| v[8] == 5. + slot as f32));
                 assert!(stream
@@ -1794,9 +1795,11 @@ pub mod volume {
                         true,
                         0,
                         0,
+                        0.75,
                     )
                     .unwrap();
                 assert_ne!(stream.vertices, baseline);
+                assert!(stream.vertices.iter().any(|v| v[8] >= 5. && v[6] == 0.75));
                 assert_eq!(stream.vertices.capacity(), capacity);
                 assert_eq!(stream.vertices.iter().any(|v| v[8] == 4.), slot != 2);
             }

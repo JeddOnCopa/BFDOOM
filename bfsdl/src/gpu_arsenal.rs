@@ -212,6 +212,11 @@ impl Arsenal {
                 moving,
                 player.height,
                 player.slide,
+                if effects {
+                    presentation.arsenal_contact_light()
+                } else {
+                    0.
+                },
             )?;
         } else {
             self.mesh.prepare(pose);

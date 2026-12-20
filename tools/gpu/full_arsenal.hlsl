@@ -51,7 +51,8 @@ float4 PSMain(Varying p) : SV_Target0 {
         float specular = pow(saturate(dot(normal,normalize(light - normalize(p.viewPosition)))),
                              lerp(40.0,5.0,base.a));
         rgb = saturate(base.rgb * (0.69 + 0.26 * diffuse + 0.13 * p.material.x)
-                       + specular * (0.06 + surface.a * 0.15));
+                       + specular * (0.06 + surface.a * 0.15)
+                       + p.material.y * float3(0.015,0.065,0.066));
     }
     float3 decoded = lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
     return float4(lerp(rgb, decoded, p.linearOutput),1);

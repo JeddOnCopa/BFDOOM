@@ -16,6 +16,7 @@ struct Effects {
     actors: [(u8, u8); MAX_ACTORS],
     recoil: u8,
     guard_impact: u8,
+    arsenal_contact: u8,
 }
 
 pub struct Presentation {
@@ -149,6 +150,7 @@ impl Presentation {
 
         let effect = &mut self.effects;
         effect.flash = effect.flash.saturating_sub(1);
+        effect.arsenal_contact = effect.arsenal_contact.saturating_sub(1);
         effect.swing = effect.swing.saturating_sub(1);
         effect.guard_impact = effect.guard_impact.saturating_sub(1);
         effect.hint_ticks = effect.hint_ticks.saturating_sub(1);
@@ -212,6 +214,10 @@ impl Presentation {
                     effect.guard_impact = 8;
                     None
                 }
+                WorldEvent::DoorOpened { .. } | WorldEvent::Collected(_) => {
+                    effect.arsenal_contact = 12;
+                    None
+                }
                 WorldEvent::DoorLocked => Some(1),
                 WorldEvent::Combat(Event::DryFire) => Some(3),
                 WorldEvent::Combat(Event::ReloadStarted) => Some(5),
@@ -232,6 +238,10 @@ impl Presentation {
         let world = world_view(&state, &self.effects, &self.explored, false);
         self.camera.observe(&world, now);
         self.stance.eye(&world, now);
+    }
+
+    pub fn arsenal_contact_light(&self) -> f32 {
+        f32::from(self.effects.arsenal_contact) / 12.
     }
 
     pub fn ads(&self) -> f64 {
