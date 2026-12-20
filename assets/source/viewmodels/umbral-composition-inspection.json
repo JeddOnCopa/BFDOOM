@@ -1,0 +1,50 @@
+{
+  "A": {
+    "Dominante": {
+      "Umbral | empuñadura esculpida": {
+        "contactos_hasta_0_002": 14,
+        "interiores_mas_0_002": 27,
+        "profundos_mas_0_01": 0,
+        "máximo": 0.008644
+      }
+    },
+    "Apoyo": {
+      "Umbral | armazón": {
+        "contactos_hasta_0_002": 12,
+        "interiores_mas_0_002": 22,
+        "profundos_mas_0_01": 0,
+        "máximo": 0.009144
+      },
+      "Umbral | empuñadura esculpida": {
+        "contactos_hasta_0_002": 14,
+        "interiores_mas_0_002": 21,
+        "profundos_mas_0_01": 0,
+        "máximo": 0.006626
+      }
+    }
+  },
+  "B": {
+    "Dominante": {
+      "Umbral | armazón": {
+        "contactos_hasta_0_002": 17,
+        "interiores_mas_0_002": 4,
+        "profundos_mas_0_01": 0,
+        "máximo": 0.002678
+      }
+    },
+    "Apoyo": {
+      "Umbral | empuñadura esculpida": {
+        "contactos_hasta_0_002": 25,
+        "interiores_mas_0_002": 32,
+        "profundos_mas_0_01": 0,
+        "máximo": 0.00714
+      },
+      "Umbral | marco inferior abierto": {
+        "contactos_hasta_0_002": 15,
+        "interiores_mas_0_002": 11,
+        "profundos_mas_0_01": 0,
+        "máximo": 0.005062
+      }
+    }
+  }
+}
