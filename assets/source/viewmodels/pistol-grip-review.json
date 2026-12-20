@@ -1,0 +1,352 @@
+{
+  "Dominante": {
+    "vertices": 2094,
+    "referencia": [
+      {
+        "pieza": 0,
+        "contactos_hasta_0_002": 33,
+        "interiores_mas_0_002": 658,
+        "profundos_mas_0_01": 595,
+        "profundidad_maxima": 0.073904
+      },
+      {
+        "pieza": 1,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 2,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 3,
+        "contactos_hasta_0_002": 39,
+        "interiores_mas_0_002": 439,
+        "profundos_mas_0_01": 355,
+        "profundidad_maxima": 0.088285
+      },
+      {
+        "pieza": 4,
+        "contactos_hasta_0_002": 3,
+        "interiores_mas_0_002": 12,
+        "profundos_mas_0_01": 6,
+        "profundidad_maxima": 0.014281
+      },
+      {
+        "pieza": 5,
+        "contactos_hasta_0_002": 6,
+        "interiores_mas_0_002": 10,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.006096
+      },
+      {
+        "pieza": 6,
+        "contactos_hasta_0_002": 4,
+        "interiores_mas_0_002": 4,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.006207
+      },
+      {
+        "pieza": 7,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 8,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 9,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 10,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 11,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      }
+    ],
+    "candidata": [
+      {
+        "pieza": 0,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 1,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 2,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 3,
+        "contactos_hasta_0_002": 12,
+        "interiores_mas_0_002": 5,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.005252
+      },
+      {
+        "pieza": 4,
+        "contactos_hasta_0_002": 2,
+        "interiores_mas_0_002": 1,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.003104
+      },
+      {
+        "pieza": 5,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 6,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 7,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 8,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 9,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 10,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 11,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      }
+    ]
+  },
+  "Apoyo": {
+    "vertices": 2094,
+    "referencia": [
+      {
+        "pieza": 0,
+        "contactos_hasta_0_002": 36,
+        "interiores_mas_0_002": 779,
+        "profundos_mas_0_01": 719,
+        "profundidad_maxima": 0.073805
+      },
+      {
+        "pieza": 1,
+        "contactos_hasta_0_002": 18,
+        "interiores_mas_0_002": 5,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.004757
+      },
+      {
+        "pieza": 2,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 3,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 4,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 5,
+        "contactos_hasta_0_002": 4,
+        "interiores_mas_0_002": 5,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.00823
+      },
+      {
+        "pieza": 6,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 7,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 8,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 9,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 10,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 11,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      }
+    ],
+    "candidata": [
+      {
+        "pieza": 0,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 1,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 2,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 3,
+        "contactos_hasta_0_002": 8,
+        "interiores_mas_0_002": 1,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.002496
+      },
+      {
+        "pieza": 4,
+        "contactos_hasta_0_002": 3,
+        "interiores_mas_0_002": 3,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.007759
+      },
+      {
+        "pieza": 5,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 6,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 7,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 8,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 9,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 10,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      },
+      {
+        "pieza": 11,
+        "contactos_hasta_0_002": 0,
+        "interiores_mas_0_002": 0,
+        "profundos_mas_0_01": 0,
+        "profundidad_maxima": 0.0
+      }
+    ]
+  }
+}
