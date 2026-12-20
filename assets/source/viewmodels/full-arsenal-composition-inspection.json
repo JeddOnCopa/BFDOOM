@@ -1,0 +1,38 @@
+{
+  "umbral": {
+    "1": {
+      "máximo": 0.010019,
+      "muestras_profundas": 1
+    },
+    "2": {
+      "máximo": 0.013539,
+      "muestras_profundas": 9
+    }
+  },
+  "escopeta": {
+    "1": {
+      "máximo": 0.0,
+      "muestras_profundas": 0
+    },
+    "2": {
+      "máximo": -0.0037,
+      "muestras_profundas": 0
+    }
+  },
+  "cuchillo": {
+    "1": {
+      "máximo": -0.004004,
+      "muestras_profundas": 0
+    }
+  },
+  "rifle": {
+    "1": {
+      "máximo": 0.0,
+      "muestras_profundas": 0
+    },
+    "2": {
+      "máximo": 0.012154,
+      "muestras_profundas": 9
+    }
+  }
+}
