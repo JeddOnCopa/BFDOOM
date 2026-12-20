@@ -1,54 +1,58 @@
 {
-  "umbral": {
-    "vértices gpu": 7620,
-    "triángulos gpu": 2540,
-    "png": {
-      "base-color": 135736,
-      "roughness": 148213,
-      "metallic": 17729,
-      "normal": 340675
-    }
-  },
-  "escopeta": {
-    "vértices gpu": 4776,
-    "triángulos gpu": 1592,
-    "png": {
-      "512-base-color": 146350,
-      "512-roughness": 150258,
-      "512-metallic": 14056,
-      "512-normal": 329632,
-      "1024-base-color": 408262,
-      "1024-roughness": 422547,
-      "1024-metallic": 35732,
-      "1024-normal": 1093595
-    }
-  },
-  "cuchillo": {
-    "vértices gpu": 3552,
-    "triángulos gpu": 1184,
-    "png": {
-      "512-base-color": 100825,
-      "512-roughness": 106630,
-      "512-metallic": 13011,
-      "512-normal": 260415,
-      "1024-base-color": 258626,
-      "1024-roughness": 294402,
-      "1024-metallic": 33206,
-      "1024-normal": 807444
-    }
-  },
-  "rifle": {
-    "vértices gpu": 6468,
-    "triángulos gpu": 2156,
-    "png": {
-      "512-base-color": 136372,
-      "512-roughness": 148612,
-      "512-metallic": 17462,
-      "512-normal": 323431,
-      "1024-base-color": 364888,
-      "1024-roughness": 407912,
-      "1024-metallic": 43156,
-      "1024-normal": 1065070
-    }
-  }
+    "umbral":  {
+                   "vértices gpu":  7620,
+                   "triángulos gpu":  2540,
+                   "png":  {
+                               "512-base-color":  135736,
+                               "512-roughness":  148213,
+                               "512-metallic":  17729,
+                               "512-normal":  340675,
+                               "1024-base-color":  363975,
+                               "1024-roughness":  411499,
+                               "1024-metallic":  44490,
+                               "1024-normal":  1109349
+                           }
+               },
+    "escopeta":  {
+                     "vértices gpu":  4776,
+                     "triángulos gpu":  1592,
+                     "png":  {
+                                 "512-base-color":  146350,
+                                 "512-roughness":  150258,
+                                 "512-metallic":  14056,
+                                 "512-normal":  329632,
+                                 "1024-base-color":  408262,
+                                 "1024-roughness":  422547,
+                                 "1024-metallic":  35732,
+                                 "1024-normal":  1093595
+                             }
+                 },
+    "cuchillo":  {
+                     "vértices gpu":  3552,
+                     "triángulos gpu":  1184,
+                     "png":  {
+                                 "512-base-color":  100825,
+                                 "512-roughness":  106630,
+                                 "512-metallic":  13011,
+                                 "512-normal":  260415,
+                                 "1024-base-color":  258626,
+                                 "1024-roughness":  294402,
+                                 "1024-metallic":  33206,
+                                 "1024-normal":  807444
+                             }
+                 },
+    "rifle":  {
+                  "vértices gpu":  6468,
+                  "triángulos gpu":  2156,
+                  "png":  {
+                              "512-base-color":  136372,
+                              "512-roughness":  148612,
+                              "512-metallic":  17462,
+                              "512-normal":  323431,
+                              "1024-base-color":  364888,
+                              "1024-roughness":  407912,
+                              "1024-metallic":  43156,
+                              "1024-normal":  1065070
+                          }
+              }
 }

@@ -61,7 +61,13 @@ for slot, (name, group) in enumerate(zip(SLOTS,groups)):
     if slot==0:
         atlas=bpy.data.objects["Umbral | Atlas 512"]
         images={key:bpy.data.images[f"umbral-512-{key}"] for key in CHANNELS}
-        texture_sizes={key:len(image.packed_file.data) for key,image in images.items()}
+        texture_sizes={}
+        for size in (512,1024):
+            for key in CHANNELS:
+                image=bpy.data.images[f"umbral-{size}-{key}"]
+                raw=image.packed_file.data
+                (OUT/f"umbral-{size}-{key}.png").write_bytes(raw)
+                texture_sizes[f"{size}-{key}"]=len(raw)
     else:
         scene.render.engine="CYCLES"
         scene.cycles.device="CPU"
