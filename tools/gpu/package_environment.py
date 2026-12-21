@@ -15,7 +15,7 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Arsenal-Alignment-Hotfix-Windows-x64"
+NAME = "ArithmeticWarfare-Genesis-Combat-Feedback-Restoration-Windows-x64"
 PROFILES = {
     "Full-Arsenal-60FPS": ("1280x720", "60", ("--arsenal-ascension-preview",)),
     "Full-Arsenal-120FPS": ("1280x720", "120", ("--arsenal-ascension-preview",)),
@@ -100,6 +100,17 @@ def capture_bmp(window, destination):
             release(None,dc)
 
 
+def flash_pixels(payload):
+    """Count bright amber core pixels near the muzzle in the composited frame."""
+    width, height = struct.unpack_from("<ii", payload, 18)
+    return sum(
+        r >= 235 and 145 <= g <= 225 and 60 <= b <= 140
+        for y in range(height * 3 // 10, height * 7 // 10, 2)
+        for x in range(width * 3 // 10, width * 7 // 10, 2)
+        for b, g, r, _ in (payload[54 + 4 * (y * width + x):58 + 4 * (y * width + x)],)
+    )
+
+
 def smoke(stage, report):
     binary = stage / EXE
     help_text = subprocess.check_output([binary, "--help"], text=True, timeout=15)
@@ -158,10 +169,26 @@ def smoke(stage, report):
                 key(window, 0x12, True)
                 time.sleep(.24)
                 snapshot(label+"-ads")
+                idle_file = report.with_name(label + "-ads.bmp")
+                background = flash_pixels(idle_file.read_bytes()) if idle_file.exists() else 0
+                samples = []
                 key(window, ord("F"), True)
-                time.sleep(.055)
-                snapshot(label+"-disparo")
+                for delay in (.023, .025, .025, .025):
+                    time.sleep(delay)
+                    snapshot(label + "-muestra")
+                    sample = report.with_name(label + "-muestra.bmp")
+                    if sample.exists():
+                        samples.append(sample.read_bytes())
+                        sample.unlink()
                 key(window, ord("F"), False)
+                if samples:
+                    flash = max(samples, key=flash_pixels)
+                    pixels = flash_pixels(flash) - background
+                    print(f"Destello visual {label}: {pixels} muestras nuevas del núcleo")
+                    if pixels > 0:
+                        report.with_name(label + "-disparo.bmp").write_bytes(flash)
+                time.sleep(.25)
+                snapshot(label + "-recuperacion")
                 key(window, 0x12, False)
                 time.sleep(.22)
             if not user32.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
@@ -237,7 +264,7 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# Arsenal Alignment Hotfix\n\n"
+            "# Combat Feedback Restoration\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
             "Play-Exploration.bat invoca explícitamente la exploración, que también usan los perfiles Full Arsenal.\n\n"
