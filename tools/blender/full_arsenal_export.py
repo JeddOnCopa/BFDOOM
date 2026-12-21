@@ -48,7 +48,10 @@ def export_mesh(obj):
     return len(values)//8,struct.pack(f"<{len(values)}f",*values)
 
 
-bpy.ops.wm.open_mainfile(filepath=str(ROOT/"assets/source/viewmodels/full-arsenal-models.blend"))
+ffac = "--ffac" in sys.argv
+source_blend = (OUT/"full-arsenal-contact-models.blend" if ffac
+                else ROOT/"assets/source/viewmodels/full-arsenal-models.blend")
+bpy.ops.wm.open_mainfile(filepath=str(source_blend))
 scene=bpy.context.scene
 graphics_engine=scene.render.engine
 groups=[bpy.data.collections[value] for value in COLLECTIONS]
@@ -58,7 +61,16 @@ textures=bytearray()
 meshes=bytearray(b"AWA1"+struct.pack("<I",4))
 report={}
 for slot, (name, group) in enumerate(zip(SLOTS,groups)):
-    if slot==0:
+    if ffac and slot in (0,2):
+        atlas = bpy.data.objects["Umbral | Atlas 512" if slot==0 else "AA | Atlas cuchillo"]
+        images = {key:bpy.data.images[f"{name}-512-{key}"] for key in CHANNELS}
+        texture_sizes = {}
+        for size in (512,1024):
+            for key in CHANNELS:
+                raw=bpy.data.images[f"{name}-{size}-{key}"].packed_file.data
+                (OUT/f"{name}-{size}-{key}.png").write_bytes(raw)
+                texture_sizes[f"{size}-{key}"]=len(raw)
+    elif slot==0:
         atlas=bpy.data.objects["Umbral | Atlas 512"]
         images={key:bpy.data.images[f"umbral-512-{key}"] for key in CHANNELS}
         texture_sizes={}
@@ -69,6 +81,18 @@ for slot, (name, group) in enumerate(zip(SLOTS,groups)):
                 (OUT/f"umbral-{size}-{key}.png").write_bytes(raw)
                 texture_sizes[f"{size}-{key}"]=len(raw)
     else:
+        if ffac:
+            for old_name in (f"AA | UV {name}",f"AA | Horneado 512 {name}"):
+                old=bpy.data.collections.get(old_name)
+                if old:
+                    for obj in list(old.objects):
+                        bpy.data.objects.remove(obj,do_unlink=True)
+                    bpy.data.collections.remove(old)
+            for size in (512,1024):
+                for key in CHANNELS:
+                    image=bpy.data.images.get(f"{name}-{size}-{key}")
+                    if image:
+                        bpy.data.images.remove(image,do_unlink=True)
         scene.render.engine="CYCLES"
         scene.cycles.device="CPU"
         scene.cycles.samples=1
