@@ -15,7 +15,7 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Full-Arsenal-Contact-Windows-x64"
+NAME = "ArithmeticWarfare-Genesis-Arsenal-Alignment-Hotfix-Windows-x64"
 PROFILES = {
     "Full-Arsenal-60FPS": ("1280x720", "60", ("--arsenal-ascension-preview",)),
     "Full-Arsenal-120FPS": ("1280x720", "120", ("--arsenal-ascension-preview",)),
@@ -41,6 +41,63 @@ def verify_pe(binary, linkage):
 def command(profile):
     size, fps, flags = PROFILES[profile]
     return ["--native-core-preview", *flags, "--resolution", size, "--fps", fps]
+
+
+def capture_bmp(window, destination):
+    """Capture the runner desktop's composited client rectangle without startup overhead."""
+    from ctypes import wintypes as w
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+
+    def bind(dll, name, result, *args):
+        method = getattr(dll,name)
+        method.restype, method.argtypes = result, args
+        return method
+
+    rect, origin = w.RECT(), w.POINT()
+    if not bind(user,"GetClientRect",w.BOOL,w.HWND,ctypes.POINTER(w.RECT))(window,ctypes.byref(rect)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not bind(user,"ClientToScreen",w.BOOL,w.HWND,ctypes.POINTER(w.POINT))(window,ctypes.byref(origin)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    width,height = rect.right,rect.bottom
+    if not (0 < width <= 4096 and 0 < height <= 4096):
+        raise ValueError("Invalid client rectangle")
+    acquire = bind(user,"GetDC",w.HDC,w.HWND)
+    release = bind(user,"ReleaseDC",ctypes.c_int,w.HWND,w.HDC)
+    create_dc = bind(gdi,"CreateCompatibleDC",w.HDC,w.HDC)
+    delete_dc = bind(gdi,"DeleteDC",w.BOOL,w.HDC)
+    make_bitmap = bind(gdi,"CreateCompatibleBitmap",w.HBITMAP,w.HDC,ctypes.c_int,ctypes.c_int)
+    destroy = bind(gdi,"DeleteObject",w.BOOL,w.HGDIOBJ)
+    select = bind(gdi,"SelectObject",w.HGDIOBJ,w.HDC,w.HGDIOBJ)
+    blit = bind(gdi,"BitBlt",w.BOOL,w.HDC,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,
+                w.HDC,ctypes.c_int,ctypes.c_int,w.DWORD)
+    pixels = bind(gdi,"GetDIBits",ctypes.c_int,w.HDC,w.HBITMAP,w.UINT,w.UINT,ctypes.c_void_p,
+                  ctypes.c_void_p,w.UINT)
+    dc = acquire(None)
+    target = create_dc(dc)
+    bitmap = make_bitmap(dc,width,height)
+    try:
+        if not (dc and target and bitmap):
+            raise ctypes.WinError(ctypes.get_last_error())
+        previous = select(target,bitmap)
+        try:
+            if not blit(target,0,0,width,height,dc,origin.x,origin.y,0x40CC0020):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            select(target,previous)
+        buffer = ctypes.create_string_buffer(width*height*4)
+        header = struct.pack("<IiiHHIIiiII",40,width,height,1,32,0,len(buffer),0,0,0,0)
+        info = ctypes.create_string_buffer(header)
+        if pixels(dc,bitmap,0,height,buffer,info,0) != height:
+            raise ctypes.WinError(ctypes.get_last_error())
+        destination.write_bytes(struct.pack("<2sIHHI",b"BM",54+len(buffer),0,0,54)+header+buffer.raw)
+    finally:
+        if bitmap:
+            destroy(bitmap)
+        if target:
+            delete_dc(target)
+        if dc:
+            release(None,dc)
 
 
 def smoke(stage, report):
@@ -84,26 +141,29 @@ def smoke(stage, report):
             key(window, ord("W"), True)
             time.sleep(1.04)
             key(window, ord("W"), False)
-            for slot in ("2", "3", "4"):
+            def snapshot(name):
+                try:
+                    capture_bmp(window,report.with_name(name+".bmp"))
+                except (OSError, ValueError, AttributeError) as error:
+                    print(f"Captura auxiliar {name}: {error}")
+
+            for slot,label in (("1","umbral"),("2","sima"),("3","linde"),("4","estrato")):
                 key(window, ord(slot), True)
-                time.sleep(.09)
+                time.sleep(.08)
                 key(window, ord(slot), False)
-                time.sleep(.48)
-            key(window, ord("F"), True)
-            time.sleep(.08)
-            key(window, ord("F"), False)
-            key(window, 0x12, True)  # Left Alt with mapped scan code.
-            time.sleep(.25)
-            try:
-                capture = subprocess.run([
-                    "pwsh", "-NoProfile", "-File",
-                    str(Path(__file__).resolve().with_name("capture_arsenal.ps1")), str(window),
-                    str(report.with_name("arsenal-window.png").resolve()),
-                ], capture_output=True, text=True, timeout=7)
-                if capture.returncode:
-                    print(f"Runner window capture unavailable: {capture.stderr.strip()}")
-            except subprocess.TimeoutExpired:
-                print("Runner window capture timed out")
+                time.sleep(.50)
+                snapshot(label+"-reposo")
+                if slot=="3":
+                    continue
+                key(window, 0x12, True)
+                time.sleep(.24)
+                snapshot(label+"-ads")
+                key(window, ord("F"), True)
+                time.sleep(.055)
+                snapshot(label+"-disparo")
+                key(window, ord("F"), False)
+                key(window, 0x12, False)
+                time.sleep(.22)
             if not user32.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
                 raise ctypes.WinError(ctypes.get_last_error())
             stdout, stderr = gpu.communicate(timeout=5)
@@ -121,8 +181,20 @@ def smoke(stage, report):
             or float(elapsed[1]) >= 18 or "assertion" in status.lower()
             or "panicked" in status.lower() or "gpu_pending_final=0" not in stderr):
         raise ValueError("Exploration did not submit frames and close cleanly through WM_CLOSE")
-    if not slots or int(slots[1], 16) != 15:
+    if not slots or int(slots[1],16)!=15:
         raise ValueError("D3D12 smoke must submit all four arsenal slots")
+    for label in ("ads","lit"):
+        mask=re.search(rf"gpu_arsenal_{label}=([0-9a-f]+)",stderr)
+        if not mask or int(mask[1],16)!=11:
+            raise ValueError(f"D3D12 smoke must exercise {label} for the three firearms")
+    for resolution,rate in (("960x540","60"),("960x540","120"),("1280x720","120")):
+        settings=["--native-core-preview","--arsenal-ascension-preview","--resolution",resolution,
+                  "--fps",rate,"--seconds","2","--no-mouse"]
+        probe=subprocess.run([binary,*settings],cwd=stage,text=True,capture_output=True,timeout=20,check=True)
+        if "gpu_pending_final=0" not in probe.stderr or "assertion" in probe.stderr.lower():
+            raise ValueError(f"GPU probe did not close cleanly: {resolution} @ {rate}")
+        with report.open("a",encoding="utf-8") as stream:
+            stream.write(f"\nD3D12 {resolution} @ {rate}: exit 0\n{probe.stderr}")
     dummy = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
     result = subprocess.run([binary, *command("Software-Reference"), "--seconds", "2", "--no-mouse"],
                             cwd=stage, env=dummy, text=True, capture_output=True, timeout=15, check=True)
@@ -165,7 +237,7 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# First Full Arsenal Contact\n\n"
+            "# Arsenal Alignment Hotfix\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
             "Play-Exploration.bat invoca explícitamente la exploración, que también usan los perfiles Full Arsenal.\n\n"

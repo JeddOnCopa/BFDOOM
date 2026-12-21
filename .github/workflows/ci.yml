@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches-ignore: [validation/bfengine-v0.10.1, validation/bfengine-v0.10.2, validation/bfengine-v0.10.3, validation/arithmetic-warfare-native-ascension-precision, validation/arithmetic-warfare-anatomical-ascension, validation/arithmetic-warfare-gpu-foundation, validation/arithmetic-warfare-gpu-environment, validation/arithmetic-warfare-full-arsenal-contact]
+    branches-ignore: [validation/bfengine-v0.10.1, validation/bfengine-v0.10.2, validation/bfengine-v0.10.3, validation/arithmetic-warfare-native-ascension-precision, validation/arithmetic-warfare-anatomical-ascension, validation/arithmetic-warfare-gpu-foundation, validation/arithmetic-warfare-gpu-environment, validation/arithmetic-warfare-full-arsenal-contact, validation/arithmetic-warfare-arsenal-alignment-hotfix]
   pull_request:
   workflow_dispatch:
     inputs:
