@@ -104,7 +104,7 @@ def flash_pixels(payload):
     """Count bright amber core pixels near the muzzle in the composited frame."""
     width, height = struct.unpack_from("<ii", payload, 18)
     return sum(
-        r >= 235 and 145 <= g <= 225 and 60 <= b <= 140
+        r >= 245 and ((145 <= g <= 165 and 40 <= b <= 58) or (214 <= g <= 235 and 130 <= b <= 155))
         for y in range(height * 3 // 10, height * 7 // 10, 2)
         for x in range(width * 3 // 10, width * 7 // 10, 2)
         for b, g, r, _ in (payload[54 + 4 * (y * width + x):58 + 4 * (y * width + x)],)
