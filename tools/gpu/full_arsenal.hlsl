@@ -32,7 +32,20 @@ float4 PSMain(Varying p) : SV_Target0 {
     if (p.material.w < 0.5) {
         rgb = saturate(atlas.Sample(surfaceSampler, float3(p.uv, 0)).rgb * p.material.x + p.material.y + p.material.z * float3(.21,.12,.045));
     } else if (p.material.w < 4.5) {
-        rgb = p.material.rgb;
+        // An uneven plume with a compact core and stepped amber edges.
+        // Discard the empty parts of the quad before they can write depth.
+        float2 uv = floor(p.uv * 19.0 + 0.5) / 19.0;
+        float seed = p.material.y;
+        float2 bend = float2(uv.x + 0.23 * uv.y * uv.y - 0.12, uv.y);
+        float body = 1.0 - length(bend * float2(1.46, 1.08));
+        float curl = 0.74 - length((uv - float2(-0.33, -0.39)) * float2(1.85, 1.42));
+        float ripple = 0.08 * sin(uv.y * 15.0 + uv.x * 8.0 + seed);
+        float density = max(body, curl) + ripple;
+        clip(density - 0.11);
+        float energy = saturate(density * (0.63 + 0.37 * p.material.x));
+        rgb = energy > 0.61 ? float3(1.0, 0.88, 0.56)
+            : energy > 0.33 ? float3(1.0, 0.60, 0.19)
+            : float3(0.80, 0.31, 0.08);
     } else if (p.material.w < 4.75) {
         uint2 pixel = uint2(p.clip.xy);
         float threshold = float((pixel.x % 2u) + 2u * (pixel.y % 2u)) * 0.25;

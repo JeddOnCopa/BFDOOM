@@ -1394,48 +1394,37 @@ pub mod volume {
                 ]);
             }
             if slot != 2 && flash > 0.08 {
+                // Place the plume beyond the barrel in the same depth space
+                // as the weapon and hands. The iron sights can occlude it.
                 let muzzle = transform.apply([
                     0.,
                     [0.085, 0.11, 0., 0.14][slot],
-                    [2.30, 2.94, 0., 3.18][slot],
+                    [2.36, 3.01, 0., 3.26][slot],
                 ]);
                 if muzzle[2] > 0.15 {
-                    // Keep the projected muzzle anchor while pulling the graphic
-                    // into the foreground so the rear of the viewmodel cannot hide it.
-                    let center = [muzzle[0] / muzzle[2], muzzle[1] / muzzle[2]];
-                    let size = [0.083, 0.119, 0., 0.101][slot] * flash.sqrt();
-                    for (reach, tint) in [(1., [1., 0.34, 0.06]), (0.55, [1., 0.82, 0.40])] {
-                        let z = if reach == 1. { 0.18 } else { 0.17 };
-                        let rays = [
-                            [-1., -0.25],
-                            [-0.22, -0.43],
-                            [0., -1.32],
-                            [0.24, -0.40],
-                            [1., -0.20],
-                            [0.35, 0.02],
-                            [0.51, 0.55],
-                            [0., 0.22],
-                            [-0.53, 0.55],
-                            [-0.33, 0.02],
-                        ];
-                        for i in 0..rays.len() {
-                            for [x, y] in [[0., 0.], rays[i], rays[(i + 1) % rays.len()]] {
-                                self.vertices.push([
-                                    (center[0] + x * size * reach) * z,
-                                    (center[1] + y * size * reach) * z,
-                                    z,
-                                    0.,
-                                    0.,
-                                    tint[0],
-                                    tint[1],
-                                    tint[2],
-                                    4.,
-                                    0.,
-                                    0.,
-                                    0.,
-                                ]);
-                            }
-                        }
+                    let size = [0.115, 0.178, 0., 0.150][slot] * flash.sqrt();
+                    for [u, v] in [
+                        [-1., -1.],
+                        [1., -1.],
+                        [1., 1.],
+                        [-1., -1.],
+                        [1., 1.],
+                        [-1., 1.],
+                    ] {
+                        self.vertices.push([
+                            muzzle[0] + u * size,
+                            muzzle[1] + (v * 1.25 - [0.62, 0.62, 0., 1.05][slot]) * size,
+                            muzzle[2],
+                            u,
+                            v,
+                            flash,
+                            slot as f32,
+                            0.,
+                            4.,
+                            0.,
+                            0.,
+                            0.,
+                        ]);
                     }
                 }
             }
@@ -1878,7 +1867,10 @@ pub mod volume {
                 assert_ne!(stream.vertices, baseline);
                 assert!(stream.vertices.iter().any(|v| v[8] >= 5. && v[6] == 0.75));
                 assert_eq!(stream.vertices.capacity(), capacity);
-                assert_eq!(stream.vertices.iter().any(|v| v[8] == 4.), slot != 2);
+                let plume: Vec<_> = stream.vertices.iter().filter(|v| v[8] == 4.).collect();
+                assert_eq!(plume.len(), if slot == 2 { 0 } else { 6 });
+                assert!(plume.iter().all(|v| v[2] > 1. && v[5] == 1.));
+                assert!(!baseline.iter().any(|v| v[8] == 4.));
             }
         }
 
