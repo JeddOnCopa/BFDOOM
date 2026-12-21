@@ -463,9 +463,11 @@ mod tests {
             }
         }
         assert_eq!(idle[2], pixels(2, 20, 0.0, false));
-        assert!(!pixels(2, 0, 0.8, false)
-            .iter()
-            .any(|(_, _, rgb)| *rgb == [255, 247, 192]));
+        assert!(
+            !pixels(2, 0, 0.8, false)
+                .iter()
+                .any(|(_, _, rgb)| *rgb == [255, 247, 192])
+        );
     }
     #[test]
     fn projected_grip_and_muzzle_converge_on_ads_center() {
@@ -1323,7 +1325,7 @@ pub mod volume {
             let models = ascension_models()?;
             let max_vertices = models.iter().map(Vec::len).max().unwrap_or(0);
             let hands = ascension_hands()?;
-            Ok(Self::capacity().max(hands.faces.len() * 6) + max_vertices)
+            Ok(Self::capacity().max(hands.faces.len() * 6) + max_vertices + 2048)
         }
 
         pub fn prepare_ascension(
@@ -1335,6 +1337,7 @@ pub mod volume {
             slide_ticks: u8,
             contact_light: f32,
             shot_light: f32,
+            flash: f32,
         ) -> Result<(), &'static str> {
             let slot = match pose.weapon {
                 Weapon::Pistol => 0,
@@ -1390,20 +1393,50 @@ pub mod volume {
                     nz,
                 ]);
             }
-            if slot != 2 && shot_light > 0.22 {
-                let z = [2.30, 2.94, 0., 3.18][slot];
-                let glow = [0.09, 0.13, 0., 0.11][slot] * shot_light;
-                for [x, y] in [
-                    [0., -1.],
-                    [-1., 0.],
-                    [0., 1.],
-                    [0., -1.],
-                    [0., 1.],
-                    [1., 0.],
-                ] {
-                    let [x, y, z] = transform.apply([x * glow, 0.08 + y * glow, z]);
-                    self.vertices
-                        .push([x, y, z, 0., 0., 1., 0.54, 0.18, 4., 0., 0., 0.]);
+            if slot != 2 && flash > 0.08 {
+                let muzzle = transform.apply([
+                    0.,
+                    [0.085, 0.11, 0., 0.14][slot],
+                    [2.30, 2.94, 0., 3.18][slot],
+                ]);
+                if muzzle[2] > 0.15 {
+                    // Keep the projected muzzle anchor while pulling the graphic
+                    // into the foreground so the rear of the viewmodel cannot hide it.
+                    let center = [muzzle[0] / muzzle[2], muzzle[1] / muzzle[2]];
+                    let size = [0.083, 0.119, 0., 0.101][slot] * flash.sqrt();
+                    for (reach, tint) in [(1., [1., 0.34, 0.06]), (0.55, [1., 0.82, 0.40])] {
+                        let z = if reach == 1. { 0.18 } else { 0.17 };
+                        let rays = [
+                            [-1., -0.25],
+                            [-0.22, -0.43],
+                            [0., -1.32],
+                            [0.24, -0.40],
+                            [1., -0.20],
+                            [0.35, 0.02],
+                            [0.51, 0.55],
+                            [0., 0.22],
+                            [-0.53, 0.55],
+                            [-0.33, 0.02],
+                        ];
+                        for i in 0..rays.len() {
+                            for [x, y] in [[0., 0.], rays[i], rays[(i + 1) % rays.len()]] {
+                                self.vertices.push([
+                                    (center[0] + x * size * reach) * z,
+                                    (center[1] + y * size * reach) * z,
+                                    z,
+                                    0.,
+                                    0.,
+                                    tint[0],
+                                    tint[1],
+                                    tint[2],
+                                    4.,
+                                    0.,
+                                    0.,
+                                    0.,
+                                ]);
+                            }
+                        }
+                    }
                 }
             }
             Ok(())
@@ -1814,14 +1847,16 @@ pub mod volume {
             {
                 let idle = pose(weapon);
                 stream
-                    .prepare_ascension(idle, 10, false, 0, 0, 0., 0.)
+                    .prepare_ascension(idle, 10, false, 0, 0, 0., 0., 0.)
                     .unwrap();
                 assert!(stream.vertices.iter().any(|v| v[8] == 0.));
                 assert!(stream.vertices.iter().any(|v| v[8] == 5. + slot as f32));
-                assert!(stream
-                    .vertices
-                    .iter()
-                    .all(|v| v.iter().all(|x| x.is_finite())));
+                assert!(
+                    stream
+                        .vertices
+                        .iter()
+                        .all(|v| v.iter().all(|x| x.is_finite()))
+                );
                 assert!(counts.insert(stream.vertices.len()));
                 let baseline = stream.vertices.clone();
                 stream
@@ -1836,6 +1871,7 @@ pub mod volume {
                         0,
                         0,
                         0.75,
+                        if slot == 2 { 0. } else { 1. },
                         if slot == 2 { 0. } else { 1. },
                     )
                     .unwrap();

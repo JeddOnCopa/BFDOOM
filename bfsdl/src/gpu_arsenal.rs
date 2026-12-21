@@ -1,5 +1,5 @@
 //! Experimental pistol and baked hands on the GPU environment pass.
-use super::{submission::Pending, Result};
+use super::{Result, submission::Pending};
 use bfsdl::GpuViewmodel;
 use sdl3::{gpu::*, video::Window};
 
@@ -11,6 +11,8 @@ pub(super) struct Arsenal {
     skin: Texture<'static>,
     sampler: Sampler,
     pipeline: GraphicsPipeline,
+    reticle: bfsdl::native::ReticleMotion,
+    reticle_slot: Option<usize>,
 }
 
 impl Arsenal {
@@ -187,6 +189,8 @@ impl Arsenal {
             skin,
             sampler,
             pipeline,
+            reticle: Default::default(),
+            reticle_slot: None,
         })
     }
 
@@ -197,6 +201,9 @@ impl Arsenal {
         sway: (f64, f64),
         vibration: f64,
         effects: bool,
+        size: (usize, usize),
+        fov: f64,
+        now: std::time::Instant,
     ) -> Result<bool> {
         let Some(pose) =
             presentation.gpu_pistol_pose(lab, sway, vibration, effects, self.ascension)
@@ -218,11 +225,51 @@ impl Arsenal {
                     0.
                 },
                 if effects {
-                    presentation.arsenal_shot_light()
+                    presentation.arsenal_flash(lab.combat().weapon().weapon, false)
                 } else {
                     0.
                 },
+                presentation.arsenal_flash(lab.combat().weapon().weapon, !effects),
             )?;
+            let state = lab.snapshot();
+            let slot = lab.combat().weapon().weapon.slot();
+            if self.reticle_slot != Some(slot) {
+                self.reticle = Default::default();
+                self.reticle_slot = Some(slot);
+            }
+            let radius = self.reticle.observe(state.spread, now);
+            let opacity = presentation.reticle_opacity() as f32;
+            if opacity > 0. && lab.outcome() == bfsdl::native_world::Outcome::Running {
+                let lens = bfsdl::native::Lens::new(size, 1, fov)?;
+                let pixels = &mut self.mesh.vertices;
+                let mut quad = |x: isize, y: isize, z: f32, rgb: [f32; 3]| {
+                    let unit = 2. * z / (1.68 * size.1 as f32);
+                    for (u, v) in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)] {
+                        pixels.push([
+                            (x + u) as f32 * unit,
+                            (y + v) as f32 * unit,
+                            z,
+                            opacity,
+                            0.,
+                            rgb[0],
+                            rgb[1],
+                            rgb[2],
+                            4.5,
+                            0.,
+                            0.,
+                            0.,
+                        ]);
+                    }
+                };
+                bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
+                    if opacity == 1. {
+                        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                            quad(x + dx, y + dy, 0.159, [18. / 255., 23. / 255., 31. / 255.]);
+                        }
+                    }
+                    quad(x, y, 0.155, [223. / 255., 246. / 255., 245. / 255.]);
+                });
+            }
         } else {
             self.mesh.prepare(pose);
         }

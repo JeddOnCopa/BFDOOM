@@ -1,8 +1,8 @@
 //! Native DDA and rasterization. No mutable access to the gameplay tape.
 
 use crate::{
-    bridge::{Actor, World, MAX_ACTORS},
-    hybrid::{self, put, Options},
+    bridge::{Actor, MAX_ACTORS, World},
+    hybrid::{self, Options, put},
     materials,
 };
 use std::time::{Duration, Instant};
@@ -185,15 +185,15 @@ impl EnemyPose {
 mod hostility;
 
 #[derive(Default)]
-struct ReticleMotion(Option<(f64, Instant)>);
+pub struct ReticleMotion(Option<(f64, Instant)>);
 
-fn sprint_opacity(sprint: f64) -> f64 {
+pub fn sprint_opacity(sprint: f64) -> f64 {
     let t = ((sprint - 0.45) / 0.30).clamp(0.0, 1.0);
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
 impl ReticleMotion {
-    fn observe(&mut self, radius: u8, now: Instant) -> f64 {
+    pub fn observe(&mut self, radius: u8, now: Instant) -> f64 {
         let target = f64::from(radius);
         let radius = self.0.map_or(target, |(previous, stamp)| {
             let elapsed = now.saturating_duration_since(stamp).as_secs_f64();
@@ -548,7 +548,7 @@ mod mouse_precision_tests {
     fn wrap_reversal_and_pitch_stops_do_not_jump() {
         let a = precise_look(255, 8, (0.75, 0.125));
         let b = precise_look(0, 8, (-0.25, 0.125));
-        assert!((a.0 .0 - b.0 .0).abs() < 1e-12 && (a.0 .1 - b.0 .1).abs() < 1e-12);
+        assert!((a.0.0 - b.0.0).abs() < 1e-12 && (a.0.1 - b.0.1).abs() < 1e-12);
         assert_eq!(a.1, 8.125);
         let mut controls = Controls::new(true);
         let mut packets = Vec::new();
@@ -1132,8 +1132,6 @@ impl Renderer {
 fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: f64, opacity: f64) {
     let (width, height) = lens.size;
     let view = height - 12;
-    let scale = (width / 320).max(1) as isize;
-    let gap = ((lens.focal * radius / 256.0).round() as isize).max(scale * 2);
     let mut pixel = |dx: isize, dy: isize| {
         let (x, y) = (width as isize / 2 + dx, view as isize / 2 + dy);
         if x > 0 && x < width as isize - 1 && y > 0 && y < view as isize - 1 {
@@ -1156,6 +1154,13 @@ fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: f64, opacity: f
             blend(rgb, x, y, [223, 246, 245]);
         }
     };
+    reticle_pixels(lens, slot, radius, pixel);
+}
+
+pub fn reticle_pixels(lens: Lens, slot: u8, radius: f64, mut pixel: impl FnMut(isize, isize)) {
+    let width = lens.size.0;
+    let scale = (width / 320).max(1) as isize;
+    let gap = ((lens.focal * radius / 256.0).round() as isize).max(scale * 2);
     pixel(0, 0);
     if slot == 2 {
         return;
@@ -1357,11 +1362,7 @@ fn kinetic_viewmodel(
     }
     let knife_guard = world.precise_vertical && slot == 2 && world.hud[3] != 0;
     let tilt = if slot == 2 {
-        if knife_guard {
-            -0.12
-        } else {
-            -0.35
-        }
+        if knife_guard { -0.12 } else { -0.35 }
     } else if sliding {
         0.63
     } else {
@@ -1428,11 +1429,7 @@ fn kinetic_viewmodel(
             projection.point(u, v)
         });
         let size = if world.precise_vertical && slot == 2 {
-            if knife_guard {
-                1.31
-            } else {
-                1.22
-            }
+            if knife_guard { 1.31 } else { 1.22 }
         } else {
             1.0
         };
@@ -1608,7 +1605,7 @@ fn weapon(world: &World<'_>, width: usize, view: usize, rgb: &mut [u8], effects:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::{tests::fixture, Layout};
+    use crate::bridge::{Layout, tests::fixture};
 
     #[test]
     fn frontal_wall_has_constant_perpendicular_depth_and_door_occludes() {

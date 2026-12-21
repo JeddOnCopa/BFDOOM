@@ -1,4 +1,4 @@
-use crate::bridge::{Actor, Terrain, World, MAX_ACTORS};
+use crate::bridge::{Actor, MAX_ACTORS, Terrain, World};
 use crate::combat_feedback::Feedback;
 use crate::native::{self, RenderPose, WeaponPose};
 use crate::native_core::{Event, Weapon};
@@ -18,6 +18,7 @@ struct Effects {
     guard_impact: u8,
     arsenal_contact: u8,
     arsenal_shot: u8,
+    arsenal_weapon: Option<Weapon>,
 }
 
 pub struct Presentation {
@@ -178,6 +179,7 @@ impl Presentation {
                 }
                 WorldEvent::Combat(Event::Attack { weapon }) => {
                     effect.arsenal_shot = 8;
+                    effect.arsenal_weapon = Some(weapon);
                     effect.flash = if weapon == Weapon::Rifle { 4 } else { 7 };
                     if weapon == Weapon::Rifle {
                         effect.recoil = effect.recoil.saturating_add(5).min(16);
@@ -200,11 +202,7 @@ impl Presentation {
                         let (fx, fy) = native::aim_vector(state.player.yaw);
                         let (forward, side) = (dx * fx + dy * fy, dy * fx - dx * fy);
                         if forward.abs() >= side.abs() {
-                            if forward >= 0.0 {
-                                1
-                            } else {
-                                3
-                            }
+                            if forward >= 0.0 { 1 } else { 3 }
                         } else if side >= 0.0 {
                             2
                         } else {
@@ -246,6 +244,22 @@ impl Presentation {
     pub fn arsenal_shot_light(&self) -> f32 {
         let level = f32::from(self.effects.arsenal_shot) / 8.;
         level * level
+    }
+
+    pub fn arsenal_flash(&self, weapon: Weapon, reduced: bool) -> f32 {
+        if self.effects.arsenal_weapon != Some(weapon) {
+            return 0.;
+        }
+        let light = self.arsenal_shot_light();
+        if reduced { light * 0.35 } else { light }
+    }
+
+    pub fn reticle_opacity(&self) -> f64 {
+        if self.ads >= 0.9 {
+            0.
+        } else {
+            native::sprint_opacity(self.sprint)
+        }
     }
 
     pub fn arsenal_contact_light(&self) -> f32 {
@@ -501,9 +515,14 @@ mod tests {
         view.step(&mut lab, input, now);
         assert_eq!(lab.combat().snapshot().magazine, initial - 1);
         assert_eq!(view.arsenal_shot_light(), 1.);
+        assert_eq!(view.arsenal_flash(Weapon::Pistol, false), 1.);
+        assert_eq!(view.arsenal_flash(Weapon::Pistol, true), 0.35);
+        assert_eq!(view.arsenal_flash(Weapon::Rifle, false), 0.);
+        assert_eq!(view.arsenal_flash(Weapon::Knife, false), 0.);
         for remaining in (0..8).rev() {
             view.step(&mut lab, TickInput::default(), now);
             assert_eq!(view.arsenal_shot_light(), (remaining as f32 / 8.).powi(2));
+            assert_eq!(view.arsenal_flash(Weapon::Pistol, false), view.arsenal_shot_light());
         }
     }
 
@@ -523,10 +542,12 @@ mod tests {
         );
         let previously_seen = explored;
         discover(lab.map(), lab.player().position, 128, 90.0, &mut explored);
-        assert!(previously_seen
-            .iter()
-            .zip(explored)
-            .all(|(before, after)| !*before || after));
+        assert!(
+            previously_seen
+                .iter()
+                .zip(explored)
+                .all(|(before, after)| !*before || after)
+        );
     }
 
     #[test]

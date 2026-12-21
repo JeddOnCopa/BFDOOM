@@ -491,6 +491,9 @@ pub(super) fn run(args: Args) -> Result<()> {
                             sway.sample(now),
                             args.weapon_vibration.unwrap_or(0.40),
                             !args.reduced_effects,
+                            (width as usize, height as usize),
+                            adjusted,
+                            now,
                         )? {
                             if let Err(error) = weapon.upload(&gpu, &command) {
                                 Pending::submit(&gpu, command)?.finish()?;
@@ -581,7 +584,11 @@ pub(super) fn run(args: Args) -> Result<()> {
     if let Some(mut fence) = pending.take() {
         fence.finish()?;
     }
-    eprintln!("gpu_shutdown_wait_cpu_us={} gpu_pending_peak={peak_pending} gpu_pending_final=0 gpu_busy_frames={gpu_busy_frames} gpu_elapsed_seconds={:.3}", start.elapsed().as_micros(), started.elapsed().as_secs_f64());
+    eprintln!(
+        "gpu_shutdown_wait_cpu_us={} gpu_pending_peak={peak_pending} gpu_pending_final=0 gpu_busy_frames={gpu_busy_frames} gpu_elapsed_seconds={:.3}",
+        start.elapsed().as_micros(),
+        started.elapsed().as_secs_f64()
+    );
     mouse.set_relative_mouse_mode(&window, false);
     acquired.report("gpu_acquire_cpu");
     encoded.report("gpu_render_encode_cpu");
@@ -591,7 +598,9 @@ pub(super) fn run(args: Args) -> Result<()> {
         clock.dropped()
     );
     if args.arsenal_ascension {
-        eprintln!("gpu_arsenal_slots={arsenal_slots:x} gpu_arsenal_ads={arsenal_ads:x} gpu_arsenal_lit={arsenal_lit:x}");
+        eprintln!(
+            "gpu_arsenal_slots={arsenal_slots:x} gpu_arsenal_ads={arsenal_ads:x} gpu_arsenal_lit={arsenal_lit:x}"
+        );
     }
     if frames == 0 {
         return Err("GPU preview submitted no frames".into());
