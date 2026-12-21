@@ -94,13 +94,16 @@ def smoke(stage, report):
             key(window, ord("F"), False)
             key(window, 0x12, True)  # Left Alt with mapped scan code.
             time.sleep(.25)
-            capture = subprocess.run([
-                "pwsh", "-NoProfile", "-File",
-                str(Path(__file__).resolve().with_name("capture_arsenal.ps1")), str(window),
-                str(report.with_name("arsenal-window.png").resolve()),
-            ], capture_output=True, text=True, timeout=5)
-            if capture.returncode:
-                print(f"Runner window capture unavailable: {capture.stderr.strip()}")
+            try:
+                capture = subprocess.run([
+                    "pwsh", "-NoProfile", "-File",
+                    str(Path(__file__).resolve().with_name("capture_arsenal.ps1")), str(window),
+                    str(report.with_name("arsenal-window.png").resolve()),
+                ], capture_output=True, text=True, timeout=7)
+                if capture.returncode:
+                    print(f"Runner window capture unavailable: {capture.stderr.strip()}")
+            except subprocess.TimeoutExpired:
+                print("Runner window capture timed out")
             if not user32.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
                 raise ctypes.WinError(ctypes.get_last_error())
             stdout, stderr = gpu.communicate(timeout=5)
