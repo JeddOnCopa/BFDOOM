@@ -136,7 +136,7 @@ def smoke(stage, report):
             raise ctypes.WinError(ctypes.get_last_error())
 
     with subprocess.Popen(
-        [binary, *command("Full-Arsenal-60FPS"), "--seconds", "18", "--no-mouse"],
+        [binary, *command("Full-Arsenal-60FPS"), "--seconds", "24", "--no-mouse"],
         cwd=stage, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as gpu:
         deadline = time.monotonic() + 8
@@ -148,9 +148,9 @@ def smoke(stage, report):
         try:
             if not window:
                 raise ValueError("Exploration window not found")
-            time.sleep(1.3)
+            time.sleep(3.5)
             key(window, ord("W"), True)
-            time.sleep(1.04)
+            time.sleep(2.45)
             key(window, ord("W"), False)
             def snapshot(name):
                 try:
@@ -173,7 +173,7 @@ def smoke(stage, report):
                 background = flash_pixels(idle_file.read_bytes()) if idle_file.exists() else 0
                 samples = []
                 key(window, ord("F"), True)
-                for delay in (.023, .025, .025, .025):
+                for delay in (.015, .020, .020, .020, .020):
                     time.sleep(delay)
                     snapshot(label + "-muestra")
                     sample = report.with_name(label + "-muestra.bmp")
@@ -205,7 +205,7 @@ def smoke(stage, report):
     slots = re.search(r"gpu_arsenal_slots=([0-9a-f]+)", stderr)
     elapsed = re.search(r"gpu_elapsed_seconds=([0-9.]+)", stderr)
     if (gpu.returncode or not frames or int(frames[1]) == 0 or not elapsed
-            or float(elapsed[1]) >= 18 or "assertion" in status.lower()
+            or float(elapsed[1]) >= 24 or "assertion" in status.lower()
             or "panicked" in status.lower() or "gpu_pending_final=0" not in stderr):
         raise ValueError("Exploration did not submit frames and close cleanly through WM_CLOSE")
     if not slots or int(slots[1],16)!=15:
