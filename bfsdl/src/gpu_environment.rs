@@ -301,6 +301,7 @@ pub(super) fn run(args: Args) -> Result<()> {
     let mut skipped_frames = 0;
     let mut arsenal_slots = 0u8;
     let mut arsenal_ads = 0u8;
+    let mut arsenal_lit = 0u8;
     'session: loop {
         let now = Instant::now();
         if args
@@ -471,7 +472,7 @@ pub(super) fn run(args: Args) -> Result<()> {
                             (state.yaw, state.pitch),
                             controls.look_fraction(),
                         );
-                    let uniforms = gpu_scene::camera_uniform(
+                    let mut uniforms = gpu_scene::camera_uniform(
                         origin,
                         eye,
                         direction,
@@ -502,6 +503,9 @@ pub(super) fn run(args: Args) -> Result<()> {
                     } else {
                         None
                     };
+                    if args.arsenal_ascension && !args.reduced_effects {
+                        uniforms[2][1] = presentation.arsenal_shot_light();
+                    }
                     command.push_vertex_uniform_data(0, &uniforms);
                     let color = ColorTargetInfo::default()
                         .with_texture(&image)
@@ -553,6 +557,9 @@ pub(super) fn run(args: Args) -> Result<()> {
                     if args.arsenal_ascension {
                         let bit = 1 << lab.combat().weapon().weapon.slot();
                         arsenal_slots |= bit;
+                        if !args.reduced_effects && presentation.arsenal_shot_light() > 0.2 {
+                            arsenal_lit |= bit;
+                        }
                         if presentation.ads() > 0.8 {
                             arsenal_ads |= bit;
                         }
@@ -584,7 +591,7 @@ pub(super) fn run(args: Args) -> Result<()> {
         clock.dropped()
     );
     if args.arsenal_ascension {
-        eprintln!("gpu_arsenal_slots={arsenal_slots:x} gpu_arsenal_ads={arsenal_ads:x}");
+        eprintln!("gpu_arsenal_slots={arsenal_slots:x} gpu_arsenal_ads={arsenal_ads:x} gpu_arsenal_lit={arsenal_lit:x}");
     }
     if frames == 0 {
         return Err("GPU preview submitted no frames".into());

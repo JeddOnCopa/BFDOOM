@@ -12,6 +12,7 @@ struct Varying {
     float3 uvLayer : TEXCOORD0;
     float distance : TEXCOORD1;
     nointerpolation float encode : TEXCOORD2;
+    nointerpolation float flash : TEXCOORD3;
 };
 Varying VSMain(Vertex v) {
     float3 rel = v.world - originPitch.xyz;
@@ -24,6 +25,7 @@ Varying VSMain(Vertex v) {
     p.uvLayer = v.uvLayer;
     p.distance = depth;
     p.encode = presentation.x;
+    p.flash = presentation.y;
     return p;
 }
 Texture2DArray<float4> surfaces : register(t0, space2);
@@ -31,7 +33,8 @@ SamplerState surfaceSampler : register(s0, space2);
 float4 PSMain(Varying p) : SV_Target0 {
     float3 albedo = surfaces.Sample(surfaceSampler, p.uvLayer).rgb;
     float shade = max(0.28, 1.0 / (1.0 + max(0.0,p.distance) * 0.10));
-    float3 litColor = saturate(albedo * shade);
+    float nearLight = saturate(1.0 - max(0., p.distance) / 6.0);
+    float3 litColor = saturate(albedo * shade + p.flash * nearLight * nearLight * float3(.18,.087,.03));
     float3 encoded = lerp(12.92 * litColor, 1.055 * pow(litColor,1.0/2.4)-0.055, step(0.0031308,litColor));
     return float4(lerp(litColor,encoded,p.encode),1);
 }

@@ -17,6 +17,7 @@ struct Effects {
     recoil: u8,
     guard_impact: u8,
     arsenal_contact: u8,
+    arsenal_shot: u8,
 }
 
 pub struct Presentation {
@@ -150,6 +151,7 @@ impl Presentation {
 
         let effect = &mut self.effects;
         effect.flash = effect.flash.saturating_sub(1);
+        effect.arsenal_shot = effect.arsenal_shot.saturating_sub(1);
         effect.arsenal_contact = effect.arsenal_contact.saturating_sub(1);
         effect.swing = effect.swing.saturating_sub(1);
         effect.guard_impact = effect.guard_impact.saturating_sub(1);
@@ -175,6 +177,7 @@ impl Presentation {
                     None
                 }
                 WorldEvent::Combat(Event::Attack { weapon }) => {
+                    effect.arsenal_shot = 8;
                     effect.flash = if weapon == Weapon::Rifle { 4 } else { 7 };
                     if weapon == Weapon::Rifle {
                         effect.recoil = effect.recoil.saturating_add(5).min(16);
@@ -238,6 +241,11 @@ impl Presentation {
         let world = world_view(&state, &self.effects, &self.explored, false);
         self.camera.observe(&world, now);
         self.stance.eye(&world, now);
+    }
+
+    pub fn arsenal_shot_light(&self) -> f32 {
+        let level = f32::from(self.effects.arsenal_shot) / 8.;
+        level * level
     }
 
     pub fn arsenal_contact_light(&self) -> f32 {
@@ -479,6 +487,25 @@ fn world_view<'a>(
 mod tests {
     use super::*;
     use crate::{native_core::Input, native_player::PlayerInput};
+
+    #[test]
+    fn arsenal_hotfix_light_follows_confirmed_shots_and_expires_after_eight_ticks() {
+        let mut lab = Lab::gunplay().unwrap();
+        let mut view = Presentation::default();
+        let now = Instant::now();
+        view.step(&mut lab, TickInput::default(), now);
+        assert_eq!(view.arsenal_shot_light(), 0.);
+        let initial = lab.combat().snapshot().magazine;
+        let mut input = TickInput::default();
+        input.combat.fire = true;
+        view.step(&mut lab, input, now);
+        assert_eq!(lab.combat().snapshot().magazine, initial - 1);
+        assert_eq!(view.arsenal_shot_light(), 1.);
+        for remaining in (0..8).rev() {
+            view.step(&mut lab, TickInput::default(), now);
+            assert_eq!(view.arsenal_shot_light(), (remaining as f32 / 8.).powi(2));
+        }
+    }
 
     #[test]
     fn minimap_discovers_object_in_front_and_keeps_wall_occlusion() {

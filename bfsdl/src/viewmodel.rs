@@ -1334,6 +1334,7 @@ pub mod volume {
             height: u16,
             slide_ticks: u8,
             contact_light: f32,
+            shot_light: f32,
         ) -> Result<(), &'static str> {
             let slot = match pose.weapon {
                 Weapon::Pistol => 0,
@@ -1363,8 +1364,14 @@ pub mod volume {
             for (position, adjustment) in transform.shift.iter_mut().zip(offset) {
                 *position += adjustment;
             }
+            let correction = ascension_alignment(slot, pose.ads);
+            transform.shift[0] += correction[0];
+            transform.shift[1] += correction[1];
             self.vertices.clear();
             hands.draw(slot, &pose, transform, &mut self.vertices);
+            for vertex in &mut self.vertices {
+                vertex[7] = shot_light;
+            }
             for &[x, y, z, u, v, nx, ny, nz] in &models[slot] {
                 let [x, y, z] = transform.apply([x, y, z]);
                 let [nx, ny, nz] = transform.direction([nx, ny, nz]);
@@ -1376,16 +1383,16 @@ pub mod volume {
                     v,
                     pose.recoil,
                     contact_light,
-                    0.,
+                    shot_light,
                     5. + slot as f32,
                     nx,
                     ny,
                     nz,
                 ]);
             }
-            if slot != 2 && pose.recoil > 0.50 {
+            if slot != 2 && shot_light > 0.22 {
                 let z = [2.30, 2.94, 0., 3.18][slot];
-                let glow = [0.09, 0.13, 0., 0.11][slot] * pose.recoil.min(1.);
+                let glow = [0.09, 0.13, 0., 0.11][slot] * shot_light;
                 for [x, y] in [
                     [0., -1.],
                     [-1., 0.],
@@ -1585,6 +1592,16 @@ pub mod volume {
         }
     }
 
+    fn ascension_alignment(slot: usize, ads: f32) -> [f32; 2] {
+        let blend = if slot == 2 { 0. } else { ads.clamp(0., 1.) };
+        let lowered = [0.105, 0.115, 0.092, 0.120][slot];
+        let rear_axis = [0.041, 0.071, 0.0, 0.110][slot];
+        [
+            -0.065 * (1. - blend),
+            lowered * (1. - blend) + rear_axis * blend,
+        ]
+    }
+
     fn ascension_offset(
         slot: usize,
         pose: &Pose,
@@ -1614,7 +1631,8 @@ pub mod volume {
         } else if pose.sliding {
             (3, 1. - f32::from(slide_ticks.min(13)) / 13.)
         } else if pose.ads > 0.5 {
-            (5, pose.ads * 0.5)
+            // Alignment follows the hand/weapon root rather than an extra ADS bob.
+            (5, 0.)
         } else if height != 0 {
             (4, (f32::from(height) / 256.).min(0.5))
         } else {
@@ -1759,6 +1777,26 @@ pub mod volume {
         }
 
         #[test]
+        fn arsenal_hotfix_calibrates_sights_and_lowering_across_presentations() {
+            for (slot, rear, front) in [
+                (0, [0.041, 1.345], [0.044, 2.035]),
+                (1, [0.071, 1.290], [0.071, 2.680]),
+                (3, [0.110, 1.380], [0.110, 2.560]),
+            ] {
+                let idle = ascension_alignment(slot, 0.);
+                let ads = ascension_alignment(slot, 1.);
+                assert!(idle[1] > 0.1 && ads[0] == 0.);
+                for view in [540., 720.] {
+                    let project = |[y, z]: [f32; 2]| (ads[1] - y) * 0.84 * view / z;
+                    assert!((project(rear) - project(front)).abs() < 1.);
+                }
+                let middle = ascension_alignment(slot, 0.5);
+                assert!((middle[1] - (idle[1] + ads[1]) * 0.5).abs() < 1e-6);
+            }
+            assert_eq!(ascension_alignment(2, 0.), ascension_alignment(2, 1.));
+        }
+
+        #[test]
         fn ascension_loads_four_distinct_meshes_and_shared_corrected_hands() {
             assert!(parse_ascension(b"AWA1").is_err());
             let mut stream = GpuViewmodel::default();
@@ -1775,7 +1813,9 @@ pub mod volume {
             .enumerate()
             {
                 let idle = pose(weapon);
-                stream.prepare_ascension(idle, 10, false, 0, 0, 0.).unwrap();
+                stream
+                    .prepare_ascension(idle, 10, false, 0, 0, 0., 0.)
+                    .unwrap();
                 assert!(stream.vertices.iter().any(|v| v[8] == 0.));
                 assert!(stream.vertices.iter().any(|v| v[8] == 5. + slot as f32));
                 assert!(stream
@@ -1796,6 +1836,7 @@ pub mod volume {
                         0,
                         0,
                         0.75,
+                        if slot == 2 { 0. } else { 1. },
                     )
                     .unwrap();
                 assert_ne!(stream.vertices, baseline);

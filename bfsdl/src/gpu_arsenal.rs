@@ -217,6 +217,11 @@ impl Arsenal {
                 } else {
                     0.
                 },
+                if effects {
+                    presentation.arsenal_shot_light()
+                } else {
+                    0.
+                },
             )?;
         } else {
             self.mesh.prepare(pose);

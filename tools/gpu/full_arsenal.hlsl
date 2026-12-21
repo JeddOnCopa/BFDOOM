@@ -30,7 +30,7 @@ SamplerState surfaceSampler : register(s0, space2);
 float4 PSMain(Varying p) : SV_Target0 {
     float3 rgb;
     if (p.material.w < 0.5) {
-        rgb = saturate(atlas.Sample(surfaceSampler, float3(p.uv, 0)).rgb * p.material.x + p.material.y);
+        rgb = saturate(atlas.Sample(surfaceSampler, float3(p.uv, 0)).rgb * p.material.x + p.material.y + p.material.z * float3(.21,.12,.045));
     } else if (p.material.w < 4.5) {
         rgb = p.material.rgb;
     } else {
@@ -52,7 +52,8 @@ float4 PSMain(Varying p) : SV_Target0 {
                              lerp(40.0,5.0,base.a));
         rgb = saturate(base.rgb * (0.69 + 0.26 * diffuse + 0.13 * p.material.x)
                        + specular * (0.06 + surface.a * 0.15)
-                       + p.material.y * float3(0.015,0.065,0.066));
+                       + p.material.y * float3(0.015,0.065,0.066)
+                       + p.material.z * float3(.32,.18,.065));
     }
     float3 decoded = lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
     return float4(lerp(rgb, decoded, p.linearOutput),1);
