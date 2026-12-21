@@ -29,7 +29,7 @@ jobs:
           python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib arsenal_hotfix
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib gunplay_reticle_tests
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib full_arsenal
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ascension_loads_four_distinct_meshes
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
       - name: Verify linkage and package
