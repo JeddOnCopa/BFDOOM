@@ -29,6 +29,7 @@ impl Scene {
         gpu: &sdl3::gpu::Device,
         window: &sdl3::video::Window,
         map: &bfsdl::native_map::Map,
+        combat_vfx: bool,
     ) -> Result<Self> {
         let start = Instant::now();
         let geometry = Environment::from_map(map);
@@ -41,7 +42,11 @@ impl Scene {
             .create_shader()
             .with_code(
                 ShaderFormat::DXBC,
-                include_bytes!("../assets/gpu/industrial.vert.dxbc"),
+                if combat_vfx {
+                    include_bytes!("../assets/gpu/combat_industrial.vert.dxbc")
+                } else {
+                    include_bytes!("../assets/gpu/industrial.vert.dxbc")
+                },
                 ShaderStage::Vertex,
             )
             .with_entrypoint(c"VSMain")
@@ -51,7 +56,11 @@ impl Scene {
             .create_shader()
             .with_code(
                 ShaderFormat::DXBC,
-                include_bytes!("../assets/gpu/industrial.frag.dxbc"),
+                if combat_vfx {
+                    include_bytes!("../assets/gpu/combat_industrial.frag.dxbc")
+                } else {
+                    include_bytes!("../assets/gpu/industrial.frag.dxbc")
+                },
                 ShaderStage::Fragment,
             )
             .with_entrypoint(c"PSMain")
@@ -235,7 +244,7 @@ impl Scene {
     }
 }
 
-pub(super) fn run(args: Args) -> Result<()> {
+pub(super) fn run(mut args: Args) -> Result<()> {
     use bfsdl::native_presentation::Presentation;
     use bfsdl::native_world::{Lab, Outcome};
     let movement = bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?;
@@ -243,6 +252,16 @@ pub(super) fn run(args: Args) -> Result<()> {
         Lab::exploration(movement)?
     } else {
         Lab::gunplay_with_movement(movement)?
+    };
+    let mut effects = if args.combat_vfx {
+        let mut config = bfsdl::combat_vfx::Config::load(args.graphics_config.as_deref())
+            .map_err(|error| error.to_string())?;
+        args.reduced_effects |= config.reduced;
+        config.reduced = args.reduced_effects;
+        lab.enable_surface_feedback();
+        Some(bfsdl::combat_vfx::Effects::new(config))
+    } else {
+        None
     };
     let mut presentation = Presentation::default();
     let size = args.size.unwrap_or((960, 540));
@@ -271,10 +290,10 @@ pub(super) fn run(args: Args) -> Result<()> {
             .with_format(TextureFormat::D16Unorm)
             .with_usage(TextureUsage::DEPTH_STENCIL_TARGET),
     )?;
-    let scene = Scene::new(&gpu, &window, lab.map())?;
+    let scene = Scene::new(&gpu, &window, lab.map(), args.combat_vfx)?;
     let mut arsenal = args
         .gpu_arsenal
-        .then(|| arsenal::Arsenal::new(&gpu, &window, args.arsenal_ascension))
+        .then(|| arsenal::Arsenal::new(&gpu, &window, args.arsenal_ascension, args.combat_vfx))
         .transpose()?;
     let mut sway = native::WeaponMotion::default();
     let mouse = sdl.mouse();
@@ -437,6 +456,20 @@ pub(super) fn run(args: Args) -> Result<()> {
                     Instant::now(),
                     controls.look_fraction(),
                 );
+                if let Some(effects) = &mut effects {
+                    effects.tick();
+                    for event in presentation.events() {
+                        match *event {
+                            bfsdl::native_world::WorldEvent::SurfaceImpact(impact) => {
+                                effects.emit(impact)
+                            }
+                            bfsdl::native_world::WorldEvent::DoorOpened { x, y } => {
+                                effects.door_opened(x, y)
+                            }
+                            _ => (),
+                        }
+                    }
+                }
                 if lab.outcome() != Outcome::Running {
                     mouse.set_relative_mouse_mode(&window, false);
                     break;
@@ -495,6 +528,14 @@ pub(super) fn run(args: Args) -> Result<()> {
                             adjusted,
                             now,
                         )? {
+                            if let Some(effects) = &effects {
+                                weapon.add_feedback(
+                                    presentation.feedback(),
+                                    (width as usize, height as usize),
+                                    args.reduced_effects,
+                                );
+                                weapon.add_world(effects, uniforms);
+                            }
                             if let Err(error) = weapon.upload(&gpu, &command) {
                                 Pending::submit(&gpu, command)?.finish()?;
                                 return Err(error);
@@ -508,6 +549,10 @@ pub(super) fn run(args: Args) -> Result<()> {
                     };
                     if args.arsenal_ascension && !args.reduced_effects {
                         uniforms[2][1] = presentation.arsenal_shot_light();
+                    }
+                    if let Some(effects) = &effects {
+                        uniforms[2][2] = f32::from(effects.config.shadow);
+                        uniforms[2][3] = f32::from(effects.config.ambient) / 100.;
                     }
                     command.push_vertex_uniform_data(0, &uniforms);
                     let color = ColorTargetInfo::default()
@@ -537,10 +582,6 @@ pub(super) fn run(args: Args) -> Result<()> {
                     }
                     scene.draw(&pass, lab.map());
                     if let Some(weapon) = draw_arsenal {
-                        gpu.set_viewport(
-                            &pass,
-                            Viewport::new(0., 0., width as f32, height as f32, 0., 0.5),
-                        );
                         let lens = [
                             1.68 * height as f32 / width as f32,
                             1.68,
@@ -548,7 +589,14 @@ pub(super) fn run(args: Args) -> Result<()> {
                             0.,
                         ];
                         command.push_vertex_uniform_data(0, &lens);
-                        weapon.draw(&pass);
+                        if args.combat_vfx {
+                            weapon.draw(&pass, true);
+                        }
+                        gpu.set_viewport(
+                            &pass,
+                            Viewport::new(0., 0., width as f32, height as f32, 0., 0.5),
+                        );
+                        weapon.draw(&pass, false);
                     }
                     gpu.end_render_pass(pass);
                     encoded.push(start.elapsed());
@@ -597,6 +645,12 @@ pub(super) fn run(args: Args) -> Result<()> {
         "gpu_frames={frames} missed={skipped_frames} dropped_ticks={} GPU timestamps unavailable",
         clock.dropped()
     );
+    if let Some(effects) = &effects {
+        eprintln!(
+            "gpu_vfx_contacts={} gpu_vfx_particles_peak={} gpu_vfx_marks_peak={}",
+            effects.contacts, effects.peak_particles, effects.peak_marks
+        );
+    }
     if args.arsenal_ascension {
         eprintln!(
             "gpu_arsenal_slots={arsenal_slots:x} gpu_arsenal_ads={arsenal_ads:x} gpu_arsenal_lit={arsenal_lit:x}"

@@ -1,0 +1,10 @@
+version = 1
+particles_enabled = true
+max_particles = 192
+max_decals = 48
+decal_ticks = 600
+intensity_percent = 90
+shadow_quality = 1
+ambient_percent = 105
+reduced_effects = false
+atlas_size = 512

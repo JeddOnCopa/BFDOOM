@@ -1,4 +1,4 @@
-use crate::bridge::{World, MAX_ACTORS};
+use crate::bridge::{MAX_ACTORS, World};
 
 const DAMAGE_TICKS: u16 = 18;
 const HIT_TICKS: u16 = 7;
@@ -107,6 +107,21 @@ impl Feedback {
             self.damage.is_some_and(|(_, side)| side != 0),
             self.hit.is_some(),
         ]
+    }
+
+    pub fn gpu_pulses(&self) -> (f32, f32, u8, bool) {
+        let hit = self.hit.map_or(0., |start| {
+            f32::from(HIT_TICKS.saturating_sub(self.tick.wrapping_sub(start)))
+                / f32::from(HIT_TICKS)
+        });
+        let (damage, side) = self.damage.map_or((0., 0), |(start, side)| {
+            (
+                f32::from(DAMAGE_TICKS.saturating_sub(self.tick.wrapping_sub(start)))
+                    / f32::from(DAMAGE_TICKS),
+                side,
+            )
+        });
+        (hit, damage, side, self.health == CRITICAL_HP)
     }
 
     pub fn draw(&self, rgb: &mut [u8], (w, h): (usize, usize), reduced: bool, mono: bool) {

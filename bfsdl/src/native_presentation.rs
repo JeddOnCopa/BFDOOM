@@ -269,6 +269,10 @@ impl Presentation {
     pub fn ads(&self) -> f64 {
         self.ads
     }
+    pub fn feedback(&self) -> &crate::combat_feedback::Feedback {
+        &self.feedback
+    }
+
     pub fn events(&self) -> &[WorldEvent] {
         &self.events
     }
@@ -522,7 +526,10 @@ mod tests {
         for remaining in (0..8).rev() {
             view.step(&mut lab, TickInput::default(), now);
             assert_eq!(view.arsenal_shot_light(), (remaining as f32 / 8.).powi(2));
-            assert_eq!(view.arsenal_flash(Weapon::Pistol, false), view.arsenal_shot_light());
+            assert_eq!(
+                view.arsenal_flash(Weapon::Pistol, false),
+                view.arsenal_shot_light()
+            );
         }
     }
 

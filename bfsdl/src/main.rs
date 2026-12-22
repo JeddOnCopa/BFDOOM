@@ -10,13 +10,13 @@ use bfvm::{
     live::Clock,
     vm::{Stop, Vm},
 };
-use font8x8::{UnicodeFonts, BASIC_FONTS};
+use font8x8::{BASIC_FONTS, UnicodeFonts};
 use sdl3::{
     event::{Event, WindowEvent},
     keyboard::Keycode,
     mouse::MouseButton,
     pixels::{Color, PixelFormat},
-    render::{create_renderer, FRect, ScaleMode, Texture, WindowCanvas},
+    render::{FRect, ScaleMode, Texture, WindowCanvas, create_renderer},
 };
 use std::{
     collections::VecDeque,
@@ -41,6 +41,8 @@ struct Args {
     gpu_exploration: bool,
     gpu_arsenal: bool,
     arsenal_ascension: bool,
+    combat_vfx: bool,
+    graphics_config: Option<PathBuf>,
     anatomical_preview: bool,
     bindings: Option<PathBuf>,
     movement_config: Option<PathBuf>,
@@ -74,7 +76,9 @@ fn options() -> Result<Option<Args>> {
     while let Some(value) = raw.next() {
         match value.to_str() {
             Some("--help" | "-h") => {
-                println!("usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE");
+                println!(
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                );
                 return Ok(None);
             }
             Some("--movement-config") => {
@@ -89,6 +93,14 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--gpu-preview") => args.gpu_preview = true,
+            Some("--combat-vfx-preview") => args.combat_vfx = true,
+            Some("--graphics-config") => {
+                args.graphics_config = Some(
+                    raw.next()
+                        .ok_or("--graphics-config requires a TOML file")?
+                        .into(),
+                );
+            }
             Some("--arsenal-ascension-preview") => args.arsenal_ascension = true,
             Some("--gpu-arsenal") => args.gpu_arsenal = true,
             Some("--gpu-exploration") => args.gpu_exploration = true,
@@ -177,7 +189,7 @@ fn options() -> Result<Option<Args>> {
                 args.seconds = Some(duration);
             }
             Some(option) if option.starts_with('-') => {
-                return Err(format!("unknown option {option}").into())
+                return Err(format!("unknown option {option}").into());
             }
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
@@ -186,7 +198,12 @@ fn options() -> Result<Option<Args>> {
     if args.size == Some((1280, 720)) && !args.native_core_preview {
         return Err("1280x720 requires --native-core-preview".into());
     }
+    if args.graphics_config.is_some() && !args.combat_vfx {
+        return Err("--graphics-config requires --combat-vfx-preview".into());
+    }
     args.gpu_exploration |= args.arsenal_ascension;
+    args.arsenal_ascension |= args.combat_vfx;
+    args.gpu_preview |= args.combat_vfx;
     args.gpu_preview |= args.gpu_exploration;
     args.gpu_arsenal |= args.arsenal_ascension;
     if args.gpu_arsenal && !args.gpu_preview {
@@ -502,7 +519,7 @@ fn menu(
                         }
                         Keycode::Return | Keycode::Space => nav.activate(),
                         Keycode::Escape if nav.screen() == interface::Screen::Main => {
-                            return Ok(Effect::Exit)
+                            return Ok(Effect::Exit);
                         }
                         Keycode::Escape => nav.dispatch(Action::Back),
                         _ => Effect::None,
@@ -1162,10 +1179,14 @@ fn run(args: Args, mut nav: Option<&mut Navigation>) -> Result<Effect> {
     let active = finished_at
         .unwrap_or_else(Instant::now)
         .duration_since(start);
-    eprintln!("seconds={:.3} active_seconds={:.3} frames={frames} fps={:.2} ticks={ticks} dropped_wall_ticks={} retained_vm_bytes={} finished={finished}",
-        start.elapsed().as_secs_f64(), active.as_secs_f64(),
+    eprintln!(
+        "seconds={:.3} active_seconds={:.3} frames={frames} fps={:.2} ticks={ticks} dropped_wall_ticks={} retained_vm_bytes={} finished={finished}",
+        start.elapsed().as_secs_f64(),
+        active.as_secs_f64(),
         frames as f64 / active.as_secs_f64().max(f64::EPSILON),
-        clock.dropped(), program.retained_bytes() + vm.tape.bytes().len());
+        clock.dropped(),
+        program.retained_bytes() + vm.tape.bytes().len()
+    );
     update.report("tick_batch");
     render.report("brainfuck_render");
     present.report("sdl_present");

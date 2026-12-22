@@ -6,6 +6,7 @@ use sdl3::{gpu::*, video::Window};
 pub(super) struct Arsenal {
     mesh: GpuViewmodel,
     ascension: bool,
+    world_start: usize,
     vertices: Buffer,
     transfer: TransferBuffer,
     skin: Texture<'static>,
@@ -16,13 +17,22 @@ pub(super) struct Arsenal {
 }
 
 impl Arsenal {
-    pub(super) fn new(gpu: &Device, window: &Window, ascension: bool) -> Result<Self> {
-        let vertex_shader: &[u8] = if ascension {
+    pub(super) fn new(
+        gpu: &Device,
+        window: &Window,
+        ascension: bool,
+        combat_vfx: bool,
+    ) -> Result<Self> {
+        let vertex_shader: &[u8] = if combat_vfx {
+            include_bytes!("../assets/gpu/combat_arsenal.vert.dxbc")
+        } else if ascension {
             include_bytes!("../assets/gpu/full_arsenal.vert.dxbc")
         } else {
             include_bytes!("../assets/gpu/arsenal.vert.dxbc")
         };
-        let fragment_shader: &[u8] = if ascension {
+        let fragment_shader: &[u8] = if combat_vfx {
+            include_bytes!("../assets/gpu/combat_arsenal.frag.dxbc")
+        } else if ascension {
             include_bytes!("../assets/gpu/full_arsenal.frag.dxbc")
         } else {
             include_bytes!("../assets/gpu/arsenal.frag.dxbc")
@@ -169,6 +179,7 @@ impl Arsenal {
         } else {
             GpuViewmodel::capacity()
         };
+        let capacity = capacity + if combat_vfx { 2048 } else { 0 };
         let bytes = (capacity * 48) as u32;
         let vertices = gpu
             .create_buffer()
@@ -184,6 +195,7 @@ impl Arsenal {
         Ok(Self {
             mesh,
             ascension,
+            world_start: 0,
             vertices,
             transfer,
             skin,
@@ -273,7 +285,135 @@ impl Arsenal {
         } else {
             self.mesh.prepare(pose);
         }
+        self.world_start = self.mesh.vertices.len();
         Ok(true)
+    }
+
+    pub(super) fn add_feedback(
+        &mut self,
+        feedback: &bfsdl::combat_feedback::Feedback,
+        size: (usize, usize),
+        reduced: bool,
+    ) {
+        let (hit, damage, side, critical) = feedback.gpu_pulses();
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let mut rect = |x: f32, y: f32, width: f32, height: f32, rgb: [f32; 3], alpha: f32| {
+            if alpha <= 0. {
+                return;
+            }
+            let z = 0.151;
+            let unit = 2. * z / (1.68 * h);
+            for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 0.), (1., 1.), (0., 1.)] {
+                self.mesh.vertices.push([
+                    (x + u * width - w / 2.) * unit,
+                    (y + v * height - h / 2.) * unit,
+                    z,
+                    alpha,
+                    0.,
+                    rgb[0],
+                    rgb[1],
+                    rgb[2],
+                    4.5,
+                    0.,
+                    0.,
+                    0.,
+                ]);
+            }
+        };
+        let ink = [0.92, 0.16, 0.19];
+        let band = if reduced { 2. } else { (h / 36.).max(3.) };
+        let opacity = damage * if reduced { 0.30 } else { 0.62 };
+        for y in [0., h - band] {
+            rect(0., y, w, band, ink, opacity);
+        }
+        for x in [0., w - band] {
+            rect(x, band, band, h - 2. * band, ink, opacity);
+        }
+        match side {
+            1 => rect(w / 2. - 5., band + 5., 11., 3., ink, damage),
+            2 => rect(w - band - 9., h / 2. - 5., 3., 11., ink, damage),
+            3 => rect(w / 2. - 5., h - band - 8., 11., 3., ink, damage),
+            4 => rect(band + 5., h / 2. - 5., 3., 11., ink, damage),
+            _ => (),
+        }
+        if critical {
+            rect(0., h - 2., w, 2., ink, 0.88);
+        }
+        for gap in 4..9 {
+            let offset = gap as f32 * (w / 320.);
+            for (x, y) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+                rect(
+                    w / 2. + x * offset,
+                    h / 2. + y * offset,
+                    2.,
+                    2.,
+                    [0.94; 3],
+                    hit * 0.85,
+                );
+            }
+        }
+        self.world_start = self.mesh.vertices.len();
+    }
+
+    pub(super) fn add_world(
+        &mut self,
+        effects: &bfsdl::combat_vfx::Effects,
+        camera: [[f32; 4]; 3],
+    ) {
+        let [origin, heading, _] = camera;
+        for element in effects.elements() {
+            let z = |p: [f32; 3]| (p[0] - origin[0]) * heading[0] + (p[1] - origin[1]) * heading[1];
+            if z(element.position) <= 0.14 + element.size {
+                continue;
+            }
+            for [u, v] in [
+                [-1., -1.],
+                [1., -1.],
+                [1., 1.],
+                [-1., -1.],
+                [1., 1.],
+                [-1., 1.],
+            ] {
+                let mut p = element.position;
+                let du = u * element.size;
+                let dv = v * element.size;
+                match element.axis {
+                    0 => {
+                        p[1] += du;
+                        p[2] += dv;
+                    }
+                    1 => {
+                        p[0] += du;
+                        p[2] += dv;
+                    }
+                    2 => {
+                        p[0] += du;
+                        p[1] += dv;
+                    }
+                    _ => {
+                        p[0] -= du * heading[1];
+                        p[1] += du * heading[0];
+                        p[2] += dv;
+                    }
+                }
+                let depth = z(p);
+                let right = -(p[0] - origin[0]) * heading[1] + (p[1] - origin[1]) * heading[0];
+                self.mesh.vertices.push([
+                    right * heading[2],
+                    (p[2] - origin[2] - origin[3] * depth) * heading[3],
+                    depth,
+                    u,
+                    v,
+                    element.color[0],
+                    element.color[1],
+                    element.color[2],
+                    3.75,
+                    element.alpha,
+                    0.,
+                    0.,
+                ]);
+            }
+        }
     }
 
     pub(super) fn upload(&self, gpu: &Device, command: &CommandBuffer) -> Result<()> {
@@ -293,7 +433,15 @@ impl Arsenal {
         Ok(())
     }
 
-    pub(super) fn draw(&self, pass: &RenderPass) {
+    pub(super) fn draw(&self, pass: &RenderPass, world: bool) {
+        let (start, end) = if world {
+            (self.world_start, self.mesh.vertices.len())
+        } else {
+            (0, self.world_start)
+        };
+        if start == end {
+            return;
+        }
         pass.bind_graphics_pipeline(&self.pipeline);
         pass.bind_vertex_buffers(0, &[BufferBinding::new().with_buffer(&self.vertices)]);
         pass.bind_fragment_samplers(
@@ -302,6 +450,6 @@ impl Arsenal {
                 .with_texture(&self.skin)
                 .with_sampler(&self.sampler)],
         );
-        pass.draw_primitives(self.mesh.vertices.len(), 1, 0, 0);
+        pass.draw_primitives(end - start, 1, start, 0);
     }
 }
