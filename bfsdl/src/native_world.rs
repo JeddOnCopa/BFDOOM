@@ -15,6 +15,7 @@ pub enum WorldEvent {
     Combat(Event),
     Collected(Tile),
     DoorLocked,
+    SurfaceImpact(crate::combat_vfx::Impact),
     DoorOpened { x: i32, y: i32 },
     PlayerDamaged { attacker: EntityId, amount: u8 },
     GuardImpact { attacker: EntityId },
@@ -93,6 +94,7 @@ pub struct Lab {
     outcome: Outcome,
     stats: SessionStats,
     exploration: bool,
+    observe_surfaces: bool,
 }
 
 impl Lab {
@@ -177,6 +179,7 @@ impl Lab {
             outcome: Outcome::Running,
             stats: SessionStats::default(),
             exploration,
+            observe_surfaces: false,
         })
     }
 
@@ -211,6 +214,10 @@ impl Lab {
             key: self.key,
             outcome: self.outcome,
         }
+    }
+
+    pub fn enable_surface_feedback(&mut self) {
+        self.observe_surfaces = true;
     }
 
     pub fn map(&self) -> &Map {
@@ -293,6 +300,8 @@ impl Lab {
         let enemies = &mut self.enemies;
         let precision = &mut self.precision;
         let mut injured = None;
+        let mut surface = None;
+        let observe_surfaces = self.observe_surfaces;
         let stats = &mut self.stats;
         self.combat.step_with_weapon(
             Input {
@@ -318,14 +327,20 @@ impl Lab {
                     .enumerate()
                     .filter(|(index, _)| live[*index])
                     .map(|(index, actor)| (index as u8, actor.body));
-                crate::native_core::resolve_hit_with_look(
+                let hit = crate::native_core::resolve_hit_with_look(
                     weapon,
                     pose.aim,
                     offsets,
                     fraction,
                     bodies,
                     map.obstacles(),
-                )
+                );
+                if observe_surfaces && hit.is_none() && weapon != Weapon::Knife {
+                    let end =
+                        crate::native_core::shot_endpoint(weapon, pose.aim, offsets, fraction);
+                    surface = crate::combat_vfx::contact(map, pose.aim.eye, end);
+                }
+                hit
             },
             |event| {
                 if let Event::Damage { target, .. } = event {
@@ -341,6 +356,9 @@ impl Lab {
                 emit(WorldEvent::Combat(event));
             },
         );
+        if let Some(impact) = surface {
+            emit(WorldEvent::SurfaceImpact(impact));
+        }
         if let Some(id) = injured {
             if self.combat.target_health(id).is_some_and(|hp| hp > 0) {
                 let actor = &mut self.enemies[id.0];
@@ -803,9 +821,10 @@ mod tests {
                     std::hint::black_box(lab.snapshot());
                 }
             }
-            assert!(log
-                .iter()
-                .any(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. }))));
+            assert!(
+                log.iter()
+                    .any(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. })))
+            );
             assert_eq!(usize::from(lab.stats().shots), log.iter().filter(|event|
                 matches!(event, WorldEvent::Combat(Event::Attack { weapon }) if *weapon != Weapon::Knife)).count());
             assert_eq!(

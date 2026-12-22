@@ -5,6 +5,7 @@ pub mod anatomy_rig;
 pub mod bindings;
 pub mod bridge;
 pub mod combat_feedback;
+pub mod combat_vfx;
 pub mod controls;
 pub mod frame;
 pub mod hybrid;

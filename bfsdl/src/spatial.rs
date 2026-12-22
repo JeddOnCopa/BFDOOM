@@ -80,19 +80,31 @@ pub(crate) fn footprint_overlaps(a: Body, b: Body) -> bool {
 pub(crate) struct Fraction(i64, i64);
 
 impl Fraction {
+    pub(crate) fn point(self, start: [i32; 3], end: [i32; 3]) -> [i32; 3] {
+        std::array::from_fn(|axis| {
+            (i64::from(start[axis])
+                + (i64::from(end[axis]) - i64::from(start[axis])) * self.0 / self.1)
+                as i32
+        })
+    }
+
     pub(crate) fn within(self, range: i32, threshold: i32) -> bool {
         self.cmp(Self(i64::from(threshold), i64::from(range)))
             .is_le()
     }
 
-    fn cmp(self, other: Self) -> std::cmp::Ordering {
+    pub(crate) fn cmp(self, other: Self) -> std::cmp::Ordering {
         (i128::from(self.0) * i128::from(other.1)).cmp(&(i128::from(other.0) * i128::from(self.1)))
     }
 }
 
 /// Intersect a bounded segment with a volume, including its height.
 /// A tangent with no interior overlap is rejected.
-fn segment_entry(start: [i32; 3], end: [i32; 3], volume: [(i64, i64); 3]) -> Option<Fraction> {
+pub(crate) fn segment_entry(
+    start: [i32; 3],
+    end: [i32; 3],
+    volume: [(i64, i64); 3],
+) -> Option<Fraction> {
     let (mut enter, mut leave) = (Fraction(0, 1), Fraction(1, 1));
     for ((start, end), (low, high)) in start.into_iter().zip(end).zip(volume) {
         if low >= high {

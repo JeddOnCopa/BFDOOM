@@ -75,35 +75,9 @@ pub(crate) fn resolve_hit_with_look(
     bodies: impl IntoIterator<Item = (u8, crate::spatial::Body)>,
     obstacles: impl IntoIterator<Item = [(i64, i64); 3]>,
 ) -> Option<Hit> {
-    use crate::spatial_protocol::{
-        attack_endpoint, native_distance_band, native_range, silhouette_volumes,
-    };
-    let slot = match weapon {
-        Weapon::Pistol => 0,
-        Weapon::Shotgun => 1,
-        Weapon::Knife => 2,
-        Weapon::Rifle => 3,
-    };
-    let end = attack_endpoint(
-        aim.eye,
-        (aim.yaw, aim.pitch),
-        native_range(slot),
-        (i32::from(offsets.0), i32::from(offsets.1)),
-    );
-    let end = if fraction == (0.0, 0.0) {
-        end
-    } else {
-        let range = native_range(slot);
-        let ((fx, fy), pitch) = crate::native::precise_look(aim.yaw, aim.pitch, fraction);
-        let lateral = f64::from(i32::from(offsets.0) * range / 256);
-        [
-            aim.eye[0] + (fx * f64::from(range) - fy * lateral).round() as i32,
-            aim.eye[1] + (fy * f64::from(range) + fx * lateral).round() as i32,
-            aim.eye[2]
-                + ((pitch - 8.0) * f64::from(range / 8)).round() as i32
-                + i32::from(offsets.1) * range / 512,
-        ]
-    };
+    use crate::spatial_protocol::{native_distance_band, silhouette_volumes};
+    let slot = weapon.slot();
+    let end = shot_endpoint(weapon, aim, offsets, fraction);
     let volumes = bodies
         .into_iter()
         .flat_map(|(id, body)| silhouette_volumes(body).map(|volume| (id, volume)));
@@ -117,6 +91,41 @@ pub(crate) fn resolve_hit_with_look(
         target: EntityId(usize::from(id)),
         band,
     })
+}
+
+pub(crate) fn shot_endpoint(
+    weapon: Weapon,
+    aim: Aim,
+    offsets: (i16, i16),
+    fraction: (f64, f64),
+) -> [i32; 3] {
+    use crate::spatial_protocol::{attack_endpoint, native_range};
+    let slot = match weapon {
+        Weapon::Pistol => 0,
+        Weapon::Shotgun => 1,
+        Weapon::Knife => 2,
+        Weapon::Rifle => 3,
+    };
+    let end = attack_endpoint(
+        aim.eye,
+        (aim.yaw, aim.pitch),
+        native_range(slot),
+        (i32::from(offsets.0), i32::from(offsets.1)),
+    );
+    if fraction == (0.0, 0.0) {
+        end
+    } else {
+        let range = native_range(slot);
+        let ((fx, fy), pitch) = crate::native::precise_look(aim.yaw, aim.pitch, fraction);
+        let lateral = f64::from(i32::from(offsets.0) * range / 256);
+        [
+            aim.eye[0] + (fx * f64::from(range) - fy * lateral).round() as i32,
+            aim.eye[1] + (fy * f64::from(range) + fx * lateral).round() as i32,
+            aim.eye[2]
+                + ((pitch - 8.0) * f64::from(range / 8)).round() as i32
+                + i32::from(offsets.1) * range / 512,
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
