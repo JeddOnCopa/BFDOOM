@@ -15,13 +15,17 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Arsenal-Alignment-Hotfix-Windows-x64"
+NAME = "ArithmeticWarfare-Genesis-Combat-Visual-Effects-Evolution-Windows-x64"
+VFX = ("--combat-vfx-preview", "--gpu-exploration")
 PROFILES = {
-    "Full-Arsenal-60FPS": ("1280x720", "60", ("--arsenal-ascension-preview",)),
-    "Full-Arsenal-120FPS": ("1280x720", "120", ("--arsenal-ascension-preview",)),
-    "Performance": ("960x540", "60", ("--arsenal-ascension-preview",)),
+    "Full-Arsenal-60FPS": ("1280x720", "60", VFX),
+    "Full-Arsenal-120FPS": ("1280x720", "120", VFX),
+    "Performance": ("960x540", "60", VFX),
     "Software-Reference": ("960x540", "60", ("--industrial-preview",)),
-    "Exploration": ("1280x720", "60", ("--arsenal-ascension-preview", "--gpu-exploration")),
+    "Low": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-low.toml")),
+    "Medium": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-medium.toml")),
+    "High": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-high.toml")),
+    "Exploration": ("1280x720", "60", VFX),
 }
 EXE = "ArithmeticWarfare.exe"
 
@@ -100,13 +104,27 @@ def capture_bmp(window, destination):
             release(None,dc)
 
 
+def flash_pixels(payload):
+    """Count bright amber core pixels near the muzzle in the composited frame."""
+    width, height = struct.unpack_from("<ii", payload, 18)
+    return sum(
+        r >= 245 and ((145 <= g <= 165 and 40 <= b <= 58) or (214 <= g <= 235 and 130 <= b <= 155))
+        for y in range(height * 3 // 10, height * 7 // 10, 2)
+        for x in range(width * 3 // 10, width * 7 // 10, 2)
+        for b, g, r, _ in (payload[54 + 4 * (y * width + x):58 + 4 * (y * width + x)],)
+    )
+
+
 def smoke(stage, report):
     binary = stage / EXE
     help_text = subprocess.check_output([binary, "--help"], text=True, timeout=15)
     for profile in PROFILES:
         args = command(profile)
         for arg in args:
-            if arg not in help_text:
+            if arg.startswith("config/"):
+                if not (stage / arg).is_file():
+                    raise ValueError(f"Missing configuration {arg}")
+            elif arg not in help_text:
                 raise ValueError(f"Unknown launch argument {arg}")
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
@@ -125,7 +143,7 @@ def smoke(stage, report):
             raise ctypes.WinError(ctypes.get_last_error())
 
     with subprocess.Popen(
-        [binary, *command("Full-Arsenal-60FPS"), "--seconds", "18", "--no-mouse"],
+        [binary, *command("Full-Arsenal-60FPS"), "--seconds", "24", "--no-mouse"],
         cwd=stage, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as gpu:
         deadline = time.monotonic() + 8
@@ -137,9 +155,9 @@ def smoke(stage, report):
         try:
             if not window:
                 raise ValueError("Exploration window not found")
-            time.sleep(1.3)
+            time.sleep(3.5)
             key(window, ord("W"), True)
-            time.sleep(1.04)
+            time.sleep(2.45)
             key(window, ord("W"), False)
             def snapshot(name):
                 try:
@@ -158,10 +176,26 @@ def smoke(stage, report):
                 key(window, 0x12, True)
                 time.sleep(.24)
                 snapshot(label+"-ads")
+                idle_file = report.with_name(label + "-ads.bmp")
+                background = flash_pixels(idle_file.read_bytes()) if idle_file.exists() else 0
+                samples = []
                 key(window, ord("F"), True)
-                time.sleep(.055)
-                snapshot(label+"-disparo")
+                for delay in (.015, .020, .020, .020, .020):
+                    time.sleep(delay)
+                    snapshot(label + "-muestra")
+                    sample = report.with_name(label + "-muestra.bmp")
+                    if sample.exists():
+                        samples.append(sample.read_bytes())
+                        sample.unlink()
                 key(window, ord("F"), False)
+                if samples:
+                    flash = max(samples, key=flash_pixels)
+                    pixels = flash_pixels(flash) - background
+                    print(f"Destello visual {label}: {pixels} muestras nuevas del núcleo")
+                    if pixels > 0:
+                        report.with_name(label + "-disparo.bmp").write_bytes(flash)
+                time.sleep(.25)
+                snapshot(label + "-marcas")
                 key(window, 0x12, False)
                 time.sleep(.22)
             if not user32.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
@@ -178,7 +212,7 @@ def smoke(stage, report):
     slots = re.search(r"gpu_arsenal_slots=([0-9a-f]+)", stderr)
     elapsed = re.search(r"gpu_elapsed_seconds=([0-9.]+)", stderr)
     if (gpu.returncode or not frames or int(frames[1]) == 0 or not elapsed
-            or float(elapsed[1]) >= 18 or "assertion" in status.lower()
+            or float(elapsed[1]) >= 24 or "assertion" in status.lower()
             or "panicked" in status.lower() or "gpu_pending_final=0" not in stderr):
         raise ValueError("Exploration did not submit frames and close cleanly through WM_CLOSE")
     if not slots or int(slots[1],16)!=15:
@@ -187,8 +221,12 @@ def smoke(stage, report):
         mask=re.search(rf"gpu_arsenal_{label}=([0-9a-f]+)",stderr)
         if not mask or int(mask[1],16)!=11:
             raise ValueError(f"D3D12 smoke must exercise {label} for the three firearms")
-    for resolution,rate in (("960x540","60"),("960x540","120"),("1280x720","120")):
-        settings=["--native-core-preview","--arsenal-ascension-preview","--resolution",resolution,
+    for name in ("contacts", "particles_peak", "marks_peak"):
+        metric = re.search(rf"gpu_vfx_{name}=(\d+)", stderr)
+        if not metric or int(metric[1]) == 0:
+            raise ValueError(f"Falta actividad de efectos en D3D12: {name}")
+    for resolution,rate,profile in (("960x540","60","low"),("960x540","120","medium"),("1280x720","120","high")):
+        settings=["--native-core-preview",*VFX,"--graphics-config",f"config/graphics-{profile}.toml","--resolution",resolution,
                   "--fps",rate,"--seconds","2","--no-mouse"]
         probe=subprocess.run([binary,*settings],cwd=stage,text=True,capture_output=True,timeout=20,check=True)
         if "gpu_pending_final=0" not in probe.stderr or "assertion" in probe.stderr.lower():
@@ -227,8 +265,9 @@ def main():
         dependency_notices(json.loads(Path("metadata.json").read_text(encoding="utf-8")),
                            Path("dependencies.txt").read_text(encoding="utf-8"), licenses)
         (stage / "config").mkdir()
-        for path in ("movement.toml", "movement.default.toml"):
+        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml"):
             shutil.copy2(Path("config") / path, stage / "config" / path)
+        shutil.copy2("docs/combat-visual-effects-evolution.md", stage / "COMBAT-VFX.md")
         for profile in PROFILES:
             args = " ".join(command(profile))
             (stage / f"Play-{profile}.bat").write_text(
@@ -237,10 +276,10 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# Arsenal Alignment Hotfix\n\n"
+            "# Combat Visual Effects Evolution\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
-            "Play-Exploration.bat invoca explícitamente la exploración, que también usan los perfiles Full Arsenal.\n\n"
+            "Play-Exploration.bat y los perfiles GPU abren el escenario sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables.\n\n"
             "Empiezas con Umbral. Usa W para avanzar y recoger Sima, y 1–4 para seleccionar el arma "
             "disponible. Alt izquierdo o clic derecho activa ADS con armas de fuego. F dispara, R recarga, "
             "Escape sale del perfil de exploración. Los BAT guardan diagnósticos junto al ejecutable.\n\n"

@@ -1,7 +1,7 @@
-name: GPU Arsenal Alignment Hotfix Windows
+name: GPU Combat Visual Effects Evolution Windows
 on:
   push:
-    branches: [validation/arithmetic-warfare-arsenal-alignment-hotfix]
+    branches: [validation/arithmetic-warfare-combat-visual-effects-evolution]
 permissions:
   contents: read
 jobs:
@@ -28,6 +28,9 @@ jobs:
           cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare --message-format=json-render-diagnostics > gpu-build.jsonl
           python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib arsenal_hotfix
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib gunplay_reticle_tests
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_vfx
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_feedback
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
       - name: Verify linkage and package
@@ -41,6 +44,6 @@ jobs:
           python tools/gpu/package_environment.py
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Arsenal-Alignment-Hotfix-Windows-x64
+          name: ArithmeticWarfare-Genesis-Combat-Visual-Effects-Evolution-Windows-x64
           path: dist/*
           if-no-files-found: error
