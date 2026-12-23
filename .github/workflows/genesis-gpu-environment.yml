@@ -1,7 +1,7 @@
-name: GPU Hostility Ascension Windows
+name: GPU Hostility Combat Identity Windows
 on:
   push:
-    branches: [validation/arithmetic-warfare-hostility-ascension]
+    branches: [validation/arithmetic-warfare-hostility-combat-identity]
 permissions:
   contents: read
 jobs:
@@ -29,7 +29,8 @@ jobs:
           python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib arsenal_hotfix
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib gunplay_reticle_tests
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_vfx
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib regen_health
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib enemy_config
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib native_world::tests
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib native::hostility::tests
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
@@ -45,6 +46,6 @@ jobs:
           python tools/gpu/package_environment.py
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Hostility-Ascension-Windows-x64
+          name: ArithmeticWarfare-Genesis-Hostility-Combat-Identity-Windows-x64
           path: dist/*
           if-no-files-found: error

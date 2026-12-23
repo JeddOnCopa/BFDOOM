@@ -15,12 +15,13 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Hostility-Ascension-Windows-x64"
-VFX = ("--hostility-ascension-preview",)
+NAME = "ArithmeticWarfare-Genesis-Hostility-Combat-Identity-Windows-x64"
+VFX = ("--combat-identity-preview", "--health-config", "config/health.toml", "--enemy-config", "config/enemies.toml")
 PROFILES = {
     "Full-Arsenal-60FPS": ("1280x720", "60", VFX),
     "Full-Arsenal-120FPS": ("1280x720", "120", VFX),
     "Performance": ("960x540", "60", VFX),
+    "Historical-No-Regen": ("960x540", "60", ("--hostility-ascension-preview",)),
     "Software-Reference": ("960x540", "60", ("--industrial-preview",)),
     "Low": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-low.toml")),
     "Medium": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-medium.toml")),
@@ -268,9 +269,9 @@ def main():
         dependency_notices(json.loads(Path("metadata.json").read_text(encoding="utf-8")),
                            Path("dependencies.txt").read_text(encoding="utf-8"), licenses)
         (stage / "config").mkdir()
-        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml"):
+        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml", "health.toml", "enemies.toml"):
             shutil.copy2(Path("config") / path, stage / "config" / path)
-        shutil.copy2("docs/hostility-ascension.md", stage / "HOSTILITY.md")
+        shutil.copy2("docs/hostility-combat-identity.md", stage / "HOSTILITY.md")
         for profile in PROFILES:
             args = " ".join(command(profile))
             (stage / f"Play-{profile}.bat").write_text(
@@ -279,10 +280,10 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# Hostility Ascension\n\n"
+            "# Hostility Combat Identity\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
-            "Los perfiles GPU abren el combate. Play-Exploration.bat permite recorrer el laboratorio sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables.\n\n"
+            "Los perfiles GPU abren el combate. Play-Exploration.bat permite recorrer el laboratorio sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables. Play-Historical-No-Regen.bat restaura el perfil anterior.\n\n"
             "Empiezas con Umbral. Usa W para avanzar y recoger Sima, y 1–4 para seleccionar el arma "
             "disponible. Alt izquierdo o clic derecho activa ADS con armas de fuego. F dispara, R recarga, "
             "Escape pausa o sale de exploración. R reinicia desde pausa o resultados. X sale. Los BAT guardan diagnósticos junto al ejecutable.\n\n"
