@@ -182,7 +182,7 @@ impl EnemyPose {
 }
 
 #[path = "hostility.rs"]
-mod hostility;
+pub mod hostility;
 
 #[derive(Default)]
 pub struct ReticleMotion(Option<(f64, Instant)>);

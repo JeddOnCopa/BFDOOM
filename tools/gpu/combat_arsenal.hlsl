@@ -18,7 +18,7 @@ Varying VSMain(Vertex v) {
     float z = v.position.z;
     p.clip = float4(v.position.x * projection.x, -v.position.y * projection.y,
                    (z - 0.15) * (8.0 / 7.85), z);
-    if (v.material.w > 3.7 && v.material.w < 3.8) {
+    if (v.material.w > 3.5 && v.material.w < 3.8) {
         p.clip = float4(v.position.xy, (z - 0.125) * (80.0 / 79.875), z);
     }
     p.uv = v.uv;

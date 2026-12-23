@@ -264,6 +264,12 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         None
     };
     let mut presentation = Presentation::default();
+    let mut actors = args
+        .hostility_ascension
+        .then(native::hostility::GpuActors::default);
+    let mut actors_peak = 0;
+    let mut terminal_seen = false;
+    let mut restarts = 0;
     let size = args.size.unwrap_or((960, 540));
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -340,6 +346,34 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     keycode: Some(Keycode::X),
                     ..
                 } => break 'session,
+                Event::KeyDown {
+                    keycode: Some(Keycode::R),
+                    repeat: false,
+                    ..
+                } if args.hostility_ascension
+                    && (lab.outcome() != Outcome::Running || controls.paused) =>
+                {
+                    lab = if args.gpu_exploration {
+                        Lab::exploration(movement)?
+                    } else {
+                        Lab::gunplay_with_movement(movement)?
+                    };
+                    lab.enable_surface_feedback();
+                    if let Some(fx) = &mut effects {
+                        *fx = bfsdl::combat_vfx::Effects::new(fx.config);
+                    }
+                    if let Some(actors) = &mut actors {
+                        *actors = Default::default();
+                    }
+                    presentation = Presentation::default();
+                    clock = Clock::default();
+                    state = InputState::default();
+                    controls = Controls::new(true);
+                    packets.clear();
+                    controls.focus(window.has_input_focus() || args.mouse_off, &mut packets);
+                    restarts += 1;
+                    true
+                }
                 Event::Window {
                     win_event: WindowEvent::FocusLost,
                     ..
@@ -470,7 +504,11 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         }
                     }
                 }
+                if let Some(actors) = &mut actors {
+                    actors.observe_events(lab.combat().snapshot().tick, presentation.events());
+                }
                 if lab.outcome() != Outcome::Running {
+                    terminal_seen = true;
                     mouse.set_relative_mouse_mode(&window, false);
                     break;
                 }
@@ -534,6 +572,22 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                     (width as usize, height as usize),
                                     args.reduced_effects,
                                 );
+                                if args.hostility_ascension {
+                                    weapon.add_session_hud(
+                                        &lab,
+                                        (width as usize, height as usize),
+                                        controls.paused,
+                                    );
+                                    if let Some(actors) = &mut actors {
+                                        actors_peak = actors_peak.max(weapon.add_actors(
+                                            actors,
+                                            &lab,
+                                            now,
+                                            uniforms,
+                                            !args.reduced_effects,
+                                        ));
+                                    }
+                                }
                                 weapon.add_world(effects, uniforms);
                             }
                             if let Err(error) = weapon.upload(&gpu, &command) {
@@ -645,6 +699,11 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         "gpu_frames={frames} missed={skipped_frames} dropped_ticks={} GPU timestamps unavailable",
         clock.dropped()
     );
+    if args.hostility_ascension {
+        eprintln!(
+            "gpu_hostility_actors_peak={actors_peak} gpu_hostility_terminal={terminal_seen} gpu_hostility_restarts={restarts}"
+        );
+    }
     if let Some(effects) = &effects {
         eprintln!(
             "gpu_vfx_contacts={} gpu_vfx_particles_peak={} gpu_vfx_marks_peak={}",

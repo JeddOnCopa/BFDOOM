@@ -3,6 +3,36 @@ use super::{Result, submission::Pending};
 use bfsdl::GpuViewmodel;
 use sdl3::{gpu::*, video::Window};
 
+// Fixed-length ASCII HUD formatting avoids per-frame heap allocation.
+struct Line {
+    bytes: [u8; 96],
+    len: usize,
+}
+impl Default for Line {
+    fn default() -> Self {
+        Self {
+            bytes: [0; 96],
+            len: 0,
+        }
+    }
+}
+impl Line {
+    fn text(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+impl std::fmt::Write for Line {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        let Some(buffer) = self.bytes.get_mut(self.len..end) else {
+            return Err(std::fmt::Error);
+        };
+        buffer.copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
 pub(super) struct Arsenal {
     mesh: GpuViewmodel,
     ascension: bool,
@@ -179,7 +209,7 @@ impl Arsenal {
         } else {
             GpuViewmodel::capacity()
         };
-        let capacity = capacity + if combat_vfx { 2048 } else { 0 };
+        let capacity = capacity + if combat_vfx { 8192 } else { 0 };
         let bytes = (capacity * 48) as u32;
         let vertices = gpu
             .create_buffer()
@@ -353,6 +383,158 @@ impl Arsenal {
             }
         }
         self.world_start = self.mesh.vertices.len();
+    }
+
+    pub(super) fn add_session_hud(
+        &mut self,
+        lab: &bfsdl::native_world::Lab,
+        size: (usize, usize),
+        paused: bool,
+    ) {
+        use bfsdl::native_world::Outcome;
+        use font8x8::{BASIC_FONTS, UnicodeFonts};
+        use std::fmt::Write;
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let text_size = (w / 480.).floor().max(1.);
+        let mut rect = |x: f32, y: f32, width: f32, height: f32, z: f32, c: [f32; 3]| {
+            let unit = 2. * z / (1.68 * h);
+            for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 0.), (1., 1.), (0., 1.)] {
+                self.mesh.vertices.push([
+                    (x + u * width - w / 2.) * unit,
+                    (y + v * height - h / 2.) * unit,
+                    z,
+                    1.,
+                    0.,
+                    c[0],
+                    c[1],
+                    c[2],
+                    4.5,
+                    0.,
+                    0.,
+                    0.,
+                ]);
+            }
+        };
+        let mut text = |x: f32, y: f32, text: &str| {
+            let background = [0.065, 0.095, 0.13];
+            rect(
+                x - 4.,
+                y - 3.,
+                text.chars().count() as f32 * 8. * text_size + 8.,
+                8. * text_size + 6.,
+                0.1508,
+                background,
+            );
+            for (index, ch) in text.chars().enumerate() {
+                if let Some(rows) = BASIC_FONTS.get(ch) {
+                    for (line, bits) in rows.into_iter().enumerate() {
+                        let mut column = 0;
+                        while column < 8 {
+                            if bits & (1 << column) == 0 {
+                                column += 1;
+                                continue;
+                            }
+                            let start = column;
+                            while column < 8 && bits & (1 << column) != 0 {
+                                column += 1;
+                            }
+                            rect(
+                                x + (index * 8 + start) as f32 * text_size,
+                                y + line as f32 * text_size,
+                                (column - start) as f32 * text_size,
+                                text_size,
+                                0.1503,
+                                [0.82, 0.96, 0.91],
+                            );
+                        }
+                    }
+                }
+            }
+        };
+        let state = lab.snapshot();
+        let mut hud = Line::default();
+        let _ = write!(
+            hud,
+            "SALUD {}   CARGADOR {}   RESERVA {}   OBJETIVOS {}",
+            state.combat.health,
+            state.weapon.magazine,
+            state.weapon.reserve,
+            state
+                .actors
+                .iter()
+                .flatten()
+                .filter(|a| a.health > 0)
+                .count()
+        );
+        text(10., h - 12. - text_size * 8., hud.text());
+        if state.outcome != Outcome::Running || paused {
+            let title = match state.outcome {
+                Outcome::Victory => "VICTORIA",
+                Outcome::Defeat => "DERROTA",
+                _ => "PAUSA",
+            };
+            text(
+                w / 2. - (title.len() as f32 * 4. * text_size),
+                h * 0.35,
+                title,
+            );
+            let stats = lab.stats();
+            let mut summary = Line::default();
+            let _ = write!(
+                summary,
+                "DISPAROS {}  BAJAS {}  TURNOS {}",
+                stats.shots, stats.kills, stats.turns
+            );
+            text(
+                w / 2. - (summary.text().len() as f32 * 4. * text_size),
+                h * 0.42,
+                summary.text(),
+            );
+            let guide = if paused {
+                "ESC CONTINUAR   R REINICIAR   X SALIR"
+            } else {
+                "R REINICIAR   X SALIR"
+            };
+            text(
+                w / 2. - (guide.len() as f32 * 4. * text_size),
+                h * 0.49,
+                guide,
+            );
+        }
+        self.world_start = self.mesh.vertices.len();
+    }
+
+    pub(super) fn add_actors(
+        &mut self,
+        actors: &mut bfsdl::native::hostility::GpuActors,
+        lab: &bfsdl::native_world::Lab,
+        now: std::time::Instant,
+        camera: [[f32; 4]; 3],
+        effects: bool,
+    ) -> usize {
+        let [origin, heading, _] = camera;
+        actors.triangles(&lab.snapshot(), now, effects, |triangle, color| {
+            for point in triangle {
+                let x = point[0] - origin[0];
+                let y = point[1] - origin[1];
+                let depth = x * heading[0] + y * heading[1];
+                let right = -x * heading[1] + y * heading[0];
+                self.mesh.vertices.push([
+                    right * heading[2],
+                    (point[2] - origin[2] - origin[3] * depth) * heading[3],
+                    depth,
+                    0.,
+                    0.,
+                    color[0],
+                    color[1],
+                    color[2],
+                    3.6,
+                    0.,
+                    0.,
+                    0.,
+                ]);
+            }
+        })
     }
 
     pub(super) fn add_world(

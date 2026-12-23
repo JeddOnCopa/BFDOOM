@@ -1,4 +1,4 @@
-use super::{put, shade, span, Actor, Instant, Lens, NEAR};
+use super::{Actor, Instant, Lens, NEAR, put, shade, span};
 use crate::viewmodel::volume::FACES;
 
 #[derive(Clone, Copy, Default)]
@@ -197,6 +197,108 @@ fn body(pose: Pose, effects: bool) -> [Part; 19] {
             SUIT,
         ),
     ]
+}
+
+/// Reuse the historical animated body without changing actor collisions.
+#[derive(Default)]
+pub struct GpuActors {
+    tracks: [Motion; 4],
+    damage_until: [u64; 4],
+}
+
+impl GpuActors {
+    pub fn observe_events(&mut self, tick: u64, events: &[crate::native_world::WorldEvent]) {
+        use crate::{native_core::Event, native_world::WorldEvent};
+        for event in events {
+            if let WorldEvent::Combat(Event::Damage { target, .. }) = event {
+                if let Some(until) = self.damage_until.get_mut(target.0) {
+                    *until = tick + 10;
+                }
+            }
+        }
+    }
+
+    pub fn triangles(
+        &mut self,
+        state: &crate::native_world::LabSnapshot<'_>,
+        now: Instant,
+        effects: bool,
+        mut emit: impl FnMut([[f32; 3]; 3], [f32; 3]),
+    ) -> usize {
+        use crate::native_map::Family;
+        let unit = f64::from(crate::spatial::TILE);
+        let mut visible = 0;
+        for actor in state.actors.iter().flatten() {
+            let slot = actor.id.0;
+            let position = (
+                f64::from(actor.body.center.x) / unit,
+                f64::from(actor.body.center.y) / unit,
+            );
+            let player = state.player.position;
+            let toward = (
+                f64::from(player.x) / unit - position.0,
+                f64::from(player.y) / unit - position.1,
+            );
+            let length = toward.0.hypot(toward.1).max(0.001);
+            let forward = (toward.0 / length, toward.1 / length);
+            let (kind, width, height) = match actor.family {
+                Family::Sentry => (b'E', 1., 1.),
+                Family::Stalker => (b'S', 0.84, 1.07),
+                Family::Tank => (b'T', 1.32, 1.09),
+                Family::Boss => (b'B', 1.52, 1.16),
+            };
+            let wounded = self.damage_until[slot]
+                .saturating_sub(state.combat.tick)
+                .min(10) as u8;
+            let visual = Actor {
+                kind,
+                hp: actor.health,
+                phase: if wounded > 0 {
+                    3
+                } else if actor.attack_ticks > 0 {
+                    2
+                } else {
+                    0
+                },
+                timer: wounded.max(actor.attack_ticks),
+                ..Actor::default()
+            };
+            let mut pose = self.tracks[slot].observe(0, slot, position, visual, now);
+            pose.enhance(visual, forward);
+            if pose.death >= 1. {
+                continue;
+            }
+            visible += 1;
+            let (fx, fy) = pose.facing.unwrap_or(forward);
+            for part in body(pose, effects) {
+                let corners: [[f32; 3]; 8] = std::array::from_fn(|i| {
+                    let sign = |a| if i & (1_usize << a) != 0_usize { 1. } else { -1. };
+                    let taper = if i & 2 == 0 { 1. } else { part.taper };
+                    let x = (part.center[0] + part.half[0] * sign(0) * taper) * width;
+                    let z = (part.center[2] + part.half[2] * sign(2) * taper) * width;
+                    let y = (part.center[1] + part.half[1] * sign(1))
+                        * height
+                        * (1. - 0.84 * pose.death);
+                    [
+                        (position.0 - fx * z - fy * x) as f32,
+                        (position.1 - fy * z + fx * x) as f32,
+                        y as f32,
+                    ]
+                });
+                for ([a, b, c, d], shade) in FACES
+                    .into_iter()
+                    .zip([0.83_f32, 1.13, 0.64, 1.08, 0.73, 0.92])
+                {
+                    let color = part
+                        .color
+                        .map(|channel| (f32::from(channel) * shade / 255.).min(1.));
+                    emit([corners[a], corners[b], corners[c]], color);
+                    emit([corners[a], corners[c], corners[d]], color);
+                }
+            }
+        }
+        visible
+    }
 }
 
 type Vertex = [f64; 3];
@@ -513,12 +615,16 @@ mod tests {
             true,
             (1.0, 0.0),
         );
-        assert!(depths
-            .chunks_exact(320)
-            .all(|row| row[..160].iter().all(|&z| z == 0.0)));
-        assert!(depths
-            .chunks_exact(320)
-            .any(|row| row[160..].iter().any(|&z| z > 0.0)));
+        assert!(
+            depths
+                .chunks_exact(320)
+                .all(|row| row[..160].iter().all(|&z| z == 0.0))
+        );
+        assert!(
+            depths
+                .chunks_exact(320)
+                .any(|row| row[160..].iter().any(|&z| z > 0.0))
+        );
     }
 
     #[test]
