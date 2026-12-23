@@ -1,0 +1,10 @@
+schema_version = 1
+
+[player.health]
+maximum = 100
+
+[player.health.regeneration]
+enabled = true
+delay_ms = 4700
+duration_ms = 1700
+mode = "missing_health_proportional"

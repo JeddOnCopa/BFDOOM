@@ -95,6 +95,8 @@ pub struct Lab {
     stats: SessionStats,
     exploration: bool,
     observe_surfaces: bool,
+    recovery: Option<crate::regen_health::Recovery>,
+    enemy_config: crate::enemy_config::Config,
 }
 
 impl Lab {
@@ -180,6 +182,8 @@ impl Lab {
             stats: SessionStats::default(),
             exploration,
             observe_surfaces: false,
+            recovery: None,
+            enemy_config: Default::default(),
         })
     }
 
@@ -214,6 +218,28 @@ impl Lab {
             key: self.key,
             outcome: self.outcome,
         }
+    }
+
+    pub fn configure_enemies(&mut self, config: crate::enemy_config::Config) {
+        debug_assert_eq!(self.combat.snapshot().tick, 0);
+        for (index, enemy) in self.enemies.iter().enumerate() {
+            self.combat.set_initial_target_health(
+                EntityId(index),
+                config.health[crate::enemy_config::Config::slot(enemy.family)],
+            );
+        }
+        self.enemy_config = config;
+    }
+
+    pub fn enable_regeneration(&mut self, config: crate::regen_health::Config) {
+        if config.enabled && self.recovery.is_none() {
+            self.combat.enable_precise_health();
+            self.recovery = Some(crate::regen_health::Recovery::new(config));
+        }
+    }
+
+    pub fn health_phase(&self) -> Option<crate::regen_health::Phase> {
+        self.recovery.as_ref().map(|state| state.phase)
     }
 
     pub fn enable_surface_feedback(&mut self) {
@@ -374,9 +400,15 @@ impl Lab {
                 enemy.navigator.mark_dead();
             }
         }
+        let health_before_attack = self.combat.snapshot().health;
         if tick % ENEMY_PERIOD == 0 {
             self.stats.turns = (self.stats.turns + 1).min(99);
             self.enemy_turn(now, &mut emit);
+        }
+        if let Some(recovery) = &mut self.recovery {
+            let hp = self.combat.snapshot().health;
+            self.combat
+                .set_recovered_health(recovery.tick(tick, hp, hp < health_before_attack));
         }
         if !self.exploration && self.combat.snapshot().health == 0 {
             self.outcome = Outcome::Defeat;
@@ -450,12 +482,19 @@ impl Lab {
                     visible(&self.map, enemy.body.center, player.center),
                 )
             } else {
-                (enemy.patrol, 18)
+                (
+                    enemy.patrol,
+                    self.enemy_config.patrol_step[crate::enemy_config::Config::slot(enemy.family)],
+                )
             };
             enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
             let bound = |d: i32| d.clamp(-i32::from(speed), i32::from(speed)) as i16;
             let dx = bound(goal.x - enemy.body.center.x);
-            let budget = if speed == 18 { speed } else { speed - dx.abs() };
+            let budget = if enemy.family == Family::Sentry {
+                speed - dx.abs()
+            } else {
+                speed
+            };
             let dy = bound(goal.y - enemy.body.center.y).clamp(-budget, budget);
             let before = enemy.body.center;
             enemy.body.advance_with(dx, dy, |body| {
@@ -536,7 +575,7 @@ impl Lab {
             }
             let amount = self
                 .combat
-                .apply_damage(if family == Family::Tank { 2 } else { 1 });
+                .apply_damage(self.enemy_config.damage[crate::enemy_config::Config::slot(family)]);
             actor.attack_pose = ATTACK_POSE_TICKS;
             emit(WorldEvent::PlayerDamaged {
                 attacker: EntityId(index),

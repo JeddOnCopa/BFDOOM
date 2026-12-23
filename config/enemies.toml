@@ -1,0 +1,15 @@
+schema_version = 1
+
+[sentinel]
+health = 2
+damage = 1
+
+[stalker]
+health = 2
+damage = 1
+patrol_step = 18
+
+[tank]
+health = 5
+damage = 2
+patrol_step = 18

@@ -193,6 +193,7 @@ struct Target {
 pub struct CombatCore<const N: usize> {
     tick: u64,
     health: u8,
+    health_unit: u8,
     equipped: Weapon,
     inventory: [Option<(u8, u8)>; 4],
     cooldown: u8,
@@ -240,6 +241,7 @@ impl<const N: usize> CombatCore<N> {
         Ok(Self {
             tick: 0,
             health,
+            health_unit: 1,
             equipped,
             inventory,
             cooldown: 0,
@@ -325,22 +327,41 @@ impl<const N: usize> CombatCore<N> {
         *reserve = reserve.saturating_add(amount).min(99);
     }
 
+    pub(crate) fn enable_precise_health(&mut self) {
+        self.health_unit = 20;
+        self.health = self.health.saturating_mul(20);
+    }
+
+    pub(crate) fn set_recovered_health(&mut self, hp: u8) {
+        if self.health != 0 {
+            self.health = self.health.max(hp.min(5 * self.health_unit));
+        }
+    }
+
     pub(crate) fn heal(&mut self) -> bool {
-        if self.health >= 5 {
+        if self.health >= 5 * self.health_unit {
             return false;
         }
-        self.health = self.health.saturating_add(2).min(5);
+        self.health = self
+            .health
+            .saturating_add(2 * self.health_unit)
+            .min(5 * self.health_unit);
         true
     }
 
     pub(crate) fn apply_damage(&mut self, amount: u8) -> u8 {
-        let amount = amount.min(self.health);
+        let amount = amount.saturating_mul(self.health_unit).min(self.health);
         self.health -= amount;
         amount
     }
 
     pub fn ammunition(&self, weapon: Weapon) -> Option<(u8, u8)> {
         self.inventory[weapon.slot()]
+    }
+
+    pub(crate) fn set_initial_target_health(&mut self, id: EntityId, health: u8) {
+        debug_assert_eq!(self.tick, 0);
+        self.targets[id.0].health = health;
     }
 
     pub fn target_health(&self, id: EntityId) -> Option<u8> {
