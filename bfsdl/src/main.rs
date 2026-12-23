@@ -43,6 +43,9 @@ struct Args {
     arsenal_ascension: bool,
     combat_vfx: bool,
     hostility_ascension: bool,
+    combat_identity: bool,
+    health_config: Option<PathBuf>,
+    enemy_config: Option<PathBuf>,
     graphics_config: Option<PathBuf>,
     anatomical_preview: bool,
     bindings: Option<PathBuf>,
@@ -78,7 +81,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--health-config FILE] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -94,6 +97,14 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--gpu-preview") => args.gpu_preview = true,
+            Some("--combat-identity-preview") => args.combat_identity = true,
+            Some("--enemy-config") => {
+                args.enemy_config = Some(raw.next().ok_or("--enemy-config requires a file")?.into())
+            }
+            Some("--health-config") => {
+                args.health_config =
+                    Some(raw.next().ok_or("--health-config requires a file")?.into())
+            }
             Some("--hostility-ascension-preview") => args.hostility_ascension = true,
             Some("--combat-vfx-preview") => args.combat_vfx = true,
             Some("--graphics-config") => {
@@ -200,6 +211,13 @@ fn options() -> Result<Option<Args>> {
     if args.size == Some((1280, 720)) && !args.native_core_preview {
         return Err("1280x720 requires --native-core-preview".into());
     }
+    if args.enemy_config.is_some() && !args.combat_identity {
+        return Err("--enemy-config requires --combat-identity-preview".into());
+    }
+    if args.health_config.is_some() && !args.combat_identity {
+        return Err("--health-config requires --combat-identity-preview".into());
+    }
+    args.hostility_ascension |= args.combat_identity;
     args.combat_vfx |= args.hostility_ascension;
     if args.graphics_config.is_some() && !args.combat_vfx {
         return Err("--graphics-config requires --combat-vfx-preview".into());

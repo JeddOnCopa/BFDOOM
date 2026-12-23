@@ -1,4 +1,4 @@
-cbuffer View : register(b0, space1) { float4 projection; };
+cbuffer View : register(b0, space1) { float4 projection; float4 grade; };
 struct Vertex {
     float3 position : TEXCOORD0;
     float2 uv : TEXCOORD1;
@@ -12,6 +12,7 @@ struct Varying {
     nointerpolation float linearOutput : TEXCOORD2;
     float3 normal : TEXCOORD3;
     float3 viewPosition : TEXCOORD4;
+    nointerpolation float4 grading : TEXCOORD5;
 };
 Varying VSMain(Vertex v) {
     Varying p;
@@ -26,6 +27,7 @@ Varying VSMain(Vertex v) {
     p.linearOutput = projection.z;
     p.normal = v.normal;
     p.viewPosition = v.position;
+    p.grading = grade;
     return p;
 }
 Texture2DArray<float4> atlas : register(t0, space2);
@@ -39,6 +41,8 @@ float4 PSMain(Varying p) : SV_Target0 {
         uint2 pixel = uint2(p.clip.xy);
         float mask = float((pixel.x % 4u) + 4u * (pixel.y % 4u)) / 16.0;
         clip(coverage - mask - 0.01);
+        rgb = p.material.rgb;
+    } else if (p.material.w > 3.5 && p.material.w < 3.7) {
         rgb = p.material.rgb;
     } else if (p.material.w < 4.5) {
         // An uneven plume with a compact core and stepped amber edges.
@@ -55,6 +59,14 @@ float4 PSMain(Varying p) : SV_Target0 {
         rgb = energy > 0.61 ? float3(1.0, 0.88, 0.56)
             : energy > 0.33 ? float3(1.0, 0.60, 0.19)
             : float3(0.80, 0.31, 0.08);
+    } else if (p.material.w > 4.6 && p.material.w < 4.75) {
+        float2 uv = floor(p.uv * 14.0 + 0.5) / 14.0;
+        float density = 0.8 - length(uv * float2(1.05, 1.25));
+        density += 0.19 * sin(uv.x * 16 + uv.y * 14) * sin(uv.y * 21);
+        uint2 pixel = uint2(p.clip.xy);
+        float mask = float((pixel.x % 4u) + 4u * (pixel.y % 4u)) / 16.0;
+        clip(saturate(density * 2) * p.normal.x - mask - 0.01);
+        rgb = p.material.rgb;
     } else if (p.material.w < 4.75) {
         uint2 pixel = uint2(p.clip.xy);
         float threshold = float((pixel.x % 2u) + 2u * (pixel.y % 2u)) * 0.25;
@@ -81,6 +93,11 @@ float4 PSMain(Varying p) : SV_Target0 {
                        + specular * (0.06 + surface.a * 0.15)
                        + p.material.y * float3(0.015,0.065,0.066)
                        + p.material.z * float3(.32,.18,.065));
+    }
+    if (p.material.w < 4.49 || p.material.w >= 4.75) {
+        rgb = lerp(rgb, dot(rgb,float3(0.2126,0.7152,0.0722)).xxx, p.grading.x);
+        rgb = saturate(rgb * (1.0 - 0.22*p.grading.y)
+             + float3(0.24,0.012,0.018)*p.grading.y + float3(0.075,0.035,0.13)*p.grading.z);
     }
     float3 decoded = lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
     return float4(lerp(rgb, decoded, p.linearOutput),1);

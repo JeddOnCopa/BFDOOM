@@ -209,7 +209,7 @@ impl Arsenal {
         } else {
             GpuViewmodel::capacity()
         };
-        let capacity = capacity + if combat_vfx { 8192 } else { 0 };
+        let capacity = capacity + if combat_vfx { 24576 } else { 0 };
         let bytes = (capacity * 48) as u32;
         let vertices = gpu
             .create_buffer()
@@ -385,6 +385,53 @@ impl Arsenal {
         self.world_start = self.mesh.vertices.len();
     }
 
+    pub(super) fn add_splats(
+        &mut self,
+        damage: f32,
+        side: u8,
+        width: u32,
+        height: u32,
+        reduced: bool,
+    ) {
+        if damage <= 0. {
+            return;
+        }
+        let life = (damage * 1.8).min(1.);
+        let power = life * if reduced { 0.25 } else { 0.72 };
+        let left = if side == 2 { 1. } else { -1. };
+        let z = 0.154;
+        for (x, y, size) in [
+            (left * 0.79, -0.48, 0.19),
+            (-left * 0.9, 0.55, 0.15),
+            (left * 0.66, 0.84, 0.12),
+        ] {
+            let scale = size * (1. - 0.36 * life);
+            for (u, v) in [
+                (-1., -1.),
+                (1., -1.),
+                (1., 1.),
+                (-1., -1.),
+                (1., 1.),
+                (-1., 1.),
+            ] {
+                self.mesh.vertices.push([
+                    (x + u * scale) * z / (1.68 * height as f32 / width as f32),
+                    (y + v * scale) * z / 1.68,
+                    z,
+                    u,
+                    v,
+                    0.48,
+                    0.018,
+                    0.025,
+                    4.65,
+                    power,
+                    0.,
+                    0.,
+                ]);
+            }
+        }
+    }
+
     pub(super) fn add_session_hud(
         &mut self,
         lab: &bfsdl::native_world::Lab,
@@ -511,30 +558,37 @@ impl Arsenal {
         now: std::time::Instant,
         camera: [[f32; 4]; 3],
         effects: bool,
+        production: bool,
     ) -> usize {
         let [origin, heading, _] = camera;
-        actors.triangles(&lab.snapshot(), now, effects, |triangle, color| {
-            for point in triangle {
-                let x = point[0] - origin[0];
-                let y = point[1] - origin[1];
-                let depth = x * heading[0] + y * heading[1];
-                let right = -x * heading[1] + y * heading[0];
-                self.mesh.vertices.push([
-                    right * heading[2],
-                    (point[2] - origin[2] - origin[3] * depth) * heading[3],
-                    depth,
-                    0.,
-                    0.,
-                    color[0],
-                    color[1],
-                    color[2],
-                    3.6,
-                    0.,
-                    0.,
-                    0.,
-                ]);
-            }
-        })
+        actors.triangles(
+            &lab.snapshot(),
+            now,
+            effects,
+            production,
+            |triangle, color| {
+                for point in triangle {
+                    let x = point[0] - origin[0];
+                    let y = point[1] - origin[1];
+                    let depth = x * heading[0] + y * heading[1];
+                    let right = -x * heading[1] + y * heading[0];
+                    self.mesh.vertices.push([
+                        right * heading[2],
+                        (point[2] - origin[2] - origin[3] * depth) * heading[3],
+                        depth,
+                        0.,
+                        0.,
+                        color[0],
+                        color[1],
+                        color[2],
+                        3.6,
+                        0.,
+                        0.,
+                        0.,
+                    ]);
+                }
+            },
+        )
     }
 
     pub(super) fn add_world(

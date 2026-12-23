@@ -229,8 +229,13 @@ impl Presentation {
                 effect.hint_ticks = 120;
             }
         }
+        let feedback_hp = if lab.health_phase().is_some() && state.combat.health != 0 {
+            if state.combat.health <= 20 { 1 } else { 2 }
+        } else {
+            state.combat.health
+        };
         self.feedback
-            .native_frame(state.combat.tick as u16, state.combat.health, hit, damage);
+            .native_frame(state.combat.tick as u16, feedback_hp, hit, damage);
         let ads = f64::from(u8::from(state.player.ads));
         let sprint = f64::from(u8::from(state.player.sprint || state.player.slide != 0));
         self.ads += (ads - self.ads).clamp(-0.16, 0.16);

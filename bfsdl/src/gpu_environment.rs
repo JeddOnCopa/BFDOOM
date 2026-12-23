@@ -253,6 +253,36 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     } else {
         Lab::gunplay_with_movement(movement)?
     };
+    let enemy_config = if args.combat_identity {
+        let text = args
+            .enemy_config
+            .as_deref()
+            .map(std::fs::read_to_string)
+            .transpose()?;
+        let config = bfsdl::enemy_config::Config::parse(
+            text.as_deref()
+                .unwrap_or(include_str!("../../config/enemies.toml")),
+        )?;
+        lab.configure_enemies(config);
+        Some(config)
+    } else {
+        None
+    };
+    let regeneration = if args.combat_identity {
+        let text = args
+            .health_config
+            .as_deref()
+            .map(std::fs::read_to_string)
+            .transpose()?;
+        let config = bfsdl::regen_health::Config::parse(
+            text.as_deref()
+                .unwrap_or(include_str!("../../config/health.toml")),
+        )?;
+        lab.enable_regeneration(config);
+        Some(config)
+    } else {
+        None
+    };
     let mut effects = if args.combat_vfx {
         let mut config = bfsdl::combat_vfx::Config::load(args.graphics_config.as_deref())
             .map_err(|error| error.to_string())?;
@@ -269,6 +299,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         .then(native::hostility::GpuActors::default);
     let mut actors_peak = 0;
     let mut terminal_seen = false;
+    let mut death_started = None;
     let mut restarts = 0;
     let size = args.size.unwrap_or((960, 540));
     let sdl = sdl3::init()?;
@@ -359,6 +390,12 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         Lab::gunplay_with_movement(movement)?
                     };
                     lab.enable_surface_feedback();
+                    if let Some(config) = enemy_config {
+                        lab.configure_enemies(config);
+                    }
+                    if let Some(config) = regeneration {
+                        lab.enable_regeneration(config);
+                    }
                     if let Some(fx) = &mut effects {
                         *fx = bfsdl::combat_vfx::Effects::new(fx.config);
                     }
@@ -366,6 +403,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         *actors = Default::default();
                     }
                     presentation = Presentation::default();
+                    death_started = None;
                     clock = Clock::default();
                     state = InputState::default();
                     controls = Controls::new(true);
@@ -509,6 +547,9 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 }
                 if lab.outcome() != Outcome::Running {
                     terminal_seen = true;
+                    if lab.outcome() == Outcome::Defeat {
+                        death_started = Some(now);
+                    }
                     mouse.set_relative_mouse_mode(&window, false);
                     break;
                 }
@@ -552,6 +593,16 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         height as f32 / width as f32,
                         scene.encode,
                     );
+                    let (hit, damage, side, _) = presentation.feedback().gpu_pulses();
+                    let _ = hit;
+                    let grade = bfsdl::regen_health::damage_grade(
+                        lab.health_phase(),
+                        lab.combat().snapshot().health,
+                        damage,
+                        death_started
+                            .map(|stamp| now.saturating_duration_since(stamp).as_secs_f32()),
+                        args.reduced_effects,
+                    );
                     let draw_arsenal = arsenal.as_mut().filter(|_| {
                         args.arsenal_ascension || lab.combat().weapon().weapon.slot() == 0
                     });
@@ -567,6 +618,17 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                             now,
                         )? {
                             if let Some(effects) = &effects {
+                                if lab.health_phase().is_some_and(|phase| {
+                                    phase == bfsdl::regen_health::Phase::Waiting
+                                }) {
+                                    weapon.add_splats(
+                                        damage,
+                                        side,
+                                        width,
+                                        height,
+                                        args.reduced_effects,
+                                    );
+                                }
                                 weapon.add_feedback(
                                     presentation.feedback(),
                                     (width as usize, height as usize),
@@ -585,6 +647,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                             now,
                                             uniforms,
                                             !args.reduced_effects,
+                                            args.combat_identity,
                                         ));
                                     }
                                 }
@@ -608,7 +671,14 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         uniforms[2][2] = f32::from(effects.config.shadow);
                         uniforms[2][3] = f32::from(effects.config.ambient) / 100.;
                     }
-                    command.push_vertex_uniform_data(0, &uniforms);
+                    if args.combat_vfx {
+                        command.push_vertex_uniform_data(
+                            0,
+                            &[uniforms[0], uniforms[1], uniforms[2], grade],
+                        );
+                    } else {
+                        command.push_vertex_uniform_data(0, &uniforms);
+                    }
                     let color = ColorTargetInfo::default()
                         .with_texture(&image)
                         .with_load_op(LoadOp::CLEAR)
@@ -642,7 +712,11 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                             if scene.encode { 0. } else { 1. },
                             0.,
                         ];
-                        command.push_vertex_uniform_data(0, &lens);
+                        if args.combat_vfx {
+                            command.push_vertex_uniform_data(0, &[lens, grade]);
+                        } else {
+                            command.push_vertex_uniform_data(0, &lens);
+                        }
                         if args.combat_vfx {
                             weapon.draw(&pass, true);
                         }

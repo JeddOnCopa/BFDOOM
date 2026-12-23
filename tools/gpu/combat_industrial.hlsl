@@ -2,6 +2,7 @@ cbuffer Camera : register(b0, space1) {
     float4 originPitch;
     float4 headingFocal;
     float4 presentation;
+    float4 grade;
 };
 struct Vertex {
     float3 world : TEXCOORD0;
@@ -16,6 +17,7 @@ struct Varying {
     float3 flashOffset : TEXCOORD4;
     nointerpolation float2 settings : TEXCOORD5;
     float elevation : TEXCOORD6;
+    nointerpolation float4 grading : TEXCOORD7;
 };
 Varying VSMain(Vertex v) {
     float3 rel = v.world - originPitch.xyz;
@@ -31,6 +33,7 @@ Varying VSMain(Vertex v) {
     p.flash = presentation.y;
     p.settings = presentation.zw;
     p.elevation = v.world.z;
+    p.grading = grade;
     p.flashOffset = float3(right, rel.z, depth - 0.85);
     return p;
 }
@@ -46,6 +49,9 @@ float4 PSMain(Varying p) : SV_Target0 {
     }
     float nearLight = saturate(1.0 - length(p.flashOffset * float3(1.6, 0.95, 0.57)) / 1.9);
     float3 litColor = saturate(albedo * shade + p.flash * nearLight * nearLight * float3(.13,.064,.026));
+    litColor = lerp(litColor, dot(litColor,float3(0.2126,0.7152,0.0722)).xxx, p.grading.x);
+    litColor = saturate(litColor * (1.0 - 0.22*p.grading.y)
+        + float3(0.15,0.009,0.014)*p.grading.y + float3(0.041,0.014,0.087)*p.grading.z);
     float3 encoded = lerp(12.92 * litColor, 1.055 * pow(litColor,1.0/2.4)-0.055, step(0.0031308,litColor));
     return float4(lerp(litColor,encoded,p.encode),1);
 }

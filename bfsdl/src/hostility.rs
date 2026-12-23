@@ -223,6 +223,7 @@ impl GpuActors {
         state: &crate::native_world::LabSnapshot<'_>,
         now: Instant,
         effects: bool,
+        production: bool,
         mut emit: impl FnMut([[f32; 3]; 3], [f32; 3]),
     ) -> usize {
         use crate::native_map::Family;
@@ -270,9 +271,63 @@ impl GpuActors {
             }
             visible += 1;
             let (fx, fy) = pose.facing.unwrap_or(forward);
+            if production {
+                let family = match actor.family {
+                    Family::Sentry => 0,
+                    Family::Stalker => 1,
+                    Family::Tank => 2,
+                    Family::Boss => 3,
+                };
+                let stride = pose.swing.abs().min(1.);
+                let frame = if wounded > 0 {
+                    4
+                } else if actor.attack_ticks > 0 {
+                    3
+                } else if pose.swing < 0. {
+                    2
+                } else {
+                    1
+                };
+                let blend = if frame == 4 {
+                    f64::from(wounded) / 10.
+                } else if frame == 3 {
+                    f64::from(actor.attack_ticks) / 10.
+                } else {
+                    stride
+                };
+                if let Some((rest, action)) = production_frames(family, frame) {
+                    for (a, b) in rest.chunks_exact(27).zip(action.chunks_exact(27)) {
+                        let mut tri = [[0.; 3]; 3];
+                        for (i, point) in tri.iter_mut().enumerate() {
+                            let coordinate = |axis: usize| {
+                                let index = i * 9 + axis * 2;
+                                let read = |data: &[u8]| {
+                                    f64::from(i16::from_le_bytes([data[index], data[index + 1]]))
+                                };
+                                (read(a) + (read(b) - read(a)) * blend) / 1024.
+                            };
+                            let x = coordinate(0);
+                            let forward = -coordinate(1);
+                            *point = [
+                                (position.0 + fx * forward - fy * x) as f32,
+                                (position.1 + fy * forward + fx * x) as f32,
+                                (coordinate(2) * (1. - 0.84 * pose.death)) as f32,
+                            ];
+                        }
+                        emit(tri, std::array::from_fn(|i| f32::from(a[6 + i]) / 255.));
+                    }
+                    continue;
+                }
+            }
             for part in body(pose, effects) {
                 let corners: [[f32; 3]; 8] = std::array::from_fn(|i| {
-                    let sign = |a| if i & (1_usize << a) != 0_usize { 1. } else { -1. };
+                    let sign = |a| {
+                        if i & (1_usize << a) != 0_usize {
+                            1.
+                        } else {
+                            -1.
+                        }
+                    };
                     let taper = if i & 2 == 0 { 1. } else { part.taper };
                     let x = (part.center[0] + part.half[0] * sign(0) * taper) * width;
                     let z = (part.center[2] + part.half[2] * sign(2) * taper) * width;
@@ -299,6 +354,24 @@ impl GpuActors {
         }
         visible
     }
+}
+
+fn production_frames(family: usize, frame: usize) -> Option<(&'static [u8], &'static [u8])> {
+    let mut bytes = include_bytes!("../assets/gpu/combat-identity.awe").strip_prefix(b"AWE1")?;
+    let mut rest = &[][..];
+    for index in 0..family * 5 + frame + 1 {
+        let count = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+        let length = count.checked_mul(9)?;
+        let data = bytes.get(4..4 + length)?;
+        if index == family * 5 {
+            rest = data;
+        }
+        if index == family * 5 + frame && data.len() == rest.len() && count % 3 == 0 {
+            return Some((rest, data));
+        }
+        bytes = bytes.get(4 + length..)?;
+    }
+    None
 }
 
 type Vertex = [f64; 3];
@@ -441,6 +514,19 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn production_enemy_frames_are_bounded_and_animated() {
+        let mut total = 0;
+        for family in 0..4 {
+            let (rest, attack) = super::production_frames(family, 3).unwrap();
+            assert_eq!(rest.len() % 27, 0);
+            assert_ne!(rest, attack);
+            assert!(rest.len() > 1000);
+            total += rest.len() / 9;
+        }
+        assert!(total < 16000);
+    }
+
     use super::*;
 
     /// Runs without the game map, VM or SDL. Use --ignored --nocapture in an optimized test build.
