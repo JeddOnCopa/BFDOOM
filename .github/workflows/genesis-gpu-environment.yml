@@ -1,7 +1,7 @@
-name: GPU Combat Visual Effects Evolution Windows
+name: GPU Hostility Ascension Windows
 on:
   push:
-    branches: [validation/arithmetic-warfare-combat-visual-effects-evolution]
+    branches: [validation/arithmetic-warfare-hostility-ascension]
 permissions:
   contents: read
 jobs:
@@ -30,7 +30,8 @@ jobs:
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib arsenal_hotfix
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib gunplay_reticle_tests
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_vfx
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_feedback
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib native_world::tests
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib native::hostility::tests
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
       - name: Verify linkage and package
@@ -44,6 +45,6 @@ jobs:
           python tools/gpu/package_environment.py
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Combat-Visual-Effects-Evolution-Windows-x64
+          name: ArithmeticWarfare-Genesis-Hostility-Ascension-Windows-x64
           path: dist/*
           if-no-files-found: error

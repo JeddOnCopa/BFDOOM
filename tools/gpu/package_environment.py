@@ -15,8 +15,8 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Combat-Visual-Effects-Evolution-Windows-x64"
-VFX = ("--combat-vfx-preview", "--gpu-exploration")
+NAME = "ArithmeticWarfare-Genesis-Hostility-Ascension-Windows-x64"
+VFX = ("--hostility-ascension-preview",)
 PROFILES = {
     "Full-Arsenal-60FPS": ("1280x720", "60", VFX),
     "Full-Arsenal-120FPS": ("1280x720", "120", VFX),
@@ -25,7 +25,7 @@ PROFILES = {
     "Low": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-low.toml")),
     "Medium": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-medium.toml")),
     "High": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-high.toml")),
-    "Exploration": ("1280x720", "60", VFX),
+    "Exploration": ("1280x720", "60", (*VFX, "--gpu-exploration")),
 }
 EXE = "ArithmeticWarfare.exe"
 
@@ -143,7 +143,7 @@ def smoke(stage, report):
             raise ctypes.WinError(ctypes.get_last_error())
 
     with subprocess.Popen(
-        [binary, *command("Full-Arsenal-60FPS"), "--seconds", "24", "--no-mouse"],
+        [binary, *command("Exploration"), "--seconds", "24", "--no-mouse"],
         cwd=stage, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as gpu:
         deadline = time.monotonic() + 8
@@ -227,10 +227,13 @@ def smoke(stage, report):
             raise ValueError(f"Falta actividad de efectos en D3D12: {name}")
     for resolution,rate,profile in (("960x540","60","low"),("960x540","120","medium"),("1280x720","120","high")):
         settings=["--native-core-preview",*VFX,"--graphics-config",f"config/graphics-{profile}.toml","--resolution",resolution,
-                  "--fps",rate,"--seconds","2","--no-mouse"]
+                  "--fps",rate,"--seconds","6","--no-mouse"]
         probe=subprocess.run([binary,*settings],cwd=stage,text=True,capture_output=True,timeout=20,check=True)
         if "gpu_pending_final=0" not in probe.stderr or "assertion" in probe.stderr.lower():
             raise ValueError(f"GPU probe did not close cleanly: {resolution} @ {rate}")
+        actor_peak = re.search(r"gpu_hostility_actors_peak=(\d+)",probe.stderr)
+        if not actor_peak or int(actor_peak[1]) < 2:
+            raise ValueError("El perfil de combate no presentó sus enemigos")
         with report.open("a",encoding="utf-8") as stream:
             stream.write(f"\nD3D12 {resolution} @ {rate}: exit 0\n{probe.stderr}")
     dummy = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
@@ -267,7 +270,7 @@ def main():
         (stage / "config").mkdir()
         for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml"):
             shutil.copy2(Path("config") / path, stage / "config" / path)
-        shutil.copy2("docs/combat-visual-effects-evolution.md", stage / "COMBAT-VFX.md")
+        shutil.copy2("docs/hostility-ascension.md", stage / "HOSTILITY.md")
         for profile in PROFILES:
             args = " ".join(command(profile))
             (stage / f"Play-{profile}.bat").write_text(
@@ -276,13 +279,13 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# Combat Visual Effects Evolution\n\n"
+            "# Hostility Ascension\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
-            "Play-Exploration.bat y los perfiles GPU abren el escenario sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables.\n\n"
+            "Los perfiles GPU abren el combate. Play-Exploration.bat permite recorrer el laboratorio sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables.\n\n"
             "Empiezas con Umbral. Usa W para avanzar y recoger Sima, y 1–4 para seleccionar el arma "
             "disponible. Alt izquierdo o clic derecho activa ADS con armas de fuego. F dispara, R recarga, "
-            "Escape sale del perfil de exploración. Los BAT guardan diagnósticos junto al ejecutable.\n\n"
+            "Escape pausa o sale de exploración. R reinicia desde pausa o resultados. X sale. Los BAT guardan diagnósticos junto al ejecutable.\n\n"
             "Los mapas, la geometría, los atlas de 512 y los shaders están embebidos. "
             "D3D12 necesita un adaptador y controlador compatibles.\n\n"
             f"Build commit: `{os.environ.get('GITHUB_SHA', 'local')}`\n", encoding="utf-8")
