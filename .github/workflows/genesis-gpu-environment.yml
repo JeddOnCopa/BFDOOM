@@ -1,7 +1,7 @@
-name: GPU Hostility Mechanical Supremacy Windows
+name: GPU Hitmarker Hotfix Windows
 on:
   push:
-    branches: [validation/arithmetic-warfare-hostility-mechanical-supremacy]
+    branches: [validation/arithmetic-warfare-hitmarker-hotfix]
 permissions:
   contents: read
 jobs:
@@ -27,12 +27,12 @@ jobs:
           export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/gpu-crt.cmake")"
           cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare --message-format=json-render-diagnostics > gpu-build.jsonl
           python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib arsenal_hotfix
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare hitmarker_tests
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib gunplay_reticle_tests
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib regen_health
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib enemy_config
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib native_world::tests
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib native::hostility::tests
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_feedback
+          cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare --features hitmarker-validation --message-format=json-render-diagnostics > hitmarker-build.jsonl
+          python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("hitmarker-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/HitmarkerValidation.exe")'
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
       - name: Verify linkage and package
@@ -44,8 +44,12 @@ jobs:
           & $dumpbin /DEPENDENTS build/ArithmeticWarfare.exe | Out-File -Encoding utf8 native-linkage.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/gpu/package_environment.py
+      - name: Capture confirmed hits for the visual comparison
+        continue-on-error: true
+        shell: pwsh
+        run: python tools/gpu/capture_hitmarkers.py
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Hostility-Mechanical-Supremacy-Windows-x64
+          name: ArithmeticWarfare-Genesis-Hitmarker-Hotfix-Windows-x64
           path: dist/*
           if-no-files-found: error

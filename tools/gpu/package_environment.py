@@ -15,7 +15,7 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Hostility-Mechanical-Supremacy-Windows-x64"
+NAME = "ArithmeticWarfare-Genesis-Hitmarker-Hotfix-Windows-x64"
 VFX = ("--combat-identity-preview", "--health-config", "config/health.toml", "--enemy-config", "config/enemies.toml")
 PROFILES = {
     "Full-Arsenal-60FPS": ("1280x720", "60", VFX),
