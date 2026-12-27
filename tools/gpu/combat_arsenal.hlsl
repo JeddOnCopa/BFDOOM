@@ -34,6 +34,7 @@ Texture2DArray<float4> atlas : register(t0, space2);
 SamplerState surfaceSampler : register(s0, space2);
 float4 PSMain(Varying p) : SV_Target0 {
     float3 rgb;
+    float alpha = 1.0;
     if (p.material.w < 0.5) {
         rgb = saturate(atlas.Sample(surfaceSampler, float3(p.uv, 0)).rgb * p.material.x + p.material.y + p.material.z * float3(.21,.12,.045));
     } else if (p.material.w > 3.7 && p.material.w < 3.8) {
@@ -59,6 +60,9 @@ float4 PSMain(Varying p) : SV_Target0 {
         rgb = energy > 0.61 ? float3(1.0, 0.88, 0.56)
             : energy > 0.33 ? float3(1.0, 0.60, 0.19)
             : float3(0.80, 0.31, 0.08);
+    } else if (p.material.w > 4.52 && p.material.w < 4.6) {
+        rgb = p.material.rgb;
+        alpha = p.uv.x;
     } else if (p.material.w > 4.6 && p.material.w < 4.75) {
         float2 uv = floor(p.uv * 14.0 + 0.5) / 14.0;
         float density = 0.8 - length(uv * float2(1.05, 1.25));
@@ -100,5 +104,5 @@ float4 PSMain(Varying p) : SV_Target0 {
              + float3(0.24,0.012,0.018)*p.grading.y + float3(0.075,0.035,0.13)*p.grading.z);
     }
     float3 decoded = lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
-    return float4(lerp(rgb, decoded, p.linearOutput),1);
+    return float4(lerp(rgb, decoded, p.linearOutput),alpha);
 }

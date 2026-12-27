@@ -44,6 +44,7 @@ pub(super) struct Arsenal {
     pipeline: GraphicsPipeline,
     reticle: bfsdl::native::ReticleMotion,
     reticle_slot: Option<usize>,
+    hitmarker_scale: f32,
 }
 
 impl Arsenal {
@@ -100,6 +101,14 @@ impl Arsenal {
             .with_entrypoint(c"PSMain")
             .with_samplers(1)
             .build()?;
+        let blend = ColorTargetBlendState::new()
+            .with_enable_blend(combat_vfx)
+            .with_src_color_blendfactor(BlendFactor::SrcAlpha)
+            .with_dst_color_blendfactor(BlendFactor::OneMinusSrcAlpha)
+            .with_color_blend_op(BlendOp::Add)
+            .with_src_alpha_blendfactor(BlendFactor::One)
+            .with_dst_alpha_blendfactor(BlendFactor::Zero)
+            .with_alpha_blend_op(BlendOp::Add);
         let pipeline = gpu
             .create_graphics_pipeline()
             .with_vertex_shader(&vs)
@@ -127,7 +136,8 @@ impl Arsenal {
             .with_target_info(
                 GraphicsPipelineTargetInfo::new()
                     .with_color_target_descriptions(&[ColorTargetDescription::new()
-                        .with_format(gpu.get_swapchain_texture_format(window))])
+                        .with_format(gpu.get_swapchain_texture_format(window))
+                        .with_blend_state(blend)])
                     .with_has_depth_stencil_target(true)
                     .with_depth_stencil_format(TextureFormat::D16Unorm),
             )
@@ -233,6 +243,7 @@ impl Arsenal {
             pipeline,
             reticle: Default::default(),
             reticle_slot: None,
+            hitmarker_scale: 0.,
         })
     }
 
@@ -281,10 +292,20 @@ impl Arsenal {
             }
             let radius = self.reticle.observe(state.spread, now);
             let opacity = presentation.reticle_opacity() as f32;
+            let lens = bfsdl::native::Lens::new(size, 1, fov)?;
             let visible = opacity > 0. && lab.outcome() == bfsdl::native_world::Outcome::Running;
+            let mut extent = (0_isize, 0_isize);
+            bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
+                extent.0 = extent.0.max(x.abs());
+                extent.1 = extent.1.max(y.abs());
+            });
+            self.hitmarker_scale = hitmarker_scale(size.0, slot, visible, extent);
+            #[cfg(feature = "hitmarker-validation")]
+            let regression = std::env::var("AW_HITMARKER_VARIANT").as_deref() == Ok("regresion");
+            #[cfg(not(feature = "hitmarker-validation"))]
+            let regression = false;
             let hit = presentation.feedback().gpu_pulses().0;
-            if visible || hit > 0. {
-                let lens = bfsdl::native::Lens::new(size, 1, fov)?;
+            if visible || (regression && hit > 0.) {
                 let pixels = &mut self.mesh.vertices;
                 let mut quad = |x: isize, y: isize, z: f32, rgb: [f32; 3]| {
                     let unit = 2. * z / (1.68 * size.1 as f32);
@@ -305,13 +326,17 @@ impl Arsenal {
                         ]);
                     }
                 };
-                let strength = hit * if effects { 1. } else { 0.65 };
+                let strength = if regression {
+                    hit * if effects { 1. } else { 0.65 }
+                } else {
+                    0.
+                };
                 let ink = [
                     223. + 32. * strength,
                     246. - 67. * strength,
                     245. - 168. * strength,
                 ]
-                .map(|channel| channel / 255.);
+                .map(|v| v / 255.);
                 if visible {
                     bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
                         if opacity == 1. {
@@ -332,55 +357,117 @@ impl Arsenal {
         Ok(true)
     }
 
+    #[cfg(feature = "hitmarker-validation")]
+    pub(super) fn marker_scale(&self) -> f32 {
+        self.hitmarker_scale
+    }
+
     pub(super) fn add_feedback(
         &mut self,
         feedback: &bfsdl::combat_feedback::Feedback,
         size: (usize, usize),
         reduced: bool,
     ) {
-        let (_, damage, side, critical) = feedback.gpu_pulses();
+        let (hit, damage, side, critical) = feedback.gpu_pulses();
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let mut rect = |x: f32, y: f32, width: f32, height: f32, rgb: [f32; 3], alpha: f32| {
-            if alpha <= 0. {
-                return;
-            }
-            let z = 0.151;
-            let unit = 2. * z / (1.68 * h);
-            for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 0.), (1., 1.), (0., 1.)] {
-                self.mesh.vertices.push([
-                    (x + u * width - w / 2.) * unit,
-                    (y + v * height - h / 2.) * unit,
-                    z,
-                    alpha,
-                    0.,
-                    rgb[0],
-                    rgb[1],
-                    rgb[2],
-                    4.5,
-                    0.,
-                    0.,
-                    0.,
-                ]);
-            }
-        };
+        let mut rect =
+            |x: f32, y: f32, width: f32, height: f32, rgb: [f32; 3], alpha: f32, material: f32| {
+                if alpha <= 0. {
+                    return;
+                }
+                let z = 0.151;
+                let unit = 2. * z / (1.68 * h);
+                for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 0.), (1., 1.), (0., 1.)] {
+                    self.mesh.vertices.push([
+                        (x + u * width - w / 2.) * unit,
+                        (y + v * height - h / 2.) * unit,
+                        z,
+                        alpha,
+                        0.,
+                        rgb[0],
+                        rgb[1],
+                        rgb[2],
+                        material,
+                        0.,
+                        0.,
+                        0.,
+                    ]);
+                }
+            };
         let ink = [0.92, 0.16, 0.19];
         let band = if reduced { 2. } else { (h / 36.).max(3.) };
         let opacity = damage * if reduced { 0.30 } else { 0.62 };
         for y in [0., h - band] {
-            rect(0., y, w, band, ink, opacity);
+            rect(0., y, w, band, ink, opacity, 4.5);
         }
         for x in [0., w - band] {
-            rect(x, band, band, h - 2. * band, ink, opacity);
+            rect(x, band, band, h - 2. * band, ink, opacity, 4.5);
         }
         match side {
-            1 => rect(w / 2. - 5., band + 5., 11., 3., ink, damage),
-            2 => rect(w - band - 9., h / 2. - 5., 3., 11., ink, damage),
-            3 => rect(w / 2. - 5., h - band - 8., 11., 3., ink, damage),
-            4 => rect(band + 5., h / 2. - 5., 3., 11., ink, damage),
+            1 => rect(w / 2. - 5., band + 5., 11., 3., ink, damage, 4.5),
+            2 => rect(w - band - 9., h / 2. - 5., 3., 11., ink, damage, 4.5),
+            3 => rect(w / 2. - 5., h - band - 8., 11., 3., ink, damage, 4.5),
+            4 => rect(band + 5., h / 2. - 5., 3., 11., ink, damage, 4.5),
             _ => (),
         }
         if critical {
-            rect(0., h - 2., w, 2., ink, 0.88);
+            rect(0., h - 2., w, 2., ink, 0.88, 4.5);
+        }
+        #[cfg(feature = "hitmarker-validation")]
+        match std::env::var("AW_HITMARKER_VARIANT").as_deref() {
+            Ok("original") => {
+                for gap in 4..9 {
+                    let offset = gap as f32 * w / 320.;
+                    for (x, y) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+                        rect(
+                            w / 2. + x * offset,
+                            h / 2. + y * offset,
+                            2.,
+                            2.,
+                            [0.94; 3],
+                            hit * 0.85,
+                            4.5,
+                        );
+                    }
+                }
+                self.world_start = self.mesh.vertices.len();
+                return;
+            }
+            Ok("regresion") => {
+                self.world_start = self.mesh.vertices.len();
+                return;
+            }
+            _ => (),
+        }
+        if hit > 0. {
+            let scale = self.hitmarker_scale;
+            if scale > 0. {
+                // Enlarge only the raster sample to a whole pixel when a scaled
+                // segment would otherwise disappear between two pixel centers.
+                let side = (2. * scale).max(1.);
+                for gap in 4..9 {
+                    let offset = (gap as f32 * (w / 320.) * scale).max(1.);
+                    let origin = (offset - 0.5 * side).floor().max(0.) + 1.;
+                    for (x, y) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+                        let at = |center, sign| {
+                            if sign > 0. {
+                                center + origin
+                            } else {
+                                center + 1. - origin - side
+                            }
+                        };
+                        rect(
+                            at(w / 2., x),
+                            at(h / 2., y),
+                            side,
+                            side,
+                            [0.94; 3],
+                            hit * 0.85,
+                            4.55,
+                        );
+                    }
+                }
+            }
         }
         self.world_start = self.mesh.vertices.len();
     }
@@ -687,5 +774,43 @@ impl Arsenal {
                 .with_sampler(&self.sampler)],
         );
         pass.draw_primitives(end - start, 1, start, 0);
+    }
+}
+
+fn hitmarker_scale(width: usize, slot: usize, visible: bool, extent: (isize, isize)) -> f32 {
+    let unit = width as f32 / 320.;
+    let desired: f32 = [0.50, 0.65, 0.22, 0.55][slot];
+    // Linde occupies one foreground pixel. The historical dark outline
+    // supplies the 3x3 footprint for its four independent diagonal samples.
+    let cap = if slot == 2 {
+        1.
+    } else if visible {
+        extent.0.min(extent.1).max(1) as f32
+    } else {
+        (unit * 2.).floor().max(2.)
+    };
+    desired.min(cap / (8. * unit + 2.))
+}
+
+#[cfg(test)]
+mod hitmarker_tests {
+    use super::*;
+    #[test]
+    fn hitmarker_scales_to_the_available_reticle() {
+        for w in [320, 960, 1280] {
+            let unit = w as f32 / 320.;
+            for slot in 0..4 {
+                for (x, y) in [(3, 3), (30, 12), (60, 48)] {
+                    let scale = hitmarker_scale(w, slot, true, (x, y));
+                    let cap = if slot == 2 { 1. } else { x.min(y) as f32 };
+                    let side = (2. * scale).max(1.);
+                    let offset = (8. * unit * scale).max(1.);
+                    let end = (offset - 0.5 * side).floor().max(0.) + side;
+                    assert!(end <= cap);
+                    assert!(scale > 0. && scale < 1.);
+                }
+                assert!(hitmarker_scale(w, slot, false, (0, 0)) > 0.);
+            }
+        }
     }
 }

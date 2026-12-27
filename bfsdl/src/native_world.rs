@@ -220,6 +220,23 @@ impl Lab {
         }
     }
 
+    #[cfg(feature = "hitmarker-validation")]
+    pub fn arrange_hitmarker_validation(&mut self) {
+        let player = self.player.snapshot();
+        self.combat.grant_shotgun();
+        for (index, enemy) in self.enemies.iter_mut().enumerate() {
+            self.combat
+                .set_initial_target_health(EntityId(index), if index == 0 { 25 } else { 0 });
+            if index == 0 {
+                enemy.body.center = Point {
+                    x: player.position.x + 155,
+                    y: player.position.y,
+                };
+                enemy.patrol = enemy.body.center;
+            }
+        }
+    }
+
     pub fn configure_enemies(&mut self, config: crate::enemy_config::Config) {
         debug_assert_eq!(self.combat.snapshot().tick, 0);
         for (index, enemy) in self.enemies.iter().enumerate() {

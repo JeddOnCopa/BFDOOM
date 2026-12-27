@@ -293,6 +293,8 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     } else {
         None
     };
+    #[cfg(feature = "hitmarker-validation")]
+    let mut validation = hitmarker_validation::Session::load(&mut lab)?;
     let mut presentation = Presentation::default();
     let mut actors = args
         .hostility_ascension
@@ -522,12 +524,33 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     &mut packets,
                 );
                 state.drain(&mut packets, lab.player().pitch)?;
+                let input = state.next_tick();
+                #[cfg(feature = "hitmarker-validation")]
+                let input = if let Some(check) = &validation {
+                    if check.confirmed {
+                        break;
+                    }
+                    check.input(lab.combat().snapshot().tick)
+                } else {
+                    input
+                };
                 presentation.step_with_look(
                     &mut lab,
-                    state.next_tick(),
+                    input,
                     Instant::now(),
                     controls.look_fraction(),
                 );
+                #[cfg(feature = "hitmarker-validation")]
+                if let Some(check) = &mut validation {
+                    check.confirmed = presentation.events().iter().any(|event| {
+                        matches!(
+                            event,
+                            bfsdl::native_world::WorldEvent::Combat(
+                                bfsdl::native_core::Event::Damage { amount: 1.., .. }
+                            )
+                        )
+                    });
+                }
                 if let Some(effects) = &mut effects {
                     effects.tick();
                     for event in presentation.events() {
@@ -733,6 +756,22 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     peak_pending = 1;
                     submitted.push(start.elapsed());
                     frames += 1;
+                    #[cfg(feature = "hitmarker-validation")]
+                    if let Some(check) = &mut validation {
+                        if check.confirmed
+                            && !check.reported
+                            && presentation.feedback().gpu_pulses().0 > 0.
+                        {
+                            eprintln!(
+                                "hitmarker_confirmed slot={} ads={} scale={:.5}",
+                                lab.combat().weapon().weapon.slot(),
+                                presentation.ads(),
+                                arsenal.as_ref().map_or(0., |a| a.marker_scale())
+                            );
+                            check.reported = true;
+                        }
+                    }
+
                     if args.arsenal_ascension {
                         let bit = 1 << lab.combat().weapon().weapon.slot();
                         arsenal_slots |= bit;
@@ -793,4 +832,47 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         return Err("GPU preview submitted no frames".into());
     }
     Ok(())
+}
+
+#[cfg(feature = "hitmarker-validation")]
+mod hitmarker_validation {
+    use bfsdl::{
+        native_core::Weapon,
+        native_world::{Lab, TickInput},
+    };
+    pub(super) struct Session {
+        weapon: Weapon,
+        ads: bool,
+        pub confirmed: bool,
+        pub reported: bool,
+    }
+    impl Session {
+        pub(super) fn load(lab: &mut Lab) -> super::Result<Option<Self>> {
+            let Some(value) = std::env::var_os("AW_HITMARKER_WEAPON") else {
+                return Ok(None);
+            };
+            let weapon = match value.to_str() {
+                Some("umbral") => Weapon::Pistol,
+                Some("sima") => Weapon::Shotgun,
+                Some("linde") => Weapon::Knife,
+                Some("estrato") => Weapon::Rifle,
+                _ => return Err("Arma desconocida en la validación del hitmarker".into()),
+            };
+            lab.arrange_hitmarker_validation();
+            Ok(Some(Self {
+                weapon,
+                ads: std::env::var_os("AW_HITMARKER_ADS").is_some(),
+                confirmed: false,
+                reported: false,
+            }))
+        }
+        pub(super) fn input(&self, tick: u64) -> TickInput {
+            let mut input = TickInput::default();
+            input.player.ads = self.ads;
+            input.player.crouch = true;
+            input.combat.select = (tick == 0).then_some(self.weapon);
+            input.combat.fire = tick >= 18 && tick % 20 < 19;
+            input
+        }
+    }
 }
