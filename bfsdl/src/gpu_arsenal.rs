@@ -281,7 +281,9 @@ impl Arsenal {
             }
             let radius = self.reticle.observe(state.spread, now);
             let opacity = presentation.reticle_opacity() as f32;
-            if opacity > 0. && lab.outcome() == bfsdl::native_world::Outcome::Running {
+            let visible = opacity > 0. && lab.outcome() == bfsdl::native_world::Outcome::Running;
+            let hit = presentation.feedback().gpu_pulses().0;
+            if visible || hit > 0. {
                 let lens = bfsdl::native::Lens::new(size, 1, fov)?;
                 let pixels = &mut self.mesh.vertices;
                 let mut quad = |x: isize, y: isize, z: f32, rgb: [f32; 3]| {
@@ -291,7 +293,7 @@ impl Arsenal {
                             (x + u) as f32 * unit,
                             (y + v) as f32 * unit,
                             z,
-                            opacity,
+                            if visible { opacity } else { hit },
                             0.,
                             rgb[0],
                             rgb[1],
@@ -303,14 +305,25 @@ impl Arsenal {
                         ]);
                     }
                 };
-                bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
-                    if opacity == 1. {
-                        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                            quad(x + dx, y + dy, 0.159, [18. / 255., 23. / 255., 31. / 255.]);
+                let strength = hit * if effects { 1. } else { 0.65 };
+                let ink = [
+                    223. + 32. * strength,
+                    246. - 67. * strength,
+                    245. - 168. * strength,
+                ]
+                .map(|channel| channel / 255.);
+                if visible {
+                    bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
+                        if opacity == 1. {
+                            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                                quad(x + dx, y + dy, 0.159, [18. / 255., 23. / 255., 31. / 255.]);
+                            }
                         }
-                    }
-                    quad(x, y, 0.155, [223. / 255., 246. / 255., 245. / 255.]);
-                });
+                        quad(x, y, 0.155, ink);
+                    });
+                } else {
+                    quad(0, 0, 0.155, ink);
+                }
             }
         } else {
             self.mesh.prepare(pose);
@@ -325,7 +338,7 @@ impl Arsenal {
         size: (usize, usize),
         reduced: bool,
     ) {
-        let (hit, damage, side, critical) = feedback.gpu_pulses();
+        let (_, damage, side, critical) = feedback.gpu_pulses();
         let (w, h) = (size.0 as f32, size.1 as f32);
         let mut rect = |x: f32, y: f32, width: f32, height: f32, rgb: [f32; 3], alpha: f32| {
             if alpha <= 0. {
@@ -368,19 +381,6 @@ impl Arsenal {
         }
         if critical {
             rect(0., h - 2., w, 2., ink, 0.88);
-        }
-        for gap in 4..9 {
-            let offset = gap as f32 * (w / 320.);
-            for (x, y) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
-                rect(
-                    w / 2. + x * offset,
-                    h / 2. + y * offset,
-                    2.,
-                    2.,
-                    [0.94; 3],
-                    hit * 0.85,
-                );
-            }
         }
         self.world_start = self.mesh.vertices.len();
     }
