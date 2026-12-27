@@ -1,7 +1,7 @@
-name: GPU Hostility Combat Identity Windows
+name: GPU Hostility Mechanical Supremacy Windows
 on:
   push:
-    branches: [validation/arithmetic-warfare-hostility-combat-identity]
+    branches: [validation/arithmetic-warfare-hostility-mechanical-supremacy]
 permissions:
   contents: read
 jobs:
@@ -46,6 +46,6 @@ jobs:
           python tools/gpu/package_environment.py
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Hostility-Combat-Identity-Windows-x64
+          name: ArithmeticWarfare-Genesis-Hostility-Mechanical-Supremacy-Windows-x64
           path: dist/*
           if-no-files-found: error
