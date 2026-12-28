@@ -15,7 +15,7 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Hitmarker-Hotfix-Windows-x64"
+NAME = "ArithmeticWarfare-Genesis-Skeletal-Animation-Evolution-Windows-x64"
 VFX = ("--combat-identity-preview", "--health-config", "config/health.toml", "--enemy-config", "config/enemies.toml")
 PROFILES = {
     "Full-Arsenal-60FPS": ("1280x720", "60", VFX),
@@ -26,6 +26,12 @@ PROFILES = {
     "Low": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-low.toml")),
     "Medium": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-medium.toml")),
     "High": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-high.toml")),
+    "Ceiling-Original": ("1280x720", "60", (*VFX, "--environment-config", "config/environment.toml")),
+    "Ceiling-125": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-125.toml")),
+    "Ceiling-150": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-150.toml")),
+    "Ceiling-175": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-175.toml")),
+    "Material-Animation-Study": ("1280x720", "60", (*VFX, "--enemy-material-study")),
+    "Compiler-Visual-Study": ("1280x720", "60", (*VFX, "--compiler-visual-study")),
     "Exploration": ("1280x720", "60", (*VFX, "--gpu-exploration")),
 }
 EXE = "ArithmeticWarfare.exe"
@@ -269,9 +275,9 @@ def main():
         dependency_notices(json.loads(Path("metadata.json").read_text(encoding="utf-8")),
                            Path("dependencies.txt").read_text(encoding="utf-8"), licenses)
         (stage / "config").mkdir()
-        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml", "health.toml", "enemies.toml"):
+        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml", "health.toml", "enemies.toml", "environment.toml", "environment-125.toml", "environment-150.toml", "environment-175.toml"):
             shutil.copy2(Path("config") / path, stage / "config" / path)
-        shutil.copy2("docs/hostility-combat-identity.md", stage / "HOSTILITY.md")
+        shutil.copy2("docs/ms02-skeletal-animation-evolution.md", stage / "MS02.md")
         for profile in PROFILES:
             args = " ".join(command(profile))
             (stage / f"Play-{profile}.bat").write_text(
@@ -283,7 +289,7 @@ def main():
             "# Hostility Combat Identity\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
-            "Los perfiles GPU abren el combate. Play-Exploration.bat permite recorrer el laboratorio sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables. Play-Historical-No-Regen.bat restaura el perfil anterior.\n\n"
+            "Los perfiles GPU abren el combate. Play-Exploration.bat permite recorrer el laboratorio sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables. Play-Historical-No-Regen.bat restaura el perfil anterior. Play-Ceiling-150.bat abre el perfil propuesto de techo ampliado. Los estudios son visuales y no incluyen combate del jefe.\n\n"
             "Empiezas con Umbral. Usa W para avanzar y recoger Sima, y 1–4 para seleccionar el arma "
             "disponible. Alt izquierdo o clic derecho activa ADS con armas de fuego. F dispara, R recarga, "
             "Escape pausa o sale de exploración. R reinicia desde pausa o resultados. X sale. Los BAT guardan diagnósticos junto al ejecutable.\n\n"

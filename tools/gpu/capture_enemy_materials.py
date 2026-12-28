@@ -20,7 +20,18 @@ def main():
     user.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
     user.PostMessageW.restype = ctypes.c_int
     expected = "Arithmetic Warfare — GPU environment preview"
-    for name, flags in (("color-por-cara", ["--enemy-material-reference"]), ("atlas", [])):
+    cases = [
+        ("color-por-cara", ["--enemy-material-reference"],100),
+        ("atlas", [],100),
+        ("compiler", ["--compiler-visual-study"],100),
+        ("techo-a", ["--environment-config","config/environment.toml"],100),
+        ("techo-b", ["--environment-config","config/environment-150.toml"],150),
+        ("techo-a-restaurado", ["--environment-config","config/environment.toml"],100),
+        ("techo-125", ["--environment-config","config/environment-125.toml"],125),
+        ("techo-175", ["--environment-config","config/environment-175.toml"],175),
+    ]
+    expected_heights={100:315,125:394,150:472,175:551}
+    for name, flags, percent in cases:
         command = [
             args.ejecutable.resolve(), "--native-core-preview", "--enemy-material-study",
             "--resolution", "1280x720", "--fps", "60", "--no-mouse", "--seconds", "12", *flags,
@@ -48,10 +59,14 @@ def main():
                     process.kill()
                     process.wait()
         record = log_file.read_text(encoding="utf-8", errors="replace")
-        if "gpu_hostility_actors_peak=4" not in record or "gpu_pending_final=0" not in record:
+        actors=1 if name=="compiler" else 4
+        if f"gpu_hostility_actors_peak={actors}" not in record or "gpu_pending_final=0" not in record or "gpu_enemy_rig=AWS1" not in record:
             raise RuntimeError(f"No se verificó el estudio de cuatro modelos. Consulte {log_file}")
-        if ("ms01_enemy_atlas_bytes=" in record) != (name == "atlas"):
+        if ("ms01_enemy_atlas_bytes=" in record) != (name != "color-por-cara"):
             raise RuntimeError(f"Modo de materiales inesperado. Consulte {log_file}")
+        height=f"gpu_ceiling_percent={percent} gpu_ceiling_units={expected_heights[percent]}"
+        if height not in record:
+            raise RuntimeError(f"El motor no confirmó {height}. Consulte {log_file}")
 
 
 if __name__ == "__main__":
