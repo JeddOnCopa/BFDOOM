@@ -45,6 +45,8 @@ pub(super) struct Arsenal {
     reticle: bfsdl::native::ReticleMotion,
     reticle_slot: Option<usize>,
     hitmarker_scale: f32,
+    combat_vfx: bool,
+    enemy_atlas: Option<(Texture<'static>, Sampler)>,
 }
 
 impl Arsenal {
@@ -53,6 +55,7 @@ impl Arsenal {
         window: &Window,
         ascension: bool,
         combat_vfx: bool,
+        enemy_materials: bool,
     ) -> Result<Self> {
         let vertex_shader: &[u8] = if combat_vfx {
             include_bytes!("../assets/gpu/combat_arsenal.vert.dxbc")
@@ -99,7 +102,7 @@ impl Arsenal {
             .create_shader()
             .with_code(ShaderFormat::DXBC, fragment_shader, ShaderStage::Fragment)
             .with_entrypoint(c"PSMain")
-            .with_samplers(1)
+            .with_samplers(if combat_vfx { 2 } else { 1 })
             .build()?;
         let blend = ColorTargetBlendState::new()
             .with_enable_blend(combat_vfx)
@@ -244,6 +247,10 @@ impl Arsenal {
             reticle: Default::default(),
             reticle_slot: None,
             hitmarker_scale: 0.,
+            combat_vfx,
+            enemy_atlas: enemy_materials
+                .then(|| upload_enemy_atlas(gpu))
+                .transpose()?,
         })
     }
 
@@ -646,23 +653,42 @@ impl Arsenal {
         camera: [[f32; 4]; 3],
         effects: bool,
         production: bool,
+        study: bool,
     ) -> usize {
-        let [origin, heading, _] = camera;
-        actors.triangles(
-            &lab.snapshot(),
-            now,
-            effects,
-            production,
-            |triangle, color| {
-                for point in triangle {
-                    let x = point[0] - origin[0];
-                    let y = point[1] - origin[1];
-                    let depth = x * heading[0] + y * heading[1];
-                    let right = -x * heading[1] + y * heading[0];
-                    self.mesh.vertices.push([
-                        right * heading[2],
-                        (point[2] - origin[2] - origin[3] * depth) * heading[3],
+        let [origin, heading, settings] = camera;
+        let textured = self.enemy_atlas.is_some();
+        let mut emit = |triangle: [[f32; 3]; 3], color: [f32; 3], uv: Option<[[f32; 2]; 3]>| {
+            for (index, point) in triangle.into_iter().enumerate() {
+                let x = point[0] - origin[0];
+                let y = point[1] - origin[1];
+                let depth = x * heading[0] + y * heading[1];
+                let right = -x * heading[1] + y * heading[0];
+                let elevation = point[2] - origin[2];
+                let position = [
+                    right * heading[2],
+                    (elevation - origin[3] * depth) * heading[3],
+                    depth,
+                ];
+                let vertex = if let Some(uv) = uv {
+                    [
+                        position[0],
+                        position[1],
+                        position[2],
+                        uv[index][0],
+                        uv[index][1],
+                        settings[3],
+                        settings[1],
+                        0.,
+                        3.625,
+                        right,
+                        elevation,
                         depth,
+                    ]
+                } else {
+                    [
+                        position[0],
+                        position[1],
+                        position[2],
                         0.,
                         0.,
                         color[0],
@@ -672,10 +698,28 @@ impl Arsenal {
                         0.,
                         0.,
                         0.,
-                    ]);
-                }
-            },
-        )
+                    ]
+                };
+                self.mesh.vertices.push(vertex);
+            }
+        };
+        if study {
+            bfsdl::native::hostility::GpuActors::material_study(
+                [origin[0], origin[1], origin[2]],
+                [heading[0], heading[1]],
+                textured,
+                &mut emit,
+            )
+        } else {
+            actors.triangles(
+                &lab.snapshot(),
+                now,
+                effects,
+                production,
+                textured,
+                &mut emit,
+            )
+        }
     }
 
     pub(super) fn add_world(
@@ -767,14 +811,95 @@ impl Arsenal {
         }
         pass.bind_graphics_pipeline(&self.pipeline);
         pass.bind_vertex_buffers(0, &[BufferBinding::new().with_buffer(&self.vertices)]);
-        pass.bind_fragment_samplers(
-            0,
-            &[TextureSamplerBinding::new()
-                .with_texture(&self.skin)
-                .with_sampler(&self.sampler)],
-        );
+        let skin = TextureSamplerBinding::new()
+            .with_texture(&self.skin)
+            .with_sampler(&self.sampler);
+        if self.combat_vfx {
+            let material = self.enemy_atlas.as_ref().map_or_else(
+                || {
+                    TextureSamplerBinding::new()
+                        .with_texture(&self.skin)
+                        .with_sampler(&self.sampler)
+                },
+                |(texture, sampler)| {
+                    TextureSamplerBinding::new()
+                        .with_texture(texture)
+                        .with_sampler(sampler)
+                },
+            );
+            pass.bind_fragment_samplers(0, &[skin, material]);
+        } else {
+            pass.bind_fragment_samplers(0, &[skin]);
+        }
         pass.draw_primitives(end - start, 1, start, 0);
     }
+}
+
+fn upload_enemy_atlas(gpu: &Device) -> Result<(Texture<'static>, Sampler)> {
+    use bfsdl::native::hostility::{ENEMY_ATLAS, ENEMY_MIPS, validate_enemy_materials};
+    validate_enemy_materials()?;
+    let atlas = gpu.create_texture(
+        TextureCreateInfo::new()
+            .with_type(TextureType::_2DArray)
+            .with_width(512)
+            .with_height(512)
+            .with_layer_count_or_depth(2)
+            .with_num_levels(ENEMY_MIPS.len() as u32)
+            .with_format(TextureFormat::R8g8b8a8Unorm)
+            .with_usage(TextureUsage::SAMPLER),
+    )?;
+    let sampler = gpu.create_sampler(
+        SamplerCreateInfo::new()
+            .with_min_filter(Filter::Linear)
+            .with_mag_filter(Filter::Nearest)
+            .with_mipmap_mode(SamplerMipmapMode::Linear)
+            .with_max_lod((ENEMY_MIPS.len() - 1) as f32)
+            .with_address_mode_u(SamplerAddressMode::ClampToEdge)
+            .with_address_mode_v(SamplerAddressMode::ClampToEdge),
+    )?;
+    let staging = gpu
+        .create_transfer_buffer()
+        .with_size(ENEMY_ATLAS.len() as u32)
+        .with_usage(TransferBufferUsage::UPLOAD)
+        .build()?;
+    let mut mapped = staging.map::<u8>(gpu, false);
+    mapped.mem_mut().copy_from_slice(ENEMY_ATLAS);
+    mapped.unmap();
+    let command = gpu.acquire_command_buffer()?;
+    let pass = match gpu.begin_copy_pass(&command) {
+        Ok(pass) => pass,
+        Err(error) => {
+            super::submission::cancel(command)?;
+            return Err(error.into());
+        }
+    };
+    let mut offset = 0;
+    for layer in 0..2 {
+        for (mip, edge) in ENEMY_MIPS.into_iter().enumerate() {
+            pass.upload_to_gpu_texture(
+                TextureTransferInfo::new()
+                    .with_transfer_buffer(&staging)
+                    .with_offset(offset),
+                TextureRegion::new()
+                    .with_texture(&atlas)
+                    .with_width(edge)
+                    .with_height(edge)
+                    .with_depth(1)
+                    .with_layer(layer)
+                    .with_mip_level(mip as u32),
+                false,
+            );
+            offset += 4 * edge * edge;
+        }
+    }
+    gpu.end_copy_pass(pass);
+    Pending::submit(gpu, command)?.finish()?;
+    eprintln!(
+        "ms01_enemy_atlas_bytes={} layers=2 mips={}",
+        ENEMY_ATLAS.len(),
+        ENEMY_MIPS.len()
+    );
+    Ok((atlas, sampler))
 }
 
 fn hitmarker_scale(width: usize, slot: usize, visible: bool, extent: (isize, isize)) -> f32 {

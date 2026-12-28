@@ -332,7 +332,15 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let scene = Scene::new(&gpu, &window, lab.map(), args.combat_vfx)?;
     let mut arsenal = args
         .gpu_arsenal
-        .then(|| arsenal::Arsenal::new(&gpu, &window, args.arsenal_ascension, args.combat_vfx))
+        .then(|| {
+            arsenal::Arsenal::new(
+                &gpu,
+                &window,
+                args.arsenal_ascension,
+                args.combat_vfx,
+                args.combat_identity && !args.enemy_material_reference,
+            )
+        })
         .transpose()?;
     let mut sway = native::WeaponMotion::default();
     let mouse = sdl.mouse();
@@ -626,6 +634,13 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                             .map(|stamp| now.saturating_duration_since(stamp).as_secs_f32()),
                         args.reduced_effects,
                     );
+                    if args.arsenal_ascension && !args.reduced_effects {
+                        uniforms[2][1] = presentation.arsenal_shot_light();
+                    }
+                    if let Some(effects) = &effects {
+                        uniforms[2][2] = f32::from(effects.config.shadow);
+                        uniforms[2][3] = f32::from(effects.config.ambient) / 100.;
+                    }
                     let draw_arsenal = arsenal.as_mut().filter(|_| {
                         args.arsenal_ascension || lab.combat().weapon().weapon.slot() == 0
                     });
@@ -671,6 +686,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                             uniforms,
                                             !args.reduced_effects,
                                             args.combat_identity,
+                                            args.enemy_material_study,
                                         ));
                                     }
                                 }
@@ -687,13 +703,6 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     } else {
                         None
                     };
-                    if args.arsenal_ascension && !args.reduced_effects {
-                        uniforms[2][1] = presentation.arsenal_shot_light();
-                    }
-                    if let Some(effects) = &effects {
-                        uniforms[2][2] = f32::from(effects.config.shadow);
-                        uniforms[2][3] = f32::from(effects.config.ambient) / 100.;
-                    }
                     if args.combat_vfx {
                         command.push_vertex_uniform_data(
                             0,
@@ -747,7 +756,9 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                             &pass,
                             Viewport::new(0., 0., width as f32, height as f32, 0., 0.5),
                         );
-                        weapon.draw(&pass, false);
+                        if !args.enemy_material_study {
+                            weapon.draw(&pass, false);
+                        }
                     }
                     gpu.end_render_pass(pass);
                     encoded.push(start.elapsed());

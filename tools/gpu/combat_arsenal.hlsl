@@ -32,6 +32,8 @@ Varying VSMain(Vertex v) {
 }
 Texture2DArray<float4> atlas : register(t0, space2);
 SamplerState surfaceSampler : register(s0, space2);
+Texture2DArray<float4> enemyAtlas : register(t1, space2);
+SamplerState enemySampler : register(s1, space2);
 float4 PSMain(Varying p) : SV_Target0 {
     float3 rgb;
     float alpha = 1.0;
@@ -43,6 +45,37 @@ float4 PSMain(Varying p) : SV_Target0 {
         float mask = float((pixel.x % 4u) + 4u * (pixel.y % 4u)) / 16.0;
         clip(coverage - mask - 0.01);
         rgb = p.material.rgb;
+    } else if (abs(p.material.w - 3.625) < 0.007) {
+        float4 base = enemyAtlas.Sample(enemySampler, float3(p.uv, 0));
+        float4 detail = enemyAtlas.Sample(enemySampler, float3(p.uv, 1));
+        float3 position = p.normal;
+        float3 dx = ddx(position), dy = ddy(position);
+        float3 face = cross(dx, dy);
+        face *= rsqrt(max(dot(face,face), 1e-20));
+        if (dot(face,position) > 0.0) face = -face;
+        float2 ux = ddx(p.uv), uy = ddy(p.uv);
+        float handed = ux.x * uy.y - ux.y * uy.x;
+        float signUV = handed < 0.0 ? -1.0 : 1.0;
+        float3 tangent = (dx * uy.y - dy * ux.y) * signUV;
+        float3 bitangent = (dy * ux.x - dx * uy.x) * signUV;
+        tangent *= rsqrt(max(dot(tangent,tangent),1e-16));
+        bitangent *= rsqrt(max(dot(bitangent,bitangent),1e-16));
+        float3 map = detail.rgb * 2.0 - 1.0;
+        float3 normal = normalize(face * max(0.2,map.z) +
+                                  (tangent * map.x + bitangent * map.y) * 0.7);
+        float3 light = normalize(float3(-0.38,0.80,-0.42));
+        float diffuse = saturate(dot(normal,light));
+        float highlight = pow(saturate(dot(normal,normalize(light - normalize(position)))),
+                              lerp(48.0,5.0,base.a));
+        float3 albedo = lerp(base.rgb / 12.92, pow((base.rgb + 0.055) / 1.055, 2.4), step(0.04045,base.rgb));
+        float falloff = rcp(1.0 + max(0.0,position.z) * 0.10);
+        float nearLight = saturate(1.0 - length((position - float3(0,0,0.85))
+                                  * float3(1.6,0.95,0.57)) / 1.9);
+        float3 shaded = saturate((albedo * (0.44 + 0.49*diffuse) +
+                                  highlight * lerp(0.02, albedo * 0.30 + 0.03, detail.a))
+                                 * falloff * p.material.x +
+                                 p.material.y * nearLight * nearLight * float3(.13,.064,.026));
+        rgb = lerp(shaded*12.92,1.055*pow(shaded,1.0/2.4)-0.055,step(0.0031308,shaded));
     } else if (p.material.w > 3.5 && p.material.w < 3.7) {
         rgb = p.material.rgb;
     } else if (p.material.w < 4.5) {

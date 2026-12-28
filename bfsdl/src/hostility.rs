@@ -218,13 +218,52 @@ impl GpuActors {
         }
     }
 
+    pub fn material_study(
+        origin: [f32; 3],
+        forward: [f32; 2],
+        textured: bool,
+        mut emit: impl FnMut([[f32; 3]; 3], [f32; 3], Option<[[f32; 2]; 3]>),
+    ) -> usize {
+        for family in 0..4 {
+            let (rest, _) = production_frames(family, 0).expect("validated AWE1");
+            let lateral = (family as f32 - 1.5) * 0.57;
+            let depth = 2.40 + (family % 2) as f32 * 0.24;
+            let position = [
+                origin[0] + forward[0] * depth - forward[1] * lateral,
+                origin[1] + forward[1] * depth + forward[0] * lateral,
+            ];
+            let uv = textured.then(|| enemy_uv(family).expect("validated AWU1"));
+            for (index, tri) in rest.chunks_exact(27).enumerate() {
+                let points = std::array::from_fn(|i| {
+                    let coordinate = |axis: usize| {
+                        let j = i * 9 + axis * 2;
+                        f32::from(i16::from_le_bytes([tri[j], tri[j + 1]])) / 1024.
+                    };
+                    let [x, y, z] = [coordinate(0), coordinate(1), coordinate(2)];
+                    [
+                        position[0] + forward[0] * y + forward[1] * x,
+                        position[1] + forward[1] * y - forward[0] * x,
+                        z,
+                    ]
+                });
+                emit(
+                    points,
+                    std::array::from_fn(|i| f32::from(tri[6 + i]) / 255.),
+                    uv.map(|uv| triangle_uv(uv, index)),
+                );
+            }
+        }
+        4
+    }
+
     pub fn triangles(
         &mut self,
         state: &crate::native_world::LabSnapshot<'_>,
         now: Instant,
         effects: bool,
         production: bool,
-        mut emit: impl FnMut([[f32; 3]; 3], [f32; 3]),
+        textured: bool,
+        mut emit: impl FnMut([[f32; 3]; 3], [f32; 3], Option<[[f32; 2]; 3]>),
     ) -> usize {
         use crate::native_map::Family;
         let unit = f64::from(crate::spatial::TILE);
@@ -296,7 +335,12 @@ impl GpuActors {
                     stride
                 };
                 if let Some((rest, action)) = production_frames(family, frame) {
-                    for (a, b) in rest.chunks_exact(27).zip(action.chunks_exact(27)) {
+                    let uv = textured.then(|| enemy_uv(family).expect("validated AWU1"));
+                    for (index, (a, b)) in rest
+                        .chunks_exact(27)
+                        .zip(action.chunks_exact(27))
+                        .enumerate()
+                    {
                         let mut tri = [[0.; 3]; 3];
                         for (i, point) in tri.iter_mut().enumerate() {
                             let coordinate = |axis: usize| {
@@ -314,7 +358,11 @@ impl GpuActors {
                                 (coordinate(2) * (1. - 0.84 * pose.death)) as f32,
                             ];
                         }
-                        emit(tri, std::array::from_fn(|i| f32::from(a[6 + i]) / 255.));
+                        emit(
+                            tri,
+                            std::array::from_fn(|i| f32::from(a[6 + i]) / 255.),
+                            uv.map(|uv| triangle_uv(uv, index)),
+                        );
                     }
                     continue;
                 }
@@ -347,8 +395,8 @@ impl GpuActors {
                     let color = part
                         .color
                         .map(|channel| (f32::from(channel) * shade / 255.).min(1.));
-                    emit([corners[a], corners[b], corners[c]], color);
-                    emit([corners[a], corners[c], corners[d]], color);
+                    emit([corners[a], corners[b], corners[c]], color, None);
+                    emit([corners[a], corners[c], corners[d]], color, None);
                 }
             }
         }
@@ -372,6 +420,73 @@ fn production_frames(family: usize, frame: usize) -> Option<(&'static [u8], &'st
         bytes = bytes.get(4 + length..)?;
     }
     None
+}
+
+pub const ENEMY_ATLAS: &[u8] = include_bytes!("../assets/gpu/enemy-materials.rgba");
+pub const ENEMY_MIPS: [u32; 4] = [512, 256, 128, 64];
+const ENEMY_UV: &[u8] = include_bytes!("../assets/gpu/enemy-materials.awu");
+
+fn next_family(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let count = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let payload = bytes.get(4..)?;
+    let length = count.checked_mul(4)?;
+    Some((payload.get(..length)?, payload.get(length..)?))
+}
+
+fn enemy_uv(family: usize) -> Option<&'static [u8]> {
+    let mut bytes = ENEMY_UV.strip_prefix(b"AWU1")?;
+    for _ in 0..family {
+        bytes = next_family(bytes)?.1;
+    }
+    Some(next_family(bytes)?.0)
+}
+
+fn triangle_uv(data: &[u8], triangle: usize) -> [[f32; 2]; 3] {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|axis| {
+            let offset = 12 * triangle + 4 * i + 2 * axis;
+            f32::from(u16::from_le_bytes([data[offset], data[offset + 1]])) / 65535.
+        })
+    })
+}
+
+pub fn validate_enemy_materials() -> Result<(), &'static str> {
+    validate_enemy_assets(ENEMY_UV, ENEMY_ATLAS)
+}
+
+fn validate_enemy_assets(uv: &[u8], atlas: &[u8]) -> Result<(), &'static str> {
+    let byte_count = 8 * ENEMY_MIPS
+        .iter()
+        .map(|&edge| (edge * edge) as usize)
+        .sum::<usize>();
+    if atlas.len() != byte_count {
+        return Err("Atlas MS-01: longitud o mipmaps inválidos");
+    }
+    let mut remaining = uv
+        .strip_prefix(b"AWU1")
+        .ok_or("UV MS-01: versión inválida")?;
+    for family in 0..4 {
+        let (coords, tail) =
+            next_family(remaining).ok_or("UV MS-01: bloque de familia truncado")?;
+        let (rest, _) = production_frames(family, 0).ok_or("AWE1: familia ausente")?;
+        if (1..5).any(|frame| production_frames(family, frame).is_none()) {
+            return Err("AWE1: falta una pose compatible con el atlas MS-01");
+        }
+        if coords.len() / 4 != rest.len() / 9 {
+            return Err("UV MS-01: la geometría AWE1 no corresponde");
+        }
+        if coords.chunks_exact(2).any(|v| {
+            let pixel = u32::from(u16::from_le_bytes([v[0], v[1]])) * 512 / 65535;
+            !(12..116).contains(&(pixel % 128))
+        }) {
+            return Err("UV MS-01: coordenada fuera de la zona útil del atlas");
+        }
+        remaining = tail;
+    }
+    if !remaining.is_empty() {
+        return Err("UV MS-01: datos extra al final");
+    }
+    Ok(())
 }
 
 type Vertex = [f64; 3];
@@ -514,6 +629,32 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ms01_assets_validate_every_family_and_reject_corruption() {
+        super::validate_enemy_materials().unwrap();
+        assert!(super::validate_enemy_assets(&super::ENEMY_UV[1..], super::ENEMY_ATLAS).is_err());
+        assert!(super::validate_enemy_assets(super::ENEMY_UV, &super::ENEMY_ATLAS[..4]).is_err());
+        let mut corrupt = super::ENEMY_UV.to_vec();
+        corrupt[8..10].copy_from_slice(&0_u16.to_le_bytes());
+        assert!(super::validate_enemy_assets(&corrupt, super::ENEMY_ATLAS).is_err());
+        let mut color_triangles = 0;
+        let mut textured_triangles = 0;
+        super::GpuActors::material_study([2.5, 7.5, 0.75], [1., 0.], false, |_, _, uv| {
+            assert!(uv.is_none());
+            color_triangles += 1;
+        });
+        let count =
+            super::GpuActors::material_study([2.5, 7.5, 0.75], [1., 0.], true, |_, _, uv| {
+                let tex = uv.unwrap();
+                let tile = tex[0].map(|s| (s * 4.) as u8);
+                assert!(tex.into_iter().all(|p| p.map(|s| (s * 4.) as u8) == tile));
+                textured_triangles += 1;
+            });
+        assert_eq!(count, 4);
+        assert_eq!(color_triangles, textured_triangles);
+        assert_eq!(textured_triangles, 912 + 924 + 936 + 1024);
+    }
+
     #[test]
     fn production_enemy_frames_are_bounded_and_animated() {
         let mut total = 0;
