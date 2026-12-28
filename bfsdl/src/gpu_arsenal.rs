@@ -654,6 +654,7 @@ impl Arsenal {
         effects: bool,
         production: bool,
         study: bool,
+        compiler_only: bool,
     ) -> usize {
         let [origin, heading, settings] = camera;
         let textured = self.enemy_atlas.is_some();
@@ -708,6 +709,8 @@ impl Arsenal {
                 [origin[0], origin[1], origin[2]],
                 [heading[0], heading[1]],
                 textured,
+                lab.combat().snapshot().tick,
+                compiler_only,
                 &mut emit,
             )
         } else {

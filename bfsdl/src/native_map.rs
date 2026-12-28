@@ -67,6 +67,7 @@ pub struct Map {
     width: usize,
     height: usize,
     tiles: Vec<Tile>,
+    pub(crate) ceiling: Option<u16>,
     pub player: Point,
     pub enemies: Vec<Spawn>,
 }
@@ -145,6 +146,7 @@ impl Map {
             width,
             height,
             tiles,
+            ceiling: None,
             player,
             enemies,
         })
@@ -152,6 +154,15 @@ impl Map {
 
     pub(crate) fn clear(&mut self, x: i32, y: i32) {
         self.tiles[y as usize * self.width + x as usize] = Tile::Floor;
+    }
+
+    pub(crate) fn surface_height(&self, material: u8) -> Option<f64> {
+        if matches!(material, b'#' | b'X') {
+            if let Some(units) = self.ceiling {
+                return Some(f64::from(units) / 256.);
+            }
+        }
+        crate::native::surface_height(material)
     }
 
     pub(crate) fn obstacles(&self) -> impl Iterator<Item = [(i64, i64); 3]> + '_ {
@@ -162,7 +173,7 @@ impl Map {
                 Tile::Door => b'D',
                 _ => return None,
             };
-            let height = crate::native::surface_height(material)?;
+            let height = self.surface_height(material)?;
             let unit = i64::from(TILE);
             let x = (index % self.width) as i64 * unit;
             let y = (index / self.width) as i64 * unit;

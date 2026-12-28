@@ -247,11 +247,35 @@ impl Scene {
 pub(super) fn run(mut args: Args) -> Result<()> {
     use bfsdl::native_presentation::Presentation;
     use bfsdl::native_world::{Lab, Outcome};
+    if args.combat_identity {
+        native::hostility::validate_enemy_rigs()?;
+        eprintln!("gpu_enemy_rig=AWS1 skinning=cpu");
+    }
     let movement = bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?;
     let mut lab = if args.gpu_exploration {
         Lab::exploration(movement)?
     } else {
         Lab::gunplay_with_movement(movement)?
+    };
+    let environment = if args.combat_identity {
+        let text = args
+            .environment_config
+            .as_deref()
+            .map(std::fs::read_to_string)
+            .transpose()?;
+        let config = bfsdl::environment_config::EnvironmentConfig::parse(
+            text.as_deref()
+                .unwrap_or(include_str!("../../config/environment.toml")),
+        )?;
+        lab.configure_environment(config);
+        eprintln!(
+            "gpu_ceiling_percent={} gpu_ceiling_units={}",
+            config.0,
+            config.ceiling_units()
+        );
+        Some(config)
+    } else {
+        None
     };
     let enemy_config = if args.combat_identity {
         let text = args
@@ -400,6 +424,9 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         Lab::gunplay_with_movement(movement)?
                     };
                     lab.enable_surface_feedback();
+                    if let Some(config) = environment {
+                        lab.configure_environment(config);
+                    }
                     if let Some(config) = enemy_config {
                         lab.configure_enemies(config);
                     }
@@ -687,6 +714,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                             !args.reduced_effects,
                                             args.combat_identity,
                                             args.enemy_material_study,
+                                            args.compiler_visual_study,
                                         ));
                                     }
                                 }

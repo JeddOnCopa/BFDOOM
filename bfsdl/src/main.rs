@@ -45,8 +45,10 @@ struct Args {
     hostility_ascension: bool,
     combat_identity: bool,
     enemy_material_study: bool,
+    compiler_visual_study: bool,
     enemy_material_reference: bool,
     health_config: Option<PathBuf>,
+    environment_config: Option<PathBuf>,
     enemy_config: Option<PathBuf>,
     graphics_config: Option<PathBuf>,
     anatomical_preview: bool,
@@ -83,7 +85,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--enemy-material-reference] [--health-config FILE] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -99,11 +101,19 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--gpu-preview") => args.gpu_preview = true,
+            Some("--compiler-visual-study") => args.compiler_visual_study = true,
             Some("--enemy-material-study") => args.enemy_material_study = true,
             Some("--enemy-material-reference") => args.enemy_material_reference = true,
             Some("--combat-identity-preview") => args.combat_identity = true,
             Some("--enemy-config") => {
                 args.enemy_config = Some(raw.next().ok_or("--enemy-config requires a file")?.into())
+            }
+            Some("--environment-config") => {
+                args.environment_config = Some(
+                    raw.next()
+                        .ok_or("--environment-config requiere un TOML")?
+                        .into(),
+                );
             }
             Some("--health-config") => {
                 args.health_config =
@@ -215,6 +225,7 @@ fn options() -> Result<Option<Args>> {
     if args.size == Some((1280, 720)) && !args.native_core_preview {
         return Err("1280x720 requires --native-core-preview".into());
     }
+    args.enemy_material_study |= args.compiler_visual_study;
     if args.enemy_material_reference && !args.enemy_material_study {
         return Err("--enemy-material-reference requiere --enemy-material-study".into());
     }
@@ -227,6 +238,9 @@ fn options() -> Result<Option<Args>> {
     }
     if args.health_config.is_some() && !args.combat_identity {
         return Err("--health-config requires --combat-identity-preview".into());
+    }
+    if args.environment_config.is_some() && !args.combat_identity {
+        return Err("--environment-config requiere el laboratorio GPU Combat Identity".into());
     }
     args.hostility_ascension |= args.combat_identity;
     args.combat_vfx |= args.hostility_ascension;

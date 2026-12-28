@@ -60,6 +60,7 @@ pub struct ActorSnapshot {
     pub body: Body,
     pub health: u8,
     pub attack_ticks: u8,
+    pub visual_intent: u8,
 }
 
 /// Read-only inputs for presentation. Terrain is borrowed from its owner.
@@ -213,6 +214,12 @@ impl Lab {
                     body: actor.body,
                     health: self.combat.target_health(id)?,
                     attack_ticks: actor.attack_pose,
+                    visual_intent: match actor.navigator.intent {
+                        crate::navigation::Intent::Alert => 1,
+                        crate::navigation::Intent::Chase => 2,
+                        crate::navigation::Intent::Search => 3,
+                        _ => 0,
+                    },
                 })
             }),
             key: self.key,
@@ -235,6 +242,12 @@ impl Lab {
                 enemy.patrol = enemy.body.center;
             }
         }
+    }
+
+    pub fn configure_environment(&mut self, config: crate::environment_config::EnvironmentConfig) {
+        let units = config.ceiling_units();
+        self.map.ceiling = Some(units);
+        self.player.configure_ceiling(units);
     }
 
     pub fn configure_enemies(&mut self, config: crate::enemy_config::Config) {
@@ -631,6 +644,43 @@ fn visible(map: &Map, from: Point, to: Point) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_ceiling_geometry_and_jump_share_the_configured_bound() {
+        use crate::{environment_config::EnvironmentConfig, gpu_scene::Environment};
+        let mut ceilings = Vec::new();
+        let mut jumps = Vec::new();
+        for percent in [100, 125, 150, 175, 100] {
+            let mut lab =
+                Lab::exploration(crate::movement_config::MovementConfig::default()).unwrap();
+            let config = EnvironmentConfig(percent);
+            lab.configure_environment(config);
+            let roof = Environment::from_map(lab.map())
+                .vertices
+                .iter()
+                .map(|v| v[2])
+                .fold(0., f32::max);
+            let mut peak = 0;
+            for tick in 0..50 {
+                let mut input = TickInput::default();
+                input.player.jump = tick == 0;
+                lab.step(input, |_| {});
+                let player = lab.player();
+                peak = peak.max(player.height);
+                assert!(player.height + player.body_height <= config.ceiling_units());
+            }
+            assert_eq!(roof, f32::from(config.ceiling_units()) / 256.);
+            assert_eq!(
+                lab.map().surface_height(b'D'),
+                crate::native::surface_height(b'D')
+            );
+            assert_eq!(lab.player().height, 0);
+            ceilings.push(roof);
+            jumps.push(peak);
+        }
+        assert_eq!(ceilings[0], ceilings[4]);
+        assert_eq!(jumps, [59, 138, 160, 160, 59]);
+    }
 
     #[test]
     fn pause_freezes_reload_and_guard_emits_contact_without_damage() {

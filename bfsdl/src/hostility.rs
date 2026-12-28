@@ -204,6 +204,7 @@ fn body(pose: Pose, effects: bool) -> [Part; 19] {
 pub struct GpuActors {
     tracks: [Motion; 4],
     damage_until: [u64; 4],
+    animation: [crate::enemy_rig::Track; 4],
 }
 
 impl GpuActors {
@@ -222,12 +223,37 @@ impl GpuActors {
         origin: [f32; 3],
         forward: [f32; 2],
         textured: bool,
+        tick: u64,
+        compiler_only: bool,
         mut emit: impl FnMut([[f32; 3]; 3], [f32; 3], Option<[[f32; 2]; 3]>),
     ) -> usize {
-        for family in 0..4 {
+        for family in (if compiler_only { 3 } else { 0 })..4 {
             let (rest, _) = production_frames(family, 0).expect("validated AWE1");
-            let lateral = (family as f32 - 1.5) * 0.57;
-            let depth = 2.40 + (family % 2) as f32 * 0.24;
+            let rig = &crate::enemy_rig::rigs().expect("validated AWS1")[family];
+            use crate::enemy_rig::Clip;
+            let clips = [
+                Clip::Idle,
+                Clip::Patrol,
+                Clip::Alert,
+                Clip::Attack,
+                Clip::Hurt,
+                Clip::Dead,
+            ];
+            let time = tick + family as u64 * 13;
+            let clip = clips[(time / 90 % clips.len() as u64) as usize];
+            let phase = (time % 90) as f32 / 89.;
+            let palette = rig.palette((clip, phase), (clip, phase), 1.);
+            std::hint::black_box(palette.hands);
+            let lateral = if compiler_only {
+                0.
+            } else {
+                (family as f32 - 1.5) * 0.57
+            };
+            let depth = if compiler_only {
+                1.85
+            } else {
+                2.40 + (family % 2) as f32 * 0.24
+            };
             let position = [
                 origin[0] + forward[0] * depth - forward[1] * lateral,
                 origin[1] + forward[1] * depth + forward[0] * lateral,
@@ -239,11 +265,12 @@ impl GpuActors {
                         let j = i * 9 + axis * 2;
                         f32::from(i16::from_le_bytes([tri[j], tri[j + 1]])) / 1024.
                     };
-                    let [x, y, z] = [coordinate(0), coordinate(1), coordinate(2)];
+                    let rest = [coordinate(0), coordinate(1), coordinate(2)];
+                    let [x, y, z] = rig.skin(&palette, index * 3 + i, rest);
                     [
                         position[0] + forward[0] * y + forward[1] * x,
                         position[1] + forward[1] * y - forward[0] * x,
-                        z,
+                        z.max(0.),
                     ]
                 });
                 emit(
@@ -253,7 +280,7 @@ impl GpuActors {
                 );
             }
         }
-        4
+        if compiler_only { 1 } else { 4 }
     }
 
     pub fn triangles(
@@ -305,7 +332,7 @@ impl GpuActors {
             };
             let mut pose = self.tracks[slot].observe(0, slot, position, visual, now);
             pose.enhance(visual, forward);
-            if pose.death >= 1. {
+            if !production && pose.death >= 1. {
                 continue;
             }
             visible += 1;
@@ -317,55 +344,59 @@ impl GpuActors {
                     Family::Tank => 2,
                     Family::Boss => 3,
                 };
-                let stride = pose.swing.abs().min(1.);
-                let frame = if wounded > 0 {
-                    4
+                use crate::enemy_rig::Clip;
+                let rig = &crate::enemy_rig::rigs().expect("validated AWS1")[family];
+                let clip = if actor.health == 0 {
+                    Clip::Dead
                 } else if actor.attack_ticks > 0 {
-                    3
-                } else if pose.swing < 0. {
-                    2
+                    Clip::Attack
+                } else if wounded > 0 {
+                    Clip::Hurt
+                } else if actor.visual_intent == 1 {
+                    Clip::Alert
+                } else if actor.visual_intent == 3 {
+                    Clip::Search
+                } else if pose.stride > 0.05 && actor.visual_intent == 2 {
+                    Clip::Chase
+                } else if pose.stride > 0.05 && family == 0 {
+                    Clip::Patrol
+                } else if pose.stride > 0.05 {
+                    Clip::Move
                 } else {
-                    1
+                    Clip::Idle
                 };
-                let blend = if frame == 4 {
-                    f64::from(wounded) / 10.
-                } else if frame == 3 {
-                    f64::from(actor.attack_ticks) / 10.
-                } else {
-                    stride
-                };
-                if let Some((rest, action)) = production_frames(family, frame) {
-                    let uv = textured.then(|| enemy_uv(family).expect("validated AWU1"));
-                    for (index, (a, b)) in rest
-                        .chunks_exact(27)
-                        .zip(action.chunks_exact(27))
-                        .enumerate()
-                    {
-                        let mut tri = [[0.; 3]; 3];
-                        for (i, point) in tri.iter_mut().enumerate() {
-                            let coordinate = |axis: usize| {
-                                let index = i * 9 + axis * 2;
-                                let read = |data: &[u8]| {
-                                    f64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-                                };
-                                (read(a) + (read(b) - read(a)) * blend) / 1024.
-                            };
-                            let x = coordinate(0);
-                            let forward = -coordinate(1);
-                            *point = [
-                                (position.0 + fx * forward - fy * x) as f32,
-                                (position.1 + fy * forward + fx * x) as f32,
-                                (coordinate(2) * (1. - 0.84 * pose.death)) as f32,
-                            ];
-                        }
-                        emit(
-                            tri,
-                            std::array::from_fn(|i| f32::from(a[6 + i]) / 255.),
-                            uv.map(|uv| triangle_uv(uv, index)),
+                let palette = self.animation[slot].evaluate(
+                    clip,
+                    state.combat.tick,
+                    self.tracks[slot].distance as f32,
+                    rig,
+                );
+                let (rest, _) = production_frames(family, 0).expect("validated AWE1");
+                let uv = textured.then(|| enemy_uv(family).expect("validated AWU1"));
+                for (index, tri) in rest.chunks_exact(27).enumerate() {
+                    let points = std::array::from_fn(|i| {
+                        let coordinate = |axis: usize| {
+                            let offset = i * 9 + axis * 2;
+                            f32::from(i16::from_le_bytes([tri[offset], tri[offset + 1]])) / 1024.
+                        };
+                        let [x, y, z] = rig.skin(
+                            &palette,
+                            index * 3 + i,
+                            [coordinate(0), coordinate(1), coordinate(2)],
                         );
-                    }
-                    continue;
+                        [
+                            (position.0 - fx * f64::from(y) - fy * f64::from(x)) as f32,
+                            (position.1 - fy * f64::from(y) + fx * f64::from(x)) as f32,
+                            z.max(0.),
+                        ]
+                    });
+                    emit(
+                        points,
+                        std::array::from_fn(|i| f32::from(tri[6 + i]) / 255.),
+                        uv.map(|u| triangle_uv(u, index)),
+                    );
                 }
+                continue;
             }
             for part in body(pose, effects) {
                 let corners: [[f32; 3]; 8] = std::array::from_fn(|i| {
@@ -448,6 +479,17 @@ fn triangle_uv(data: &[u8], triangle: usize) -> [[f32; 2]; 3] {
             f32::from(u16::from_le_bytes([data[offset], data[offset + 1]])) / 65535.
         })
     })
+}
+
+pub fn validate_enemy_rigs() -> Result<(), &'static str> {
+    let rigs = crate::enemy_rig::rigs()?;
+    for (family, rig) in rigs.iter().enumerate() {
+        let (rest, _) = production_frames(family, 0).ok_or("AWE1: malla ausente")?;
+        if rest.len() / 9 != rig.vertices() {
+            return Err("AWS1: influencias incompatibles con AWE1");
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_enemy_materials() -> Result<(), &'static str> {
@@ -639,17 +681,30 @@ mod tests {
         assert!(super::validate_enemy_assets(&corrupt, super::ENEMY_ATLAS).is_err());
         let mut color_triangles = 0;
         let mut textured_triangles = 0;
-        super::GpuActors::material_study([2.5, 7.5, 0.75], [1., 0.], false, |_, _, uv| {
-            assert!(uv.is_none());
-            color_triangles += 1;
-        });
-        let count =
-            super::GpuActors::material_study([2.5, 7.5, 0.75], [1., 0.], true, |_, _, uv| {
+        super::GpuActors::material_study(
+            [2.5, 7.5, 0.75],
+            [1., 0.],
+            false,
+            0,
+            false,
+            |_, _, uv| {
+                assert!(uv.is_none());
+                color_triangles += 1;
+            },
+        );
+        let count = super::GpuActors::material_study(
+            [2.5, 7.5, 0.75],
+            [1., 0.],
+            true,
+            0,
+            false,
+            |_, _, uv| {
                 let tex = uv.unwrap();
                 let tile = tex[0].map(|s| (s * 4.) as u8);
                 assert!(tex.into_iter().all(|p| p.map(|s| (s * 4.) as u8) == tile));
                 textured_triangles += 1;
-            });
+            },
+        );
         assert_eq!(count, 4);
         assert_eq!(color_triangles, textured_triangles);
         assert_eq!(textured_triangles, 912 + 924 + 936 + 1024);

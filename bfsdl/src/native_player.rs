@@ -266,6 +266,10 @@ impl Player {
         combat
     }
 
+    pub(crate) fn configure_ceiling(&mut self, units: u16) {
+        self.ceiling = units;
+    }
+
     fn vertical(&mut self, crouch: bool) {
         let state = &mut self.state;
         let previous = state.height;

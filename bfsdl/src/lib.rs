@@ -23,6 +23,8 @@ pub mod native_presentation;
 pub mod native_world;
 pub mod regen_health;
 pub mod enemy_config;
+mod enemy_rig;
+pub mod environment_config;
 mod navigation;
 pub mod pacing;
 mod runtime_anatomy;

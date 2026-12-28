@@ -21,6 +21,7 @@ impl Environment {
             fixed: 0..0,
             doors: Vec::new(),
         };
+        let ceiling = map.ceiling.map_or(WALL, |units| f32::from(units) / 256.);
         let (width, height) = map.dimensions();
         for y in 0..height as i32 {
             for x in 0..width as i32 {
@@ -39,10 +40,10 @@ impl Environment {
                 }
                 scene.quad(
                     [
-                        [a, b, WALL],
-                        [a + 1., b, WALL],
-                        [a + 1., b + 1., WALL],
-                        [a, b + 1., WALL],
+                        [a, b, ceiling],
+                        [a + 1., b, ceiling],
+                        [a + 1., b + 1., ceiling],
+                        [a, b + 1., ceiling],
                     ],
                     Surface::Grate,
                 );
@@ -59,7 +60,24 @@ impl Environment {
                             scene.strip(edge, 0., WALL * 0.12, Surface::Polymer);
                             scene.strip(edge, WALL * 0.12, WALL * 0.87, base);
                             scene.strip(edge, WALL * 0.87, WALL * 0.89, Surface::Emissive);
-                            scene.strip(edge, WALL * 0.89, WALL, Surface::BrushedMetal);
+                            scene.strip(
+                                edge,
+                                WALL * 0.89,
+                                WALL.min(ceiling),
+                                Surface::BrushedMetal,
+                            );
+                            if ceiling > WALL {
+                                let mut bottom = WALL;
+                                while bottom < ceiling {
+                                    let top = (bottom + 0.5).min(ceiling);
+                                    let first = scene.vertices.len();
+                                    scene.strip(edge, bottom, top, base);
+                                    for vertex in &mut scene.vertices[first..] {
+                                        vertex[4] *= (top - bottom) * 2.;
+                                    }
+                                    bottom = top;
+                                }
+                            }
                         }
                     }
                 }

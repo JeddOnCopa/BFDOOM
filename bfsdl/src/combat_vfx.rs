@@ -21,7 +21,7 @@ pub(crate) fn contact(map: &Map, start: [i32; 3], end: [i32; 3]) -> Option<Impac
     for y in 0..height as i32 {
         for x in 0..width as i32 {
             let material = map.tile(x, y);
-            let Some(height) = crate::native::surface_height(material.material()) else {
+            let Some(height) = map.surface_height(material.material()) else {
                 continue;
             };
             let bounds = [
