@@ -252,7 +252,11 @@ impl Lab {
 
     pub fn configure_enemies(&mut self, config: crate::enemy_config::Config) {
         debug_assert_eq!(self.combat.snapshot().tick, 0);
-        for (index, enemy) in self.enemies.iter().enumerate() {
+        for (index, enemy) in self.enemies.iter_mut().enumerate() {
+            let slot = crate::enemy_config::Config::slot(enemy.family);
+            enemy.body.half_width = config.half_width[slot];
+            enemy.body.height = config.height[slot];
+            enemy.navigator.config = config;
             self.combat.set_initial_target_health(
                 EntityId(index),
                 config.health[crate::enemy_config::Config::slot(enemy.family)],
@@ -263,7 +267,7 @@ impl Lab {
 
     pub fn enable_regeneration(&mut self, config: crate::regen_health::Config) {
         if config.enabled && self.recovery.is_none() {
-            self.combat.enable_precise_health();
+            self.combat.enable_precise_health(config.maximum);
             self.recovery = Some(crate::regen_health::Recovery::new(config));
         }
     }
@@ -433,6 +437,14 @@ impl Lab {
         let health_before_attack = self.combat.snapshot().health;
         if tick % ENEMY_PERIOD == 0 {
             self.stats.turns = (self.stats.turns + 1).min(99);
+        }
+        if tick % ENEMY_PERIOD == 0
+            || self
+                .enemy_config
+                .cadence_ticks
+                .iter()
+                .any(|&period| tick % u64::from(period) == 0)
+        {
             self.enemy_turn(now, &mut emit);
         }
         if let Some(recovery) = &mut self.recovery {
@@ -547,7 +559,8 @@ impl Lab {
     }
 
     fn enemy_turn(&mut self, player: PlayerSnapshot, emit: &mut impl FnMut(WorldEvent)) {
-        let turn = self.combat.snapshot().tick / ENEMY_PERIOD;
+        let tick = self.combat.snapshot().tick;
+        let turn = tick / ENEMY_PERIOD;
         for index in 0..self.enemies.len() {
             if self.combat.snapshot().health == 0 {
                 break;
@@ -556,11 +569,16 @@ impl Lab {
                 continue;
             }
             let family = self.enemies[index].family;
-            let attempts = match family {
-                Family::Sentry => u8::from(turn % 3 == 0),
-                Family::Stalker => 2,
-                Family::Tank => u8::from(turn % 4 == 0),
-                Family::Boss => 0,
+            let slot = crate::enemy_config::Config::slot(family);
+            let attempts = if tick % ENEMY_PERIOD != 0 {
+                0
+            } else {
+                match family {
+                    Family::Sentry => u8::from(turn % 3 == 0),
+                    Family::Stalker => 2,
+                    Family::Tank => u8::from(turn % 4 == 0),
+                    Family::Boss => 0,
+                }
             };
             for _ in 0..attempts {
                 let actor = &self.enemies[index];
@@ -586,10 +604,13 @@ impl Lab {
                     self.enemies[index].patrol = target;
                 }
             }
+            if tick % u64::from(self.enemy_config.cadence_ticks[slot]) != 0 {
+                continue;
+            }
             let actor = &mut self.enemies[index];
             let dx = actor.body.center.x - player.position.x;
             let dy = actor.body.center.y - player.position.y;
-            if dx * dx + dy * dy > TILE * TILE
+            if dx * dx + dy * dy > i32::from(self.enemy_config.attack_range[slot]).pow(2)
                 || !visible(&self.map, player.position, actor.body.center)
             {
                 continue;
@@ -723,6 +744,9 @@ mod tests {
         assert_eq!(weapon, lab.combat().weapon());
         assert_eq!(lab.stats().shots, 1);
 
+        while lab.combat().snapshot().tick % ENEMY_PERIOD != 0 {
+            lab.step(TickInput::default(), |_| {});
+        }
         let mut position = lab.player();
         position.guard = true;
         lab.enemies[0].body.center = Point {
@@ -927,10 +951,9 @@ mod tests {
                     std::hint::black_box(lab.snapshot());
                 }
             }
-            assert!(
-                log.iter()
-                    .any(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. })))
-            );
+            assert!(log
+                .iter()
+                .any(|event| matches!(event, WorldEvent::Combat(Event::Killed { .. }))));
             assert_eq!(usize::from(lab.stats().shots), log.iter().filter(|event|
                 matches!(event, WorldEvent::Combat(Event::Attack { weapon }) if *weapon != Weapon::Knife)).count());
             assert_eq!(

@@ -1,0 +1,59 @@
+schema_version = 1
+
+[damage]
+significant_health_percent = 50
+critical_health_percent = 20
+desaturation = 0.94
+damage_red = 1.0
+recovery_red = 0.55
+death_violet = 1.0
+death_violet_start = 0.45
+death_ms = 1500
+damage_ticks = 18
+splat_opacity = 0.72
+splat_reduced = 0.25
+reduced_strength = 0.63
+
+[animation.sentinel]
+scale = 1.0
+playback = 1.0
+locomotion_cycles_per_tile = 2.8
+idle_ticks = 90
+transition_ticks = 5
+reaction_ticks = 10
+defeat_ticks = 25
+loop_idle = true
+loop_locomotion = true
+
+[animation.stalker]
+scale = 1.0
+playback = 1.0
+locomotion_cycles_per_tile = 2.8
+idle_ticks = 90
+transition_ticks = 5
+reaction_ticks = 10
+defeat_ticks = 25
+loop_idle = true
+loop_locomotion = true
+
+[animation.tank]
+scale = 1.0
+playback = 1.0
+locomotion_cycles_per_tile = 2.8
+idle_ticks = 90
+transition_ticks = 5
+reaction_ticks = 10
+defeat_ticks = 25
+loop_idle = true
+loop_locomotion = true
+
+[animation.compiler]
+scale = 1.0
+playback = 1.0
+locomotion_cycles_per_tile = 2.8
+idle_ticks = 90
+transition_ticks = 5
+reaction_ticks = 10
+defeat_ticks = 25
+loop_idle = true
+loop_locomotion = true

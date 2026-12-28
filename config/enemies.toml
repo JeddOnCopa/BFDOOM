@@ -3,13 +3,30 @@ schema_version = 1
 [sentinel]
 health = 2
 damage = 1
+patrol_step = 6
+attack_range = 256
+cadence_ticks = 30
+half_width = 54
+height = 200
+detection_range = 1280
+search_ticks = 150
+search_step = 5
+chase_step = 8
 
 [stalker]
 health = 2
 damage = 1
 patrol_step = 18
+attack_range = 256
+cadence_ticks = 30
+half_width = 54
+height = 200
 
 [tank]
 health = 5
 damage = 2
 patrol_step = 18
+attack_range = 256
+cadence_ticks = 30
+half_width = 54
+height = 200

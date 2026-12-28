@@ -22,6 +22,7 @@ struct Effects {
 }
 
 pub struct Presentation {
+    identity_threshold: Option<(u8, u8)>,
     renderer: native::Renderer,
     feedback: Feedback,
     effects: Effects,
@@ -39,6 +40,7 @@ impl Default for Presentation {
         renderer.enable_hostility_preview(true);
         renderer.combat_intelligence_preview = true;
         Self {
+            identity_threshold: None,
             renderer,
             feedback: Feedback::default(),
             effects: Effects::default(),
@@ -230,7 +232,12 @@ impl Presentation {
             }
         }
         let feedback_hp = if lab.health_phase().is_some() && state.combat.health != 0 {
-            if state.combat.health <= 20 { 1 } else { 2 }
+            let (percent, maximum) = self.identity_threshold.unwrap_or((20, 100));
+            if u16::from(state.combat.health) * 100 <= u16::from(percent) * u16::from(maximum) {
+                1
+            } else {
+                2
+            }
         } else {
             state.combat.health
         };
@@ -274,6 +281,11 @@ impl Presentation {
     pub fn ads(&self) -> f64 {
         self.ads
     }
+    pub fn configure_identity_feedback(&mut self, ticks: u16, critical: u8, maximum: u8) {
+        self.identity_threshold = Some((critical, maximum));
+        self.feedback.set_damage_duration(ticks);
+    }
+
     pub fn feedback(&self) -> &crate::combat_feedback::Feedback {
         &self.feedback
     }

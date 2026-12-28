@@ -256,25 +256,43 @@ impl Default for Track {
     }
 }
 impl Track {
-    pub(crate) fn evaluate(&mut self, next: Clip, tick: u64, travelled: f32, rig: &Rig) -> Palette {
+    pub(crate) fn evaluate(
+        &mut self,
+        next: Clip,
+        tick: u64,
+        travelled: f32,
+        rig: &Rig,
+        config: crate::identity_config::Animation,
+    ) -> Palette {
         if self.current != Clip::Dead && self.current != next {
             self.previous = (self.current, self.phase);
             self.current = next;
             self.entered = tick;
         }
-        let age = tick.saturating_sub(self.entered) as f32;
+        let elapsed = tick.saturating_sub(self.entered) as f32;
+        let age = elapsed * config.playback;
+        let wrap = |phase: f32, looping: bool| {
+            if looping {
+                phase.fract()
+            } else {
+                phase.min(1.)
+            }
+        };
         self.phase = match self.current {
-            Clip::Idle => (age / 90.).fract(),
-            Clip::Patrol | Clip::Move | Clip::Chase | Clip::Search => (travelled * 2.8).fract(),
+            Clip::Idle => wrap(age / f32::from(config.idle_ticks), config.loop_idle),
+            Clip::Patrol | Clip::Move | Clip::Chase | Clip::Search => wrap(
+                travelled * config.locomotion * config.playback,
+                config.loop_locomotion,
+            ),
             Clip::Attack => (age / 10.).min(1.),
-            Clip::Hurt => (age / 10.).min(1.),
+            Clip::Hurt => (age / f32::from(config.reaction_ticks)).min(1.),
             Clip::Alert => (age / 10.).min(1.),
-            Clip::Dead => (age / 25.).min(1.),
+            Clip::Dead => (age / f32::from(config.defeat_ticks)).min(1.),
         };
         let transition = if matches!(self.current, Clip::Attack | Clip::Dead) {
             1.
         } else {
-            (age / 5.).min(1.)
+            (elapsed / f32::from(config.transition_ticks)).min(1.)
         };
         rig.palette((self.current, self.phase), self.previous, transition)
     }
@@ -300,9 +318,9 @@ mod tests {
             assert_ne!(bind.hands, attack.hands);
             let mut a = Track::default();
             let mut b = Track::default();
-            a.evaluate(Clip::Dead, 4, 0., rig);
-            let dead = a.evaluate(Clip::Patrol, 40, 2., rig);
-            let alive = b.evaluate(Clip::Idle, 40, 0., rig);
+            a.evaluate(Clip::Dead, 4, 0., rig, Default::default());
+            let dead = a.evaluate(Clip::Patrol, 40, 2., rig, Default::default());
+            let alive = b.evaluate(Clip::Idle, 40, 0., rig, Default::default());
             assert_eq!(a.current, Clip::Dead);
             assert_ne!(dead.hands, alive.hands);
         }

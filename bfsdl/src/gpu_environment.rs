@@ -244,6 +244,108 @@ impl Scene {
     }
 }
 
+type Loaded<T> = bfsdl::settings::Loaded<T>;
+struct SessionSettings {
+    environment: Loaded<bfsdl::environment_config::EnvironmentConfig>,
+    enemies: Loaded<bfsdl::enemy_config::Config>,
+    health: Loaded<bfsdl::regen_health::Config>,
+    identity: Loaded<bfsdl::identity_config::Config>,
+    movement: Loaded<bfsdl::movement_config::MovementConfig>,
+}
+impl SessionSettings {
+    fn load(args: &Args) -> Result<Self> {
+        use bfsdl::{
+            environment_config::EnvironmentConfig, movement_config::MovementConfig, settings::load,
+        };
+        let dir = std::env::current_exe()?.with_file_name("config");
+        Ok(Self {
+            environment: load(
+                &dir,
+                args.environment_config.as_deref(),
+                "environment.toml",
+                include_str!("../../config/environment.toml"),
+                EnvironmentConfig::parse,
+            )?,
+            enemies: load(
+                &dir,
+                args.enemy_config.as_deref(),
+                "enemies.toml",
+                include_str!("../../config/enemies.toml"),
+                bfsdl::enemy_config::Config::parse,
+            )?,
+            health: load(
+                &dir,
+                args.health_config.as_deref(),
+                "health.toml",
+                include_str!("../../config/health.toml"),
+                bfsdl::regen_health::Config::parse,
+            )?,
+            identity: load(
+                &dir,
+                args.identity_config.as_deref(),
+                "combat-identity.toml",
+                include_str!("../../config/combat-identity.toml"),
+                bfsdl::identity_config::Config::parse,
+            )?,
+            movement: load(
+                &dir,
+                args.movement_config.as_deref(),
+                "movement.toml",
+                include_str!("../../config/movement.default.toml"),
+                MovementConfig::parse,
+            )?,
+        })
+    }
+
+    fn configure(&self, lab: &mut bfsdl::native_world::Lab) {
+        lab.configure_environment(self.environment.value);
+        lab.configure_enemies(self.enemies.value);
+        lab.enable_regeneration(self.health.value);
+    }
+}
+
+pub(crate) fn dump_effective_config(args: &Args) -> Result<()> {
+    use bfsdl::settings::diagnostic;
+    let c = SessionSettings::load(args)?;
+    let graphics = bfsdl::combat_vfx::Config::load(args.graphics_config.as_deref())
+        .map_err(|e| e.to_string())?;
+    let graphics_source = args
+        .graphics_config
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "interno".into());
+    let r = args.reduced_effects || graphics.reduced;
+    let mode = if args.gpu_exploration {
+        "exploration"
+    } else {
+        "combat_identity"
+    };
+    println!("schema_version = 1\nprofile = {mode:?}\nsimulation_hz = 60\nreduced_effects = {r}");
+    println!(
+        "ceiling_percent = {}\nceiling_units_256 = {}",
+        c.environment.value.0,
+        c.environment.value.ceiling_units()
+    );
+    println!(
+        "regen_delay_ticks = {}\nregen_duration_ticks = {}",
+        c.health.value.delay, c.health.value.duration
+    );
+    println!(
+        "not_applicable = [\"THE COMPILER: combate y progresión reservados\", \"Detección y búsqueda: solo Sentinel\"]"
+    );
+    for value in [
+        diagnostic("enemies", &c.enemies),
+        diagnostic("health", &c.health),
+        diagnostic("environment", &c.environment),
+        diagnostic("movement", &c.movement),
+        diagnostic("combat_identity", &c.identity),
+        format!("graphics [{graphics_source}] = {graphics:?}"),
+    ] {
+        println!("[[configuration]]\nsummary = {value:?}");
+    }
+    Ok(())
+}
+
 pub(super) fn run(mut args: Args) -> Result<()> {
     use bfsdl::native_presentation::Presentation;
     use bfsdl::native_world::{Lab, Outcome};
@@ -251,62 +353,36 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         native::hostility::validate_enemy_rigs()?;
         eprintln!("gpu_enemy_rig=AWS1 skinning=cpu");
     }
-    let movement = bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?;
+    let settings = if args.combat_identity {
+        Some(SessionSettings::load(&args)?)
+    } else {
+        None
+    };
+    let movement = if let Some(settings) = &settings {
+        settings.movement.value
+    } else {
+        bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?
+    };
     let mut lab = if args.gpu_exploration {
         Lab::exploration(movement)?
     } else {
         Lab::gunplay_with_movement(movement)?
     };
-    let environment = if args.combat_identity {
-        let text = args
-            .environment_config
-            .as_deref()
-            .map(std::fs::read_to_string)
-            .transpose()?;
-        let config = bfsdl::environment_config::EnvironmentConfig::parse(
-            text.as_deref()
-                .unwrap_or(include_str!("../../config/environment.toml")),
-        )?;
-        lab.configure_environment(config);
+    if let Some(settings) = &settings {
+        settings.configure(&mut lab);
+        let ceiling = settings.environment.value;
         eprintln!(
             "gpu_ceiling_percent={} gpu_ceiling_units={}",
-            config.0,
-            config.ceiling_units()
+            ceiling.0,
+            ceiling.ceiling_units()
         );
-        Some(config)
-    } else {
-        None
-    };
-    let enemy_config = if args.combat_identity {
-        let text = args
-            .enemy_config
-            .as_deref()
-            .map(std::fs::read_to_string)
-            .transpose()?;
-        let config = bfsdl::enemy_config::Config::parse(
-            text.as_deref()
-                .unwrap_or(include_str!("../../config/enemies.toml")),
-        )?;
-        lab.configure_enemies(config);
-        Some(config)
-    } else {
-        None
-    };
-    let regeneration = if args.combat_identity {
-        let text = args
-            .health_config
-            .as_deref()
-            .map(std::fs::read_to_string)
-            .transpose()?;
-        let config = bfsdl::regen_health::Config::parse(
-            text.as_deref()
-                .unwrap_or(include_str!("../../config/health.toml")),
-        )?;
-        lab.enable_regeneration(config);
-        Some(config)
-    } else {
-        None
-    };
+    }
+    let identity = settings
+        .as_ref()
+        .map_or_else(bfsdl::identity_config::Config::default, |s| {
+            s.identity.value
+        });
+    let maximum = settings.as_ref().map_or(100, |s| s.health.value.maximum);
     let mut effects = if args.combat_vfx {
         let mut config = bfsdl::combat_vfx::Config::load(args.graphics_config.as_deref())
             .map_err(|error| error.to_string())?;
@@ -320,9 +396,16 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     #[cfg(feature = "hitmarker-validation")]
     let mut validation = hitmarker_validation::Session::load(&mut lab)?;
     let mut presentation = Presentation::default();
-    let mut actors = args
-        .hostility_ascension
-        .then(native::hostility::GpuActors::default);
+    presentation.configure_identity_feedback(
+        identity.visual.damage_ticks,
+        identity.visual.critical,
+        maximum,
+    );
+    let mut actors = args.hostility_ascension.then(|| {
+        let mut actors = native::hostility::GpuActors::default();
+        actors.config = identity.animations;
+        actors
+    });
     let mut actors_peak = 0;
     let mut terminal_seen = false;
     let mut death_started = None;
@@ -424,22 +507,22 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         Lab::gunplay_with_movement(movement)?
                     };
                     lab.enable_surface_feedback();
-                    if let Some(config) = environment {
-                        lab.configure_environment(config);
-                    }
-                    if let Some(config) = enemy_config {
-                        lab.configure_enemies(config);
-                    }
-                    if let Some(config) = regeneration {
-                        lab.enable_regeneration(config);
+                    if let Some(settings) = &settings {
+                        settings.configure(&mut lab);
                     }
                     if let Some(fx) = &mut effects {
                         *fx = bfsdl::combat_vfx::Effects::new(fx.config);
                     }
                     if let Some(actors) = &mut actors {
                         *actors = Default::default();
+                        actors.config = identity.animations;
                     }
                     presentation = Presentation::default();
+                    presentation.configure_identity_feedback(
+                        identity.visual.damage_ticks,
+                        identity.visual.critical,
+                        maximum,
+                    );
                     death_started = None;
                     clock = Clock::default();
                     state = InputState::default();
@@ -601,7 +684,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     }
                 }
                 if let Some(actors) = &mut actors {
-                    actors.observe_events(lab.combat().snapshot().tick, presentation.events());
+                    actors.observe_events(&lab.snapshot(), presentation.events());
                 }
                 if lab.outcome() != Outcome::Running {
                     terminal_seen = true;
@@ -653,9 +736,10 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     );
                     let (hit, damage, side, _) = presentation.feedback().gpu_pulses();
                     let _ = hit;
-                    let grade = bfsdl::regen_health::damage_grade(
+                    let grade = identity.visual.grade(
                         lab.health_phase(),
                         lab.combat().snapshot().health,
+                        maximum,
                         damage,
                         death_started
                             .map(|stamp| now.saturating_duration_since(stamp).as_secs_f32()),
@@ -692,6 +776,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                         width,
                                         height,
                                         args.reduced_effects,
+                                        identity.visual,
                                     );
                                 }
                                 weapon.add_feedback(

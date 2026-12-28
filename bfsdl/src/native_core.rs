@@ -327,9 +327,9 @@ impl<const N: usize> CombatCore<N> {
         *reserve = reserve.saturating_add(amount).min(99);
     }
 
-    pub(crate) fn enable_precise_health(&mut self) {
-        self.health_unit = 20;
-        self.health = self.health.saturating_mul(20);
+    pub(crate) fn enable_precise_health(&mut self, maximum: u8) {
+        self.health_unit = maximum / 5;
+        self.health = self.health.saturating_mul(self.health_unit);
     }
 
     pub(crate) fn set_recovered_health(&mut self, hp: u8) {

@@ -26,7 +26,7 @@ PROFILES = {
     "Low": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-low.toml")),
     "Medium": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-medium.toml")),
     "High": ("1280x720", "60", (*VFX, "--graphics-config", "config/graphics-high.toml")),
-    "Ceiling-Original": ("1280x720", "60", (*VFX, "--environment-config", "config/environment.toml")),
+    "Ceiling-Original": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-original.toml")),
     "Ceiling-125": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-125.toml")),
     "Ceiling-150": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-150.toml")),
     "Ceiling-175": ("1280x720", "60", (*VFX, "--environment-config", "config/environment-175.toml")),
@@ -275,7 +275,7 @@ def main():
         dependency_notices(json.loads(Path("metadata.json").read_text(encoding="utf-8")),
                            Path("dependencies.txt").read_text(encoding="utf-8"), licenses)
         (stage / "config").mkdir()
-        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml", "health.toml", "enemies.toml", "environment.toml", "environment-125.toml", "environment-150.toml", "environment-175.toml"):
+        for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml", "health.toml", "enemies.toml", "environment.toml", "environment-original.toml", "combat-identity.toml", "environment-125.toml", "environment-150.toml", "environment-175.toml"):
             shutil.copy2(Path("config") / path, stage / "config" / path)
         shutil.copy2("docs/ms02-skeletal-animation-evolution.md", stage / "MS02.md")
         for profile in PROFILES:

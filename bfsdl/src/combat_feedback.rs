@@ -19,6 +19,7 @@ pub struct Feedback {
     damage: Option<(u16, u8)>,
     hit: Option<u16>,
     tick: u16,
+    damage_duration: Option<u16>,
 }
 
 impl Feedback {
@@ -84,6 +85,10 @@ impl Feedback {
         };
     }
 
+    pub(crate) fn set_damage_duration(&mut self, ticks: u16) {
+        self.damage_duration = Some(ticks);
+    }
+
     pub(crate) fn native_frame(&mut self, tick: u16, health: u8, hit: bool, damage: Option<u8>) {
         self.tick = tick;
         self.health = health;
@@ -96,9 +101,9 @@ impl Feedback {
         self.hit = self
             .hit
             .filter(|start| tick.wrapping_sub(*start) < HIT_TICKS);
-        self.damage = self
-            .damage
-            .filter(|(start, _)| tick.wrapping_sub(*start) < DAMAGE_TICKS);
+        self.damage = self.damage.filter(|(start, _)| {
+            tick.wrapping_sub(*start) < self.damage_duration.unwrap_or(DAMAGE_TICKS)
+        });
     }
 
     pub fn visible_events(&self) -> [bool; 3] {
@@ -116,8 +121,11 @@ impl Feedback {
         });
         let (damage, side) = self.damage.map_or((0., 0), |(start, side)| {
             (
-                f32::from(DAMAGE_TICKS.saturating_sub(self.tick.wrapping_sub(start)))
-                    / f32::from(DAMAGE_TICKS),
+                f32::from(
+                    self.damage_duration
+                        .unwrap_or(DAMAGE_TICKS)
+                        .saturating_sub(self.tick.wrapping_sub(start)),
+                ) / f32::from(self.damage_duration.unwrap_or(DAMAGE_TICKS)),
                 side,
             )
         });

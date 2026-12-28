@@ -24,9 +24,9 @@ def main():
         ("color-por-cara", ["--enemy-material-reference"],100),
         ("atlas", [],100),
         ("compiler", ["--compiler-visual-study"],100),
-        ("techo-a", ["--environment-config","config/environment.toml"],100),
+        ("techo-a", ["--environment-config","config/environment-original.toml"],100),
         ("techo-b", ["--environment-config","config/environment-150.toml"],150),
-        ("techo-a-restaurado", ["--environment-config","config/environment.toml"],100),
+        ("techo-a-restaurado", ["--environment-config","config/environment-original.toml"],100),
         ("techo-125", ["--environment-config","config/environment-125.toml"],125),
         ("techo-175", ["--environment-config","config/environment-175.toml"],175),
     ]

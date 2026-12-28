@@ -49,6 +49,8 @@ struct Args {
     enemy_material_reference: bool,
     health_config: Option<PathBuf>,
     environment_config: Option<PathBuf>,
+    identity_config: Option<PathBuf>,
+    dump_effective_config: bool,
     enemy_config: Option<PathBuf>,
     graphics_config: Option<PathBuf>,
     anatomical_preview: bool,
@@ -85,7 +87,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -107,6 +109,14 @@ fn options() -> Result<Option<Args>> {
             Some("--combat-identity-preview") => args.combat_identity = true,
             Some("--enemy-config") => {
                 args.enemy_config = Some(raw.next().ok_or("--enemy-config requires a file")?.into())
+            }
+            Some("--dump-effective-config") => args.dump_effective_config = true,
+            Some("--identity-config") => {
+                args.identity_config = Some(
+                    raw.next()
+                        .ok_or("--identity-config requiere un TOML")?
+                        .into(),
+                )
             }
             Some("--environment-config") => {
                 args.environment_config = Some(
@@ -222,6 +232,10 @@ fn options() -> Result<Option<Args>> {
             _ => return Err("expected one Brainfuck artifact".into()),
         }
     }
+    if args.dump_effective_config {
+        args.native_core_preview = true;
+        args.combat_identity = true;
+    }
     if args.size == Some((1280, 720)) && !args.native_core_preview {
         return Err("1280x720 requires --native-core-preview".into());
     }
@@ -238,6 +252,9 @@ fn options() -> Result<Option<Args>> {
     }
     if args.health_config.is_some() && !args.combat_identity {
         return Err("--health-config requires --combat-identity-preview".into());
+    }
+    if args.identity_config.is_some() && !args.combat_identity {
+        return Err("--identity-config requiere Combat Identity".into());
     }
     if args.environment_config.is_some() && !args.combat_identity {
         return Err("--environment-config requiere el laboratorio GPU Combat Identity".into());
@@ -1387,7 +1404,9 @@ pub(crate) fn main() -> Result<()> {
         return launcher();
     }
     if let Some(args) = options()? {
-        if args.native_core_preview {
+        if args.dump_effective_config {
+            native_preview::dump_effective_config(&args)?;
+        } else if args.native_core_preview {
             native_preview::run(args)?;
         } else {
             run(args, None)?;

@@ -1,4 +1,4 @@
-use super::{Actor, Instant, Lens, NEAR, put, shade, span};
+use super::{put, shade, span, Actor, Instant, Lens, NEAR};
 use crate::viewmodel::volume::FACES;
 
 #[derive(Clone, Copy, Default)]
@@ -205,15 +205,23 @@ pub struct GpuActors {
     tracks: [Motion; 4],
     damage_until: [u64; 4],
     animation: [crate::enemy_rig::Track; 4],
+    pub config: [crate::identity_config::Animation; 4],
 }
 
 impl GpuActors {
-    pub fn observe_events(&mut self, tick: u64, events: &[crate::native_world::WorldEvent]) {
+    pub fn observe_events(
+        &mut self,
+        state: &crate::native_world::LabSnapshot<'_>,
+        events: &[crate::native_world::WorldEvent],
+    ) {
         use crate::{native_core::Event, native_world::WorldEvent};
         for event in events {
             if let WorldEvent::Combat(Event::Damage { target, .. }) = event {
                 if let Some(until) = self.damage_until.get_mut(target.0) {
-                    *until = tick + 10;
+                    if let Some(actor) = state.actors.get(target.0).copied().flatten() {
+                        let slot = crate::enemy_config::Config::slot(actor.family);
+                        *until = state.combat.tick + u64::from(self.config[slot].reaction_ticks);
+                    }
                 }
             }
         }
@@ -225,6 +233,7 @@ impl GpuActors {
         textured: bool,
         tick: u64,
         compiler_only: bool,
+        config: [crate::identity_config::Animation; 4],
         mut emit: impl FnMut([[f32; 3]; 3], [f32; 3], Option<[[f32; 2]; 3]>),
     ) -> usize {
         for family in (if compiler_only { 3 } else { 0 })..4 {
@@ -239,7 +248,8 @@ impl GpuActors {
                 Clip::Hurt,
                 Clip::Dead,
             ];
-            let time = tick + family as u64 * 13;
+            let settings = config[family];
+            let time = (tick as f32 * settings.playback) as u64 + family as u64 * 13;
             let clip = clips[(time / 90 % clips.len() as u64) as usize];
             let phase = (time % 90) as f32 / 89.;
             let palette = rig.palette((clip, phase), (clip, phase), 1.);
@@ -266,7 +276,9 @@ impl GpuActors {
                         f32::from(i16::from_le_bytes([tri[j], tri[j + 1]])) / 1024.
                     };
                     let rest = [coordinate(0), coordinate(1), coordinate(2)];
-                    let [x, y, z] = rig.skin(&palette, index * 3 + i, rest);
+                    let [x, y, z] = rig
+                        .skin(&palette, index * 3 + i, rest)
+                        .map(|v| v * settings.scale);
                     [
                         position[0] + forward[0] * y + forward[1] * x,
                         position[1] + forward[1] * y - forward[0] * x,
@@ -280,7 +292,11 @@ impl GpuActors {
                 );
             }
         }
-        if compiler_only { 1 } else { 4 }
+        if compiler_only {
+            1
+        } else {
+            4
+        }
     }
 
     pub fn triangles(
@@ -365,11 +381,13 @@ impl GpuActors {
                 } else {
                     Clip::Idle
                 };
+                let settings = self.config[family];
                 let palette = self.animation[slot].evaluate(
                     clip,
                     state.combat.tick,
                     self.tracks[slot].distance as f32,
                     rig,
+                    settings,
                 );
                 let (rest, _) = production_frames(family, 0).expect("validated AWE1");
                 let uv = textured.then(|| enemy_uv(family).expect("validated AWU1"));
@@ -379,11 +397,13 @@ impl GpuActors {
                             let offset = i * 9 + axis * 2;
                             f32::from(i16::from_le_bytes([tri[offset], tri[offset + 1]])) / 1024.
                         };
-                        let [x, y, z] = rig.skin(
-                            &palette,
-                            index * 3 + i,
-                            [coordinate(0), coordinate(1), coordinate(2)],
-                        );
+                        let [x, y, z] = rig
+                            .skin(
+                                &palette,
+                                index * 3 + i,
+                                [coordinate(0), coordinate(1), coordinate(2)],
+                            )
+                            .map(|v| v * settings.scale);
                         [
                             (position.0 - fx * f64::from(y) - fy * f64::from(x)) as f32,
                             (position.1 - fy * f64::from(y) + fx * f64::from(x)) as f32,
@@ -687,6 +707,7 @@ mod tests {
             false,
             0,
             false,
+            Default::default(),
             |_, _, uv| {
                 assert!(uv.is_none());
                 color_triangles += 1;
@@ -698,6 +719,7 @@ mod tests {
             true,
             0,
             false,
+            Default::default(),
             |_, _, uv| {
                 let tex = uv.unwrap();
                 let tile = tex[0].map(|s| (s * 4.) as u8);
@@ -897,16 +919,12 @@ mod tests {
             true,
             (1.0, 0.0),
         );
-        assert!(
-            depths
-                .chunks_exact(320)
-                .all(|row| row[..160].iter().all(|&z| z == 0.0))
-        );
-        assert!(
-            depths
-                .chunks_exact(320)
-                .any(|row| row[160..].iter().any(|&z| z > 0.0))
-        );
+        assert!(depths
+            .chunks_exact(320)
+            .all(|row| row[..160].iter().all(|&z| z == 0.0)));
+        assert!(depths
+            .chunks_exact(320)
+            .any(|row| row[160..].iter().any(|&z| z > 0.0)));
     }
 
     #[test]

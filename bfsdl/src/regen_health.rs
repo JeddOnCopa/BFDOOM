@@ -2,6 +2,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     pub enabled: bool,
+    pub maximum: u8,
     pub delay: u64,
     pub duration: u64,
 }
@@ -9,6 +10,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
+            maximum: 100,
             delay: 282,
             duration: 102,
         }
@@ -47,7 +49,11 @@ impl Config {
             };
             match (section, key) {
                 ("", "schema_version") if value == "1" => (),
-                ("[player.health]", "maximum") if value == "100" => (),
+                ("[player.health]", "maximum") => {
+                    let max=value.parse::<u8>().ok().filter(|v|(5..=250).contains(v)&&v%5==0)
+                        .ok_or_else(||format!("[player.health].maximum: se requiere un múltiplo de 5 entre 5 y 250, línea {}",index+1))?;
+                    config.maximum = max;
+                }
                 ("[player.health.regeneration]", "enabled") => {
                     config.enabled = value.parse().map_err(|_| error())?
                 }
@@ -102,7 +108,7 @@ impl Recovery {
             self.initial = None;
             return 0;
         }
-        if hp == 100 {
+        if hp == self.config.maximum {
             self.phase = Phase::Full;
             self.last_damage = None;
             self.initial = None;
@@ -123,9 +129,10 @@ impl Recovery {
         }
         let elapsed = (elapsed - self.config.delay).min(self.config.duration);
         let initial = *self.initial.get_or_insert(hp);
-        let recovered = (u64::from(100 - initial) * elapsed / self.config.duration) as u8;
+        let recovered =
+            (u64::from(self.config.maximum - initial) * elapsed / self.config.duration) as u8;
         let hp = hp.max(initial + recovered);
-        if hp == 100 {
+        if hp == self.config.maximum {
             self.phase = Phase::Full;
             self.last_damage = None;
             self.initial = None;

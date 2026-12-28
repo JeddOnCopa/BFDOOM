@@ -1,10 +1,5 @@
 use crate::spatial::{Point, TILE};
 
-const SIGHT_TILES: i32 = 5;
-const SEARCH_TICKS: u16 = 150;
-const CHASE_STEP: i16 = 8;
-const SEARCH_STEP: i16 = 5;
-const PATROL_STEP: i16 = 6;
 const MAP_EDGE: usize = 48;
 const MAP_CELLS: usize = MAP_EDGE * MAP_EDGE;
 
@@ -22,6 +17,7 @@ pub(super) enum Intent {
 #[derive(Default)]
 pub(super) struct Navigator {
     pub intent: Intent,
+    pub config: crate::enemy_config::Config,
     last_seen: Option<Point>,
     unseen: u16,
     waypoint: Option<(Point, Option<Point>, u8)>,
@@ -33,6 +29,7 @@ impl Navigator {
         if self.intent != Intent::Dead {
             *self = Self {
                 intent: Intent::Dead,
+                config: self.config,
                 ..Self::default()
             };
         }
@@ -65,13 +62,13 @@ impl Navigator {
         }
         let dx = i64::from(position.x - player.x);
         let dy = i64::from(position.y - player.y);
-        let sight = visible && dx * dx + dy * dy <= i64::from(SIGHT_TILES * TILE).pow(2);
+        let sight = visible && dx * dx + dy * dy <= i64::from(self.config.detection_range).pow(2);
         if sight {
             self.last_seen = Some(player);
             self.unseen = 0;
         } else {
             self.unseen = self.unseen.saturating_add(1);
-            if self.unseen >= SEARCH_TICKS {
+            if self.unseen >= self.config.search_ticks {
                 self.last_seen = None;
             }
         }
@@ -81,15 +78,15 @@ impl Navigator {
         }
         let (goal, step) = if sight {
             self.intent = Intent::Chase;
-            (player, CHASE_STEP)
+            (player, self.config.chase_step)
         } else if let Some(known) = self.last_seen {
             self.intent = Intent::Search;
-            (known, SEARCH_STEP)
+            (known, self.config.search_step)
         } else {
             self.intent = Intent::Patrol;
-            (patrol, PATROL_STEP)
+            (patrol, self.config.patrol_step[0])
         };
-        if sight && dx * dx + dy * dy <= i64::from(TILE).pow(2) {
+        if sight && dx * dx + dy * dy <= i64::from(self.config.attack_range[0]).pow(2) {
             return (position, 0);
         }
         let dest = if (sight && !self.blocked) || tile(position) == tile(goal) {
@@ -175,12 +172,12 @@ mod tests {
         assert_eq!(nav.intent, Intent::Alert);
         assert_eq!(
             nav.destination(start, seen, start, 2, false, &clear, true),
-            (seen, CHASE_STEP)
+            (seen, 8)
         );
         assert_eq!(nav.intent, Intent::Chase);
         assert_eq!(
             nav.destination(start, hidden, start, 2, false, &clear, false),
-            (center(1, 2), SEARCH_STEP)
+            (center(1, 2), 5)
         );
         assert_eq!(nav.intent, Intent::Search);
         assert_eq!(nav.last_seen, Some(seen));
@@ -189,7 +186,7 @@ mod tests {
             (start, 0)
         );
         assert_eq!(nav.intent, Intent::Recover);
-        for _ in 0..SEARCH_TICKS {
+        for _ in 0..150 {
             nav.destination(start, hidden, start, 2, false, &clear, false);
         }
         assert_eq!(nav.intent, Intent::Patrol);

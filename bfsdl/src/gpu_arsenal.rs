@@ -486,12 +486,18 @@ impl Arsenal {
         width: u32,
         height: u32,
         reduced: bool,
+        visual: bfsdl::identity_config::Visual,
     ) {
         if damage <= 0. {
             return;
         }
         let life = (damage * 1.8).min(1.);
-        let power = life * if reduced { 0.25 } else { 0.72 };
+        let power = life
+            * if reduced {
+                visual.splat_reduced
+            } else {
+                visual.splat_opacity
+            };
         let left = if side == 2 { 1. } else { -1. };
         let z = 0.154;
         for (x, y, size) in [
@@ -711,6 +717,7 @@ impl Arsenal {
                 textured,
                 lab.combat().snapshot().tick,
                 compiler_only,
+                actors.config,
                 &mut emit,
             )
         } else {

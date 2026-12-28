@@ -2,6 +2,7 @@ use super::*;
 
 #[path = "gpu_environment.rs"]
 mod gpu_environment;
+pub(super) use gpu_environment::dump_effective_config;
 use bfsdl::{
     movement_config::MovementConfig,
     native_core::{Input as CombatInput, Weapon},
