@@ -35,7 +35,7 @@ jobs:
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ms01_assets
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ceiling
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib compiler
-          build/ArithmeticWarfare.exe --compiler-combat-lab --dump-effective-config > compiler-effective.toml
+          build/ArithmeticWarfare.exe --compiler-combat-lab --resolution 960x540 --fps 60 --dump-effective-config > compiler-effective.toml
           python -c 'import tomllib; p=tomllib.load(open("compiler-effective.toml","rb")); assert p["profile"]=="compiler_combat_lab" and p["ceiling_percent"]==150'
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt

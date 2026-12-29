@@ -247,6 +247,7 @@ fn options() -> Result<Option<Args>> {
             return Err("--compiler-combat-lab requiere una sesión de combate".into());
         }
         args.native_core_preview = true;
+        args.native = true;
         args.combat_identity = true;
     }
     if args.size == Some((1280, 720)) && !args.native_core_preview {

@@ -53,7 +53,7 @@ def main(binary, output):
                     if value:
                         return value
                     time.sleep(.04)
-                raise RuntimeError(f"{mode}: expected state not reached, see {log}")
+                raise RuntimeError(f"{mode}: expected state not reached, see {log}\n{read()[-3000:]}")
 
             def seen(pattern, seconds=12):
                 return until(lambda: re.search(pattern, read(), re.MULTILINE), seconds)
