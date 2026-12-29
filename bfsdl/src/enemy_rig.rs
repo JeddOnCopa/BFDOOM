@@ -82,6 +82,23 @@ pub(crate) enum Clip {
     Dead,
 }
 
+impl Clip {
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Idle,
+        Self::Patrol,
+        Self::Move,
+        Self::Alert,
+        Self::Chase,
+        Self::Search,
+        Self::Attack,
+        Self::Hurt,
+        Self::Dead,
+    ];
+    pub(crate) const NAMES: [&'static str; 9] = [
+        "idle", "patrol", "move", "alert", "chase", "search", "attack", "hurt", "dead",
+    ];
+}
+
 pub(crate) struct Rig<'a> {
     parents: &'a [u8],
     weights: &'a [u8],
@@ -308,12 +325,11 @@ mod tests {
         assert!(parse(b"AWS1").is_err());
         for rig in all {
             let bind = rig.palette((Clip::Idle, 0.), (Clip::Idle, 0.), 1.);
-            assert!(
-                rig.skin(&bind, 0, [0.1, 0.2, 0.3])
-                    .iter()
-                    .zip([0.1, 0.2, 0.3])
-                    .all(|(a, b)| (a - b).abs() < 0.003)
-            );
+            assert!(rig
+                .skin(&bind, 0, [0.1, 0.2, 0.3])
+                .iter()
+                .zip([0.1, 0.2, 0.3])
+                .all(|(a, b)| (a - b).abs() < 0.003));
             let attack = rig.palette((Clip::Attack, 0.), (Clip::Idle, 0.), 1.);
             assert_ne!(bind.hands, attack.hands);
             let mut a = Track::default();

@@ -19,6 +19,7 @@ pub enum WorldEvent {
     DoorOpened { x: i32, y: i32 },
     PlayerDamaged { attacker: EntityId, amount: u8 },
     GuardImpact { attacker: EntityId },
+    CompilerPhaseTwo { actor: EntityId },
     Victory,
     Defeat,
 }
@@ -83,6 +84,7 @@ struct Enemy {
     reversed: bool,
     attack_pose: u8,
     navigator: Navigator,
+    phase_two: bool,
 }
 
 pub struct Lab {
@@ -112,6 +114,16 @@ impl Lab {
     ) -> Result<Self, &'static str> {
         Self::with_movement(
             Map::parse(include_str!("../assets/native/gunplay-lab.awmap"))?,
+            movement,
+            false,
+        )
+    }
+
+    pub fn compiler_lab(
+        movement: crate::movement_config::MovementConfig,
+    ) -> Result<Self, &'static str> {
+        Self::with_movement(
+            Map::parse(include_str!("../assets/native/compiler-court.awmap"))?,
             movement,
             false,
         )
@@ -151,9 +163,13 @@ impl Lab {
             health[index] = match spawn.family {
                 Family::Sentry | Family::Stalker => 2,
                 Family::Tank => 5,
-                Family::Boss => return Err("boss progression is outside Gunplay Lab"),
+                Family::Boss => crate::enemy_config::Compiler::default().health as u8,
             };
-            let (w, h) = crate::native::enemy_dimensions(b'E');
+            let (w, h) = crate::native::enemy_dimensions(if spawn.family == Family::Boss {
+                b'Z'
+            } else {
+                b'E'
+            });
             enemies.push(Enemy {
                 family: spawn.family,
                 body: Body {
@@ -165,15 +181,20 @@ impl Lab {
                 reversed: false,
                 attack_pose: 0,
                 navigator: Navigator::default(),
+                phase_two: false,
             });
         }
+        let shotgun = enemies
+            .iter()
+            .any(|e| e.family == Family::Boss)
+            .then_some((2, 8));
         Ok(Self {
             player: Player::with_movement(map.player, 0, JumpProfile::Ms550, 768, movement)?,
             map,
             combat: CombatCore::with_inventory(
                 5,
                 Weapon::Pistol,
-                [Some((6, 12)), None, Some((0, 0)), Some((30, 60))],
+                [Some((6, 12)), shotgun, Some((0, 0)), Some((30, 60))],
                 health,
             )?,
             enemies,
@@ -253,6 +274,13 @@ impl Lab {
     pub fn configure_enemies(&mut self, config: crate::enemy_config::Config) {
         debug_assert_eq!(self.combat.snapshot().tick, 0);
         for (index, enemy) in self.enemies.iter_mut().enumerate() {
+            if enemy.family == Family::Boss {
+                enemy.body.half_width = config.compiler.half_width as u8;
+                enemy.body.height = config.compiler.height;
+                self.combat
+                    .set_initial_target_health(EntityId(index), config.compiler.health as u8);
+                continue;
+            }
             let slot = crate::enemy_config::Config::slot(enemy.family);
             enemy.body.half_width = config.half_width[slot];
             enemy.body.height = config.height[slot];
@@ -425,6 +453,13 @@ impl Lab {
                 actor.attack_pose = 0;
                 if actor.family == Family::Sentry {
                     actor.navigator.alert(now.position);
+                } else if actor.family == Family::Boss
+                    && !actor.phase_two
+                    && u16::from(self.combat.target_health(id).unwrap_or(0))
+                        <= self.enemy_config.compiler.phase_health
+                {
+                    actor.phase_two = true;
+                    emit(WorldEvent::CompilerPhaseTwo { actor: id });
                 }
             }
         }
@@ -511,6 +546,10 @@ impl Lab {
             }
             let (earlier, rest) = self.enemies.split_at_mut(index);
             let (enemy, later) = rest.split_first_mut().expect("enemy slot");
+            if enemy.family == Family::Boss {
+                enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
+                continue;
+            }
             let obstacle =
                 |x, y| self.map.tile(x, y).blocks_movement() || self.map.tile(x, y) == Tile::Exit;
             let (goal, speed) = if enemy.family == Family::Sentry {
@@ -569,6 +608,12 @@ impl Lab {
                 continue;
             }
             let family = self.enemies[index].family;
+            if family == Family::Boss {
+                if tick % ENEMY_PERIOD == 0 {
+                    self.compiler_turn(index, turn, player, emit);
+                }
+                continue;
+            }
             let slot = crate::enemy_config::Config::slot(family);
             let attempts = if tick % ENEMY_PERIOD != 0 {
                 0
@@ -632,6 +677,63 @@ impl Lab {
                 attacker: EntityId(index),
                 amount,
             });
+        }
+    }
+
+    fn compiler_turn(
+        &mut self,
+        index: usize,
+        turn: u64,
+        player: PlayerSnapshot,
+        emit: &mut impl FnMut(WorldEvent),
+    ) {
+        let config = self.enemy_config.compiler;
+        let actor = &self.enemies[index];
+        let phase_two = actor.phase_two;
+        if phase_two && turn % u64::from(config.step_turns) == 0 {
+            let mut target = actor.body;
+            target.center.x += if actor.reversed { -TILE } else { TILE };
+            let blocked =
+                |x, y| self.map.tile(x, y).blocks_movement() || self.map.tile(x, y) == Tile::Exit;
+            if target.fits(&blocked)
+                && cell(target.center) != cell(player.position)
+                && !spatial::footprint_overlaps(target, player_body(player.position))
+                && self.enemies.iter().enumerate().all(|(other, foe)| {
+                    other == index
+                        || self.combat.target_health(EntityId(other)) == Some(0)
+                        || !spatial::footprint_overlaps(target, foe.body)
+                })
+            {
+                self.enemies[index].body = target;
+            } else {
+                self.enemies[index].reversed = !actor.reversed;
+            }
+        }
+        let cadence = if phase_two {
+            config.phase2_turns
+        } else {
+            config.phase1_turns
+        };
+        if turn % u64::from(cadence) != 0 {
+            return;
+        }
+        let actor = &mut self.enemies[index];
+        let x = actor.body.center.x - player.position.x;
+        let y = actor.body.center.y - player.position.y;
+        if x * x + y * y > i32::from(config.attack_range).pow(2)
+            || !visible(&self.map, player.position, actor.body.center)
+        {
+            return;
+        }
+        let (dx, dy) = (f64::from(x), f64::from(y));
+        let (fx, fy) = crate::native::aim_vector(player.yaw);
+        let attacker = EntityId(index);
+        actor.attack_pose = ATTACK_POSE_TICKS;
+        if player.guard && dx * fx + dy * fy >= (dy * fx - dx * fy).abs() {
+            emit(WorldEvent::GuardImpact { attacker });
+        } else {
+            let amount = self.combat.apply_damage(config.damage as u8);
+            emit(WorldEvent::PlayerDamaged { attacker, amount });
         }
     }
 }
@@ -1022,5 +1124,161 @@ mod tests {
         lab.collect((3, 11), &mut |_| {});
         assert_eq!(lab.combat.snapshot().health, 4);
         assert_eq!(lab.map.tile(3, 11), Tile::Floor);
+    }
+}
+
+#[cfg(test)]
+mod compiler_lab_tests {
+    use super::*;
+
+    #[test]
+    fn compiler_historical_spawn_pause_and_defeat() {
+        let mut lab = Lab::compiler_lab(Default::default()).unwrap();
+        lab.enable_regeneration(crate::regen_health::Config::default());
+        let actor = lab.snapshot().actors[0].unwrap();
+        assert_eq!(
+            (actor.family, actor.health, cell(actor.body.center)),
+            (Family::Boss, 12, (12, 8))
+        );
+        assert_eq!(lab.snapshot().player.position, Point { x: 2944, y: 2176 });
+        for _ in 0..89 {
+            lab.step(TickInput::default(), |_| panic!("premature attack"));
+        }
+        let mut paused = TickInput::default();
+        paused.player.paused = true;
+        lab.step(paused, |_| panic!("paused event"));
+        let mut hits = Vec::new();
+        let mut terminal = 0;
+        for _ in 0..300 {
+            lab.step(TickInput::default(), |event| match event {
+                WorldEvent::PlayerDamaged {
+                    attacker: EntityId(0),
+                    amount,
+                } => hits.push(amount),
+                WorldEvent::Defeat => terminal += 1,
+                _ => {}
+            });
+        }
+        assert_eq!(hits, [40, 40, 20]);
+        assert_eq!(terminal, 1);
+        assert_eq!(lab.outcome(), Outcome::Defeat);
+        assert_eq!(lab.snapshot().combat.tick, 270);
+        assert_eq!(
+            Lab::compiler_lab(Default::default()).unwrap().outcome(),
+            Outcome::Running
+        );
+    }
+
+    fn victory_trace(fps: u64) -> Vec<(u64, WorldEvent)> {
+        let mut lab = Lab::compiler_lab(Default::default()).unwrap();
+        let mut seen = Vec::new();
+        let mut tick = 0;
+        for frame in 1..=fps * 15 {
+            while tick < frame * 60 / fps {
+                tick += 1;
+                let mut input = TickInput::default();
+                // Shoot at the spawn with the existing rifle before the first nominal attack.
+                if tick == 1 {
+                    input.combat.select = Some(Weapon::Rifle);
+                }
+                input.combat.fire = tick < 100;
+                if tick >= 100 {
+                    input.player.forward = true;
+                }
+                lab.step(input, |event| seen.push((tick, event)));
+            }
+        }
+        assert_eq!(lab.outcome(), Outcome::Victory);
+        assert_eq!(
+            seen.iter()
+                .filter(|(_, e)| matches!(e, WorldEvent::CompilerPhaseTwo { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            seen.iter()
+                .filter(|(_, e)| *e == WorldEvent::Victory)
+                .count(),
+            1
+        );
+        seen
+    }
+
+    #[test]
+    fn compiler_victory_is_independent_of_presentation_rate() {
+        let expected = victory_trace(60);
+        assert_eq!(victory_trace(30), expected);
+        assert_eq!(victory_trace(120), expected);
+    }
+
+    #[test]
+    fn compiler_accepts_confirmed_hits_from_each_weapon() {
+        for selection in [
+            Weapon::Pistol,
+            Weapon::Shotgun,
+            Weapon::Knife,
+            Weapon::Rifle,
+        ] {
+            let mut lab = Lab::compiler_lab(Default::default()).unwrap();
+            let mut hit = false;
+            for tick in 0..65 {
+                let mut input = TickInput::default();
+                if tick == 0 {
+                    input.combat.select = Some(selection);
+                }
+                input.combat.fire = tick == 32;
+                lab.step(input, |event| {
+                    hit |= matches!(
+                        event,
+                        WorldEvent::Combat(Event::Damage {
+                            target: EntityId(0),
+                            amount: 1..,
+                            ..
+                        })
+                    );
+                });
+            }
+            assert!(hit, "no confirmed impact from {selection:?}");
+            assert!(lab.snapshot().actors[0].unwrap().health < 12);
+        }
+    }
+
+    #[test]
+    fn compiler_profile_aba_changes_health_and_damage_on_same_code() {
+        let default = include_str!("../../config/enemies.toml").replace("\r\n", "\n");
+        let alternate = default.replace(
+            "[compiler]\nhealth = 12\ndamage = 2",
+            "[compiler]\nhealth = 14\ndamage = 1",
+        );
+        let trace = |source: &str| {
+            let mut lab = Lab::compiler_lab(Default::default()).unwrap();
+            lab.configure_enemies(crate::enemy_config::Config::parse(source).unwrap());
+            let hp = lab.snapshot().actors[0].unwrap().health;
+            let mut damage = 0;
+            for _ in 0..90 {
+                lab.step(TickInput::default(), |event| {
+                    if let WorldEvent::PlayerDamaged { amount, .. } = event {
+                        damage += amount;
+                    }
+                });
+            }
+            (hp, damage)
+        };
+        assert_eq!(trace(&default), (12, 2));
+        assert_eq!(trace(&alternate), (14, 1));
+        assert_eq!(trace(&default), (12, 2));
+    }
+
+    #[test]
+    fn compiler_moves_horizontally_and_reverses_at_exit() {
+        let mut lab = Lab::compiler_lab(Default::default()).unwrap();
+        lab.enemies[0].phase_two = true;
+        let player = lab.player();
+        lab.compiler_turn(0, 2, player, &mut |_| {});
+        assert_eq!(cell(lab.enemies[0].body.center), (13, 8));
+        lab.compiler_turn(0, 4, player, &mut |_| {});
+        assert_eq!(cell(lab.enemies[0].body.center), (13, 8));
+        lab.compiler_turn(0, 6, player, &mut |_| {});
+        assert_eq!(cell(lab.enemies[0].body.center), (12, 8));
     }
 }

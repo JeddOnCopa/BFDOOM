@@ -1,7 +1,9 @@
 //! Configuración exclusivamente visual de Combat Identity.
-use crate::{regen_health::Phase, settings};
+use crate::{enemy_rig::Clip, regen_health::Phase, settings};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animation {
+    pub use_atlas: bool,
+    clips: [Clip; 9],
     pub scale: f32,
     pub playback: f32,
     pub locomotion: f32,
@@ -15,6 +17,8 @@ pub struct Animation {
 impl Default for Animation {
     fn default() -> Self {
         Self {
+            use_atlas: true,
+            clips: Clip::ALL,
             scale: 1.,
             playback: 1.,
             locomotion: 2.8,
@@ -27,8 +31,21 @@ impl Default for Animation {
         }
     }
 }
+impl Animation {
+    pub(crate) fn clip(self, state: Clip) -> Clip {
+        self.clips[state as usize]
+    }
+}
+fn clip_index(name: &str) -> Result<usize, String> {
+    Clip::NAMES
+        .iter()
+        .position(|n| *n == name)
+        .ok_or_else(|| format!("unknown AWS1 clip {name}"))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Visual {
+    pub defeat_hue_shift: f32,
     pub significant: u8,
     pub critical: u8,
     pub desaturation: f32,
@@ -45,6 +62,7 @@ pub struct Visual {
 impl Default for Visual {
     fn default() -> Self {
         Self {
+            defeat_hue_shift: 0.,
             significant: 50,
             critical: 20,
             desaturation: 0.94,
@@ -103,7 +121,7 @@ impl Visual {
                     ((p - self.death_violet_start) / (1. - self.death_violet_start)).clamp(0., 1.)
                         * self.death_violet
                         * mild,
-                    0.,
+                    self.defeat_hue_shift,
                 ]
             }
         }
@@ -132,6 +150,7 @@ impl Config {
                     "desaturation" => d.desaturation = v(0., 1.)?,
                     "damage_red" => d.damage_red = v(0., 1.)?,
                     "recovery_red" => d.recovery_red = v(0., 1.)?,
+                    "defeat_hue_shift" => d.defeat_hue_shift = v(-1., 1.)?,
                     "death_violet" => d.death_violet = v(0., 1.)?,
                     "death_violet_start" => d.death_violet_start = v(0., 0.99)?,
                     "death_ms" => d.death_ms = n(50, 10000)?,
@@ -155,6 +174,25 @@ impl Config {
                         .map_err(|_| "se esperaba true o false".to_string())
                 };
                 match key {
+                    "material" => {
+                        a.use_atlas = match raw {
+                            "\"industrial_atlas\"" => true,
+                            "\"face_color\"" => false,
+                            _ => return Err("unknown compatible material".into()),
+                        }
+                    }
+                    key if key.starts_with("clip_") => {
+                        let role = clip_index(&key[5..])?;
+                        let name = raw
+                            .strip_prefix('"')
+                            .and_then(|s| s.strip_suffix('"'))
+                            .ok_or("quoted clip name required")?;
+                        let id = clip_index(name)?;
+                        if (role == Clip::Dead as usize) != (id == Clip::Dead as usize) {
+                            return Err("terminal and active clips cannot be interchanged".into());
+                        }
+                        a.clips[role] = Clip::ALL[id];
+                    }
                     "scale" => a.scale = v(0.75, 1.25)?,
                     "playback" => a.playback = v(0.2, 3.)?,
                     "locomotion_cycles_per_tile" => a.locomotion = v(0.1, 8.)?,
@@ -199,5 +237,41 @@ mod tests {
         assert_eq!(b.animations[2].playback, 2.);
         assert!(Config::parse("schema_version=1\n[animation.stalker]\nplayback=NaN").is_err());
         assert!(Config::parse("schema_version=1\n[damage]\ncritical_health_percent=60").is_err());
+    }
+}
+
+#[cfg(test)]
+mod compiler_config_tests {
+    use super::*;
+    #[test]
+    fn compiler_visual_references_are_typed_and_change_effective_selection() {
+        let a = include_str!("../../config/combat-identity.toml");
+        let b = a
+            .replace("clip_idle = \"idle\"", "clip_idle = \"hurt\"")
+            .replace(
+                "material = \"industrial_atlas\"",
+                "material = \"face_color\"",
+            )
+            .replace("defeat_hue_shift = 0.0", "defeat_hue_shift = -0.5");
+        let baseline = Config::parse(a).unwrap();
+        let alternate = Config::parse(&b).unwrap();
+        assert_eq!(baseline.animations[3].clip(Clip::Idle), Clip::Idle);
+        assert_eq!(alternate.animations[3].clip(Clip::Idle), Clip::Hurt);
+        assert!(!alternate.animations[3].use_atlas);
+        assert_eq!(
+            alternate
+                .visual
+                .grade(Some(Phase::Dead), 0, 100, 0., Some(1.5), false)[3],
+            -0.5
+        );
+        assert_eq!(Config::parse(a).unwrap(), baseline);
+        assert!(Config::parse(&b.replace("clip_idle = \"hurt\"", "clip_idle = \"dead\"")).is_err());
+        assert!(
+            Config::parse(&b.replace("clip_idle = \"hurt\"", "clip_idle = \"missing\"")).is_err()
+        );
+        assert!(
+            Config::parse(&b.replace("material = \"face_color\"", "material = \"missing\""))
+                .is_err()
+        );
     }
 }

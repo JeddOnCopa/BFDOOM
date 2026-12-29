@@ -206,6 +206,7 @@ pub struct GpuActors {
     damage_until: [u64; 4],
     animation: [crate::enemy_rig::Track; 4],
     pub config: [crate::identity_config::Animation; 4],
+    pub compiler_costs: Option<[std::time::Duration; 2]>,
 }
 
 impl GpuActors {
@@ -250,7 +251,7 @@ impl GpuActors {
             ];
             let settings = config[family];
             let time = (tick as f32 * settings.playback) as u64 + family as u64 * 13;
-            let clip = clips[(time / 90 % clips.len() as u64) as usize];
+            let clip = settings.clip(clips[(time / 90 % clips.len() as u64) as usize]);
             let phase = (time % 90) as f32 / 89.;
             let palette = rig.palette((clip, phase), (clip, phase), 1.);
             std::hint::black_box(palette.hands);
@@ -382,15 +383,19 @@ impl GpuActors {
                     Clip::Idle
                 };
                 let settings = self.config[family];
+                let rig_start = (actor.family == Family::Boss).then(Instant::now);
                 let palette = self.animation[slot].evaluate(
-                    clip,
+                    settings.clip(clip),
                     state.combat.tick,
                     self.tracks[slot].distance as f32,
                     rig,
                     settings,
                 );
+                let rig_elapsed = rig_start.map(|start| start.elapsed());
+                let skin_start = rig_elapsed.map(|_| Instant::now());
                 let (rest, _) = production_frames(family, 0).expect("validated AWE1");
-                let uv = textured.then(|| enemy_uv(family).expect("validated AWU1"));
+                let uv = (textured && settings.use_atlas)
+                    .then(|| enemy_uv(family).expect("validated AWU1"));
                 for (index, tri) in rest.chunks_exact(27).enumerate() {
                     let points = std::array::from_fn(|i| {
                         let coordinate = |axis: usize| {
@@ -415,6 +420,9 @@ impl GpuActors {
                         std::array::from_fn(|i| f32::from(tri[6 + i]) / 255.),
                         uv.map(|u| triangle_uv(u, index)),
                     );
+                }
+                if let (Some(rig), Some(skin)) = (rig_elapsed, skin_start) {
+                    self.compiler_costs = Some([rig, skin.elapsed()]);
                 }
                 continue;
             }

@@ -10,13 +10,13 @@ use bfvm::{
     live::Clock,
     vm::{Stop, Vm},
 };
-use font8x8::{BASIC_FONTS, UnicodeFonts};
+use font8x8::{UnicodeFonts, BASIC_FONTS};
 use sdl3::{
     event::{Event, WindowEvent},
     keyboard::Keycode,
     mouse::MouseButton,
     pixels::{Color, PixelFormat},
-    render::{FRect, ScaleMode, Texture, WindowCanvas, create_renderer},
+    render::{create_renderer, FRect, ScaleMode, Texture, WindowCanvas},
 };
 use std::{
     collections::VecDeque,
@@ -46,6 +46,7 @@ struct Args {
     combat_identity: bool,
     enemy_material_study: bool,
     compiler_visual_study: bool,
+    compiler_combat_lab: bool,
     enemy_material_reference: bool,
     health_config: Option<PathBuf>,
     environment_config: Option<PathBuf>,
@@ -87,7 +88,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -103,6 +104,7 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--gpu-preview") => args.gpu_preview = true,
+            Some("--compiler-combat-lab") => args.compiler_combat_lab = true,
             Some("--compiler-visual-study") => args.compiler_visual_study = true,
             Some("--enemy-material-study") => args.enemy_material_study = true,
             Some("--enemy-material-reference") => args.enemy_material_reference = true,
@@ -233,6 +235,17 @@ fn options() -> Result<Option<Args>> {
         }
     }
     if args.dump_effective_config {
+        args.native_core_preview = true;
+        args.combat_identity = true;
+    }
+    if args.compiler_combat_lab {
+        if args.gpu_exploration
+            || args.enemy_material_study
+            || args.compiler_visual_study
+            || args.arsenal_ascension
+        {
+            return Err("--compiler-combat-lab requiere una sesión de combate".into());
+        }
         args.native_core_preview = true;
         args.combat_identity = true;
     }

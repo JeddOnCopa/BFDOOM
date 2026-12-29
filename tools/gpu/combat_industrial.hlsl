@@ -51,7 +51,7 @@ float4 PSMain(Varying p) : SV_Target0 {
     float3 litColor = saturate(albedo * shade + p.flash * nearLight * nearLight * float3(.13,.064,.026));
     litColor = lerp(litColor, dot(litColor,float3(0.2126,0.7152,0.0722)).xxx, p.grading.x);
     litColor = saturate(litColor * (1.0 - 0.22*p.grading.y)
-        + float3(0.15,0.009,0.014)*p.grading.y + float3(0.041,0.014,0.087)*p.grading.z);
+        + float3(0.15,0.009,0.014)*p.grading.y + lerp(float3(0.041,0.014,0.087), p.grading.w >= 0.0 ? float3(0.08,0.05,0.015) : float3(0.017,0.05,0.095), abs(p.grading.w))*p.grading.z);
     float3 encoded = lerp(12.92 * litColor, 1.055 * pow(litColor,1.0/2.4)-0.055, step(0.0031308,litColor));
     return float4(lerp(litColor,encoded,p.encode),1);
 }

@@ -258,7 +258,7 @@ impl SessionSettings {
             environment_config::EnvironmentConfig, movement_config::MovementConfig, settings::load,
         };
         let dir = std::env::current_exe()?.with_file_name("config");
-        Ok(Self {
+        let settings = Self {
             environment: load(
                 &dir,
                 args.environment_config.as_deref(),
@@ -294,7 +294,13 @@ impl SessionSettings {
                 include_str!("../../config/movement.default.toml"),
                 MovementConfig::parse,
             )?,
-        })
+        };
+        if args.compiler_combat_lab
+            && settings.enemies.value.compiler.height > settings.environment.value.ceiling_units()
+        {
+            return Err("THE COMPILER supera el techo del perfil".into());
+        }
+        Ok(settings)
     }
 
     fn configure(&self, lab: &mut bfsdl::native_world::Lab) {
@@ -315,7 +321,9 @@ pub(crate) fn dump_effective_config(args: &Args) -> Result<()> {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "interno".into());
     let r = args.reduced_effects || graphics.reduced;
-    let mode = if args.gpu_exploration {
+    let mode = if args.compiler_combat_lab {
+        "compiler_combat_lab"
+    } else if args.gpu_exploration {
         "exploration"
     } else {
         "combat_identity"
@@ -331,7 +339,7 @@ pub(crate) fn dump_effective_config(args: &Args) -> Result<()> {
         c.health.value.delay, c.health.value.duration
     );
     println!(
-        "not_applicable = [\"THE COMPILER: combate y progresión reservados\", \"Detección y búsqueda: solo Sentinel\"]"
+        "not_applicable = [\"THE COMPILER: progresión de campaña reservada\", \"Detección y búsqueda: solo Sentinel\"]"
     );
     for value in [
         diagnostic("enemies", &c.enemies),
@@ -363,11 +371,16 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     } else {
         bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?
     };
-    let mut lab = if args.gpu_exploration {
-        Lab::exploration(movement)?
-    } else {
-        Lab::gunplay_with_movement(movement)?
+    let new_lab = || {
+        if args.compiler_combat_lab {
+            Lab::compiler_lab(movement)
+        } else if args.gpu_exploration {
+            Lab::exploration(movement)
+        } else {
+            Lab::gunplay_with_movement(movement)
+        }
     };
+    let mut lab = new_lab()?;
     if let Some(settings) = &settings {
         settings.configure(&mut lab);
         let ceiling = settings.environment.value;
@@ -464,6 +477,10 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let mut previous = started;
     let mut clock = Clock::default();
     let mut pacer = FramePacer::new(started, args.fps.unwrap_or(NativeFps::Sixty));
+    let mut simulated = Samples::default();
+    let mut actors_prepared = Samples::default();
+    let mut compiler_rig = Samples::default();
+    let mut compiler_skin = Samples::default();
     let mut encoded = Samples::default();
     let mut submitted = Samples::default();
     let mut acquired = Samples::default();
@@ -501,11 +518,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 } if args.hostility_ascension
                     && (lab.outcome() != Outcome::Running || controls.paused) =>
                 {
-                    lab = if args.gpu_exploration {
-                        Lab::exploration(movement)?
-                    } else {
-                        Lab::gunplay_with_movement(movement)?
-                    };
+                    lab = new_lab()?;
                     lab.enable_surface_feedback();
                     if let Some(settings) = &settings {
                         settings.configure(&mut lab);
@@ -652,12 +665,16 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 } else {
                     input
                 };
+                let simulation_start = Instant::now();
                 presentation.step_with_look(
                     &mut lab,
                     input,
                     Instant::now(),
                     controls.look_fraction(),
                 );
+                if args.compiler_combat_lab {
+                    simulated.push(simulation_start.elapsed());
+                }
                 #[cfg(feature = "hitmarker-validation")]
                 if let Some(check) = &mut validation {
                     check.confirmed = presentation.events().iter().any(|event| {
@@ -791,6 +808,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                         controls.paused,
                                     );
                                     if let Some(actors) = &mut actors {
+                                        let actors_start = Instant::now();
                                         actors_peak = actors_peak.max(weapon.add_actors(
                                             actors,
                                             &lab,
@@ -801,6 +819,14 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                             args.enemy_material_study,
                                             args.compiler_visual_study,
                                         ));
+                                        if args.compiler_combat_lab {
+                                            actors_prepared.push(actors_start.elapsed());
+                                            if let Some([rig, skin]) = actors.compiler_costs.take()
+                                            {
+                                                compiler_rig.push(rig);
+                                                compiler_skin.push(skin);
+                                            }
+                                        }
                                     }
                                 }
                                 weapon.add_world(effects, uniforms);
@@ -929,6 +955,12 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         started.elapsed().as_secs_f64()
     );
     mouse.set_relative_mouse_mode(&window, false);
+    if args.compiler_combat_lab {
+        simulated.report("compiler_simulation_and_events_cpu");
+        actors_prepared.report("compiler_rig_skin_and_geometry_cpu");
+        compiler_rig.report("compiler_skeletal_evaluation_cpu");
+        compiler_skin.report("compiler_skin_and_geometry_cpu");
+    }
     acquired.report("gpu_acquire_cpu");
     encoded.report("gpu_render_encode_cpu");
     submitted.report("gpu_submit_present_cpu");

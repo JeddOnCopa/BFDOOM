@@ -7,6 +7,7 @@ desaturation = 0.94
 damage_red = 1.0
 recovery_red = 0.55
 death_violet = 1.0
+defeat_hue_shift = 0.0
 death_violet_start = 0.45
 death_ms = 1500
 damage_ticks = 18
@@ -48,6 +49,12 @@ loop_idle = true
 loop_locomotion = true
 
 [animation.compiler]
+material = "industrial_atlas"
+clip_idle = "idle"
+clip_move = "move"
+clip_attack = "attack"
+clip_hurt = "hurt"
+clip_dead = "dead"
 scale = 1.0
 playback = 1.0
 locomotion_cycles_per_tile = 2.8

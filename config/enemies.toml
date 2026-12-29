@@ -30,3 +30,14 @@ attack_range = 256
 cadence_ticks = 30
 half_width = 54
 height = 200
+
+[compiler]
+health = 12
+damage = 2
+attack_range = 256
+phase_health = 6
+phase1_turns = 3
+phase2_turns = 1
+step_turns = 2
+half_width = 87
+height = 317

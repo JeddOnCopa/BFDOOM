@@ -1,7 +1,36 @@
 use crate::{native_map::Family, settings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Compiler {
+    pub health: u16,
+    pub damage: u16,
+    pub attack_range: u16,
+    pub phase_health: u16,
+    pub phase1_turns: u16,
+    pub phase2_turns: u16,
+    pub step_turns: u16,
+    pub half_width: u16,
+    pub height: u16,
+}
+impl Default for Compiler {
+    fn default() -> Self {
+        Self {
+            health: 12,
+            damage: 2,
+            attack_range: 256,
+            phase_health: 6,
+            phase1_turns: 3,
+            phase2_turns: 1,
+            step_turns: 2,
+            half_width: 87,
+            height: 317,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
+    pub compiler: Compiler,
     pub health: [u8; 3],
     pub damage: [u8; 3],
     pub patrol_step: [i16; 3],
@@ -17,6 +46,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            compiler: Compiler::default(),
             health: [2, 2, 5],
             damage: [1, 1, 2],
             patrol_step: [6, 18, 18],
@@ -36,7 +66,8 @@ impl Config {
         match family {
             Family::Sentry => 0,
             Family::Stalker => 1,
-            Family::Tank | Family::Boss => 2,
+            Family::Tank => 2,
+            Family::Boss => 3,
         }
     }
     pub fn parse(source: &str) -> Result<Self, String> {
@@ -45,11 +76,26 @@ impl Config {
             if table.is_empty() && key == "schema_version" {
                 return settings::schema(raw);
             }
+            if table == "compiler" {
+                match key {
+                    "health" => c.compiler.health = settings::integer(raw, 2, 25)?,
+                    "damage" => c.compiler.damage = settings::integer(raw, 1, 5)?,
+                    "attack_range" => c.compiler.attack_range = settings::integer(raw, 32, 1024)?,
+                    "phase_health" => c.compiler.phase_health = settings::integer(raw, 1, 24)?,
+                    "phase1_turns" => c.compiler.phase1_turns = settings::integer(raw, 1, 20)?,
+                    "phase2_turns" => c.compiler.phase2_turns = settings::integer(raw, 1, 20)?,
+                    "step_turns" => c.compiler.step_turns = settings::integer(raw, 1, 20)?,
+                    "half_width" => c.compiler.half_width = settings::integer(raw, 16, 110)?,
+                    "height" => c.compiler.height = settings::integer(raw, 48, 394)?,
+                    _ => return Err("unknown Compiler setting".into()),
+                }
+                return Ok(());
+            }
             let slot = match table {
                 "sentinel" => 0,
                 "stalker" => 1,
                 "tank" => 2,
-                _ => return Err("familia no aplicable; el jefe se reserva para MS-04".into()),
+                _ => return Err("familia desconocida".into()),
             };
             let n = |lo, hi| settings::integer(raw, lo, hi);
             match key {
@@ -68,6 +114,9 @@ impl Config {
             }
             Ok(())
         })?;
+        if c.compiler.phase_health >= c.compiler.health {
+            return Err("[compiler].phase_health must be below health".into());
+        }
         if c.attack_range[0] > c.detection_range {
             return Err("[sentinel].attack_range supera detection_range".into());
         }
@@ -84,11 +133,9 @@ mod tests {
             Config::default()
         );
         assert!(Config::parse("schema_version=2").is_err());
-        assert!(
-            Config::parse("schema_version=1\n[tank]\nhealth=0")
-                .unwrap_err()
-                .contains("[tank].health")
-        );
+        assert!(Config::parse("schema_version=1\n[tank]\nhealth=0")
+            .unwrap_err()
+            .contains("[tank].health"));
         assert!(Config::parse("schema_version=1\n[stalker]\nsearch_ticks=60").is_err());
     }
 }

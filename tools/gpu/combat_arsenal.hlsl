@@ -134,7 +134,7 @@ float4 PSMain(Varying p) : SV_Target0 {
     if (p.material.w < 4.49 || p.material.w >= 4.75) {
         rgb = lerp(rgb, dot(rgb,float3(0.2126,0.7152,0.0722)).xxx, p.grading.x);
         rgb = saturate(rgb * (1.0 - 0.22*p.grading.y)
-             + float3(0.24,0.012,0.018)*p.grading.y + float3(0.075,0.035,0.13)*p.grading.z);
+             + float3(0.24,0.012,0.018)*p.grading.y + lerp(float3(0.075,0.035,0.13), p.grading.w >= 0.0 ? float3(0.12,0.085,0.025) : float3(0.017,0.05,0.095), abs(p.grading.w))*p.grading.z);
     }
     float3 decoded = lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
     return float4(lerp(rgb, decoded, p.linearOutput),alpha);
