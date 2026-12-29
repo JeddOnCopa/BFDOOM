@@ -355,6 +355,8 @@ pub(crate) fn dump_effective_config(args: &Args) -> Result<()> {
 }
 
 pub(super) fn run(mut args: Args) -> Result<()> {
+    let initialization = args.gpu_timing.then(Instant::now);
+    let collect_timing = args.gpu_timing || args.compiler_combat_lab;
     use bfsdl::native_presentation::Presentation;
     use bfsdl::native_world::{Lab, Outcome};
     if args.combat_identity {
@@ -480,6 +482,16 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let mut previous = started;
     let mut clock = Clock::default();
     let mut pacer = FramePacer::new(started, args.fps.unwrap_or(NativeFps::Sixty));
+    let mut input_time = Samples::default();
+    let mut effects_time = Samples::default();
+    let mut fence_time = Samples::default();
+    let mut submit_interval = Samples::default();
+    let mut last_submit = None::<Instant>;
+    let mut fence_started = None::<Instant>;
+    let mut deadline_misses = 0;
+    let mut swapchain_misses = 0;
+    let mut fences_submitted = 0;
+    let mut fences_completed = 0;
     let mut simulated = Samples::default();
     let mut actors_prepared = Samples::default();
     let mut compiler_rig = Samples::default();
@@ -503,6 +515,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         {
             break;
         }
+        let input_start = args.gpu_timing.then(Instant::now);
         for event in events.poll_iter() {
             let reset = match event {
                 Event::Quit { .. }
@@ -657,6 +670,9 @@ pub(super) fn run(mut args: Args) -> Result<()> {
             }
         }
         state.drain(&mut packets, lab.player().pitch)?;
+        if let Some(start) = input_start {
+            input_time.push(start.elapsed());
+        }
         if !controls.paused && controls.focused && lab.outcome() == Outcome::Running {
             for _ in 0..clock.add(now.duration_since(previous)) {
                 bindings.set_context_weapon(
@@ -675,15 +691,15 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 } else {
                     input
                 };
-                let simulation_start = Instant::now();
+                let simulation_start = collect_timing.then(Instant::now);
                 presentation.step_with_look(
                     &mut lab,
                     input,
                     Instant::now(),
                     controls.look_fraction(),
                 );
-                if args.compiler_combat_lab {
-                    simulated.push(simulation_start.elapsed());
+                if let Some(start) = simulation_start {
+                    simulated.push(start.elapsed());
                 }
                 if args.compiler_combat_lab {
                     use bfsdl::{native_core::Event as CombatEvent, native_world::WorldEvent};
@@ -716,6 +732,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     });
                 }
                 if let Some(effects) = &mut effects {
+                    let effects_start = args.gpu_timing.then(Instant::now);
                     effects.tick();
                     for event in presentation.events() {
                         match *event {
@@ -727,6 +744,9 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                             }
                             _ => (),
                         }
+                    }
+                    if let Some(start) = effects_start {
+                        effects_time.push(start.elapsed());
                     }
                 }
                 if let Some(actors) = &mut actors {
@@ -745,9 +765,14 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         previous = now;
         if pending.as_mut().is_some_and(Pending::ready) {
             pending = None;
+            fences_completed += 1;
+            if let Some(start) = fence_started.take() {
+                fence_time.push(start.elapsed());
+            }
         }
         if let Some(skipped) = pacer.poll(now) {
             skipped_frames += skipped;
+            deadline_misses += skipped;
             if pending.is_some() {
                 gpu_busy_frames += 1;
                 skipped_frames += 1;
@@ -932,6 +957,14 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     encoded.push(start.elapsed());
                     let start = Instant::now();
                     pending = Some(Pending::submit(&gpu, command)?);
+                    fences_submitted += 1;
+                    if args.gpu_timing {
+                        let completed_submit = Instant::now();
+                        fence_started = Some(completed_submit);
+                        if let Some(last) = last_submit.replace(completed_submit) {
+                            submit_interval.push(completed_submit - last);
+                        }
+                    }
                     peak_pending = 1;
                     submitted.push(start.elapsed());
                     frames += 1;
@@ -963,6 +996,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     }
                 }
                 Ok(None) => {
+                    swapchain_misses += 1;
                     submission::cancel(command)?;
                     skipped_frames += 1;
                 }
@@ -977,6 +1011,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let start = Instant::now();
     if let Some(mut fence) = pending.take() {
         fence.finish()?;
+        fences_completed += 1;
     }
     eprintln!(
         "gpu_shutdown_wait_cpu_us={} gpu_pending_peak={peak_pending} gpu_pending_final=0 gpu_busy_frames={gpu_busy_frames} gpu_elapsed_seconds={:.3}",
@@ -984,11 +1019,21 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         started.elapsed().as_secs_f64()
     );
     mouse.set_relative_mouse_mode(&window, false);
+    if let Some(initialization) = initialization {
+        eprintln!("gpu_initialization_us={} gpu_requested_slots={} gpu_deadline_misses={deadline_misses} gpu_swapchain_empty={swapchain_misses} gpu_fences_submitted={fences_submitted} gpu_fences_completed={fences_completed}",
+            (started - initialization).as_micros(), frames + skipped_frames);
+        input_time.report("gpu_input_poll_cpu");
+        effects_time.report("gpu_effects_tick_cpu");
+        fence_time.report("gpu_fence_observed_cpu_wall");
+        submit_interval.report("gpu_submit_interval_wall");
+    }
     if args.compiler_combat_lab {
         simulated.report("compiler_simulation_and_events_cpu");
         actors_prepared.report("compiler_rig_skin_and_geometry_cpu");
         compiler_rig.report("compiler_skeletal_evaluation_cpu");
         compiler_skin.report("compiler_skin_and_geometry_cpu");
+    } else if args.gpu_timing {
+        simulated.report("gpu_simulation_and_events_cpu");
     }
     acquired.report("gpu_acquire_cpu");
     encoded.report("gpu_render_encode_cpu");

@@ -52,6 +52,7 @@ struct Args {
     environment_config: Option<PathBuf>,
     identity_config: Option<PathBuf>,
     dump_effective_config: bool,
+    gpu_timing: bool,
     enemy_config: Option<PathBuf>,
     graphics_config: Option<PathBuf>,
     anatomical_preview: bool,
@@ -88,7 +89,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--gpu-timing] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -112,6 +113,7 @@ fn options() -> Result<Option<Args>> {
             Some("--enemy-config") => {
                 args.enemy_config = Some(raw.next().ok_or("--enemy-config requires a file")?.into())
             }
+            Some("--gpu-timing") => args.gpu_timing = true,
             Some("--dump-effective-config") => args.dump_effective_config = true,
             Some("--identity-config") => {
                 args.identity_config = Some(
@@ -283,6 +285,9 @@ fn options() -> Result<Option<Args>> {
     args.gpu_preview |= args.combat_vfx;
     args.gpu_preview |= args.gpu_exploration;
     args.gpu_arsenal |= args.arsenal_ascension;
+    if args.gpu_timing && !args.gpu_preview {
+        return Err("--gpu-timing requires an SDL GPU profile".into());
+    }
     if args.gpu_arsenal && !args.gpu_preview {
         return Err("--gpu-arsenal requires --gpu-preview or --gpu-exploration".into());
     }
@@ -535,8 +540,15 @@ impl Samples {
         let mut data = Vec::from(self.times);
         data.sort_unstable();
         if !data.is_empty() {
+            let mean = data.iter().map(|&ns| ns as f64).sum::<f64>() / data.len() as f64;
+            let deviation = (data
+                .iter()
+                .map(|&ns| (ns as f64 - mean).powi(2))
+                .sum::<f64>()
+                / data.len() as f64)
+                .sqrt();
             eprintln!(
-                "{label}_samples={} {label}_median_ns={} {label}_p95_ns={} {label}_p99_ns={} {label}_max_ns={}",
+                "{label}_mean_ns={mean:.0} {label}_stddev_ns={deviation:.0} {label}_samples={} {label}_median_ns={} {label}_p95_ns={} {label}_p99_ns={} {label}_max_ns={}",
                 data.len(),
                 data[data.len() / 2],
                 data[(data.len() * 95).div_ceil(100) - 1],
