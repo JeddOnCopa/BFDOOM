@@ -47,6 +47,16 @@ if PERFORMANCE:
         "Benchmark-Gunplay": ("1280x720", "60", (*VFX, "--gpu-timing", "--seconds", "60")),
         "Benchmark-Compiler": ("1280x720", "60", ("--compiler-combat-lab", "--gpu-timing", "--seconds", "60")),
     })
+BALLISTIC = os.environ.get("AW_PACKAGE_BALLISTIC") == "1"
+if BALLISTIC:
+    NAME = "ArithmeticWarfare-Genesis-Ballistic-Ascension-Preview-Windows-x64"
+    lab = ("--ballistic-combat-lab",)
+    for fps in ("60", "120"):
+        PROFILES[f"Historical-Compiler-{fps}FPS"] = PROFILES[f"Compiler-Combat-{fps}FPS"]
+        PROFILES[f"Ballistic-Combat-{fps}FPS"] = ("1280x720", fps, lab)
+        PROFILES[f"Compiler-Combat-{fps}FPS"] = ("1280x720", fps, (*lab, "--ballistic-compiler"))
+    PROFILES["Ballistic-Armed"] = ("1280x720", "60", (*lab, "--ballistic-armed"))
+    PROFILES["Benchmark-Ballistic"] = ("1280x720", "60", (*lab, "--ballistic-armed", "--gpu-timing", "--seconds", "60"))
 EXE = "ArithmeticWarfare.exe"
 
 
@@ -302,7 +312,7 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            ("# Performance & Stability Ascension Preview\n\n" if PERFORMANCE
+            ("# Ballistic Ascension Preview\n\n" if BALLISTIC else "# Performance & Stability Ascension Preview\n\n" if PERFORMANCE
              else "# THE COMPILER Resurrection Preview\n\n") +
             "Abre Play-Compiler-Combat-60FPS.bat para el combate nativo. "
             "Mata al jefe y alcanza la salida para ganar. R reinicia desde pausa o resultados. "
@@ -316,6 +326,14 @@ def main():
             "Los mapas, la geometría, los atlas de 512 y los shaders están embebidos. "
             "D3D12 necesita un adaptador y controlador compatibles.\n\n"
             f"Build commit: `{os.environ.get('GITHUB_SHA', 'local')}`\n", encoding="utf-8")
+        if BALLISTIC:
+            shutil.copy2("config/ballistics.toml", stage / "config" / "ballistics.toml")
+            shutil.copy2("docs/ballistic-checkpoint-iii.md", stage / "BALLISTIC.md")
+            with (stage / "RUN.md").open("a", encoding="utf8") as manual:
+                manual.write("\nOpen Play-Ballistic-Combat-60FPS.bat or Play-Compiler-Combat-60FPS.bat. "
+                             "Use 4 for Estrato, 5 for MP5, left mouse for automatic fire, right mouse "
+                             "for ADS or guard, R for reload/restart, Escape to pause and X to exit. "
+                             "See BALLISTIC.md for experiments and known limitations.\n")
         if PERFORMANCE:
             for document in ("ms05-performance-stability.md", "performance-measurement-guide.md"):
                 shutil.copy2(Path("docs") / document, stage / document)
