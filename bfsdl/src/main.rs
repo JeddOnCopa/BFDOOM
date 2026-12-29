@@ -53,6 +53,8 @@ struct Args {
     identity_config: Option<PathBuf>,
     dump_effective_config: bool,
     gpu_timing: bool,
+    ballistic_study: bool,
+    ballistic_config: Option<std::path::PathBuf>,
     enemy_config: Option<PathBuf>,
     graphics_config: Option<PathBuf>,
     anatomical_preview: bool,
@@ -89,7 +91,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--gpu-timing] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--gpu-timing] [--ballistic-study [--ballistic-config FILE]] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -112,6 +114,14 @@ fn options() -> Result<Option<Args>> {
             Some("--combat-identity-preview") => args.combat_identity = true,
             Some("--enemy-config") => {
                 args.enemy_config = Some(raw.next().ok_or("--enemy-config requires a file")?.into())
+            }
+            Some("--ballistic-study") => args.ballistic_study = true,
+            Some("--ballistic-config") => {
+                args.ballistic_config = Some(
+                    raw.next()
+                        .ok_or("--ballistic-config requires a file")?
+                        .into(),
+                );
             }
             Some("--gpu-timing") => args.gpu_timing = true,
             Some("--dump-effective-config") => args.dump_effective_config = true,
@@ -235,6 +245,12 @@ fn options() -> Result<Option<Args>> {
             _ if args.source.is_none() => args.source = Some(value.into()),
             _ => return Err("expected one Brainfuck artifact".into()),
         }
+    }
+    if args.ballistic_config.is_some() && !args.ballistic_study {
+        return Err("--ballistic-config requires --ballistic-study".into());
+    }
+    if args.ballistic_study && args.source.is_some() {
+        return Err("--ballistic-study uses an embedded synthetic target track".into());
     }
     if args.dump_effective_config {
         args.native_core_preview = true;
@@ -1430,7 +1446,29 @@ pub(crate) fn main() -> Result<()> {
         return launcher();
     }
     if let Some(args) = options()? {
-        if args.dump_effective_config {
+        if args.ballistic_study {
+            let directory = std::env::current_exe()?.with_file_name("config");
+            let loaded = bfsdl::settings::load(
+                &directory,
+                args.ballistic_config.as_deref(),
+                "ballistics.toml",
+                include_str!("../../config/ballistics.toml"),
+                bfsdl::ballistic_config::Config::parse,
+            )?;
+            println!("{}", bfsdl::settings::diagnostic("ballistics", &loaded));
+            if !args.dump_effective_config {
+                for distance in [512, 1024, 4096] {
+                    for ads in [false, true] {
+                        let results =
+                            bfsdl::ballistic_lab::compare(loaded.value, distance, 60, ads);
+                        println!(
+                            "{distance} ads={ads} Estrato={:?} MP5={:?}",
+                            results[0], results[1]
+                        );
+                    }
+                }
+            }
+        } else if args.dump_effective_config {
             native_preview::dump_effective_config(&args)?;
         } else if args.native_core_preview {
             native_preview::run(args)?;

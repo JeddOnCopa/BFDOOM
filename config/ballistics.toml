@@ -1,0 +1,40 @@
+# Solo para el estudio experimental. Velocidades en subunidades por tick.
+schema_version = 1
+
+[umbral]
+damage_tenths = 30
+speed = 140
+range = 3000
+gravity = 0
+lifetime = 40
+cooldown_ticks = 12
+hip_spread = 60
+ads_spread = 22
+ads_ticks = 7
+stride = 12
+
+[estrato]
+damage_tenths = 25
+speed = 192
+range = 6200
+gravity = 0
+lifetime = 48
+cooldown_ticks = 6
+hip_spread = 148
+ads_spread = 12
+ads_ticks = 12
+stride = 10
+
+[mp5]
+damage_tenths = 19
+speed = 128
+range = 3900
+gravity = 0
+lifetime = 48
+hip_spread = 46
+ads_spread = 20
+ads_ticks = 6
+stride = 14
+
+[compiler]
+health_hp = 8000

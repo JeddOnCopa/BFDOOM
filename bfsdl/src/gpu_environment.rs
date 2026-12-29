@@ -425,6 +425,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let mut terminal_seen = false;
     let mut death_started = None;
     let mut restarts = 0;
+    let mut prior_dropped_ticks = 0_u128;
     let size = args.size.unwrap_or((960, 540));
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -553,6 +554,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         maximum,
                     );
                     death_started = None;
+                    prior_dropped_ticks = prior_dropped_ticks.saturating_add(clock.dropped());
                     clock = Clock::default();
                     state = InputState::default();
                     controls = Controls::new(true);
@@ -1040,7 +1042,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     submitted.report("gpu_submit_present_cpu");
     eprintln!(
         "gpu_frames={frames} missed={skipped_frames} dropped_ticks={} GPU timestamps unavailable",
-        clock.dropped()
+        prior_dropped_ticks.saturating_add(clock.dropped())
     );
     if args.hostility_ascension {
         eprintln!(

@@ -2,6 +2,9 @@
 
 pub mod anatomy;
 pub mod anatomy_rig;
+pub mod ballistic_config;
+pub mod ballistic_lab;
+pub mod ballistics;
 pub mod bindings;
 pub mod bridge;
 pub mod combat_feedback;
