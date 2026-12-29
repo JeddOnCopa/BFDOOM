@@ -438,6 +438,9 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     properties.set("SDL.gpu.device.create.shaders.dxbc", true)?;
     let gpu = sdl3::gpu::Device::new_with_properties(properties)?.with_window(&window)?;
     submission::limit_frames(&gpu)?;
+    if args.compiler_combat_lab {
+        eprintln!("compiler_gpu_device=direct3d12");
+    }
     let (width, height) = window.size_in_pixels();
     let mut depth = gpu.create_texture(
         TextureCreateInfo::new()
@@ -570,6 +573,13 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     ..
                 } if controls.focused => {
                     controls.pause(&mut packets);
+                    if args.compiler_combat_lab {
+                        eprintln!(
+                            "compiler_pause={} tick={}",
+                            controls.paused,
+                            lab.combat().snapshot().tick
+                        );
+                    }
                     true
                 }
                 Event::KeyDown {
@@ -674,6 +684,25 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 );
                 if args.compiler_combat_lab {
                     simulated.push(simulation_start.elapsed());
+                }
+                if args.compiler_combat_lab {
+                    use bfsdl::{native_core::Event as CombatEvent, native_world::WorldEvent};
+                    for event in presentation.events() {
+                        if matches!(
+                            event,
+                            WorldEvent::Combat(
+                                CombatEvent::Damage { .. } | CombatEvent::Killed { .. }
+                            ) | WorldEvent::CompilerPhaseTwo { .. }
+                                | WorldEvent::PlayerDamaged { .. }
+                                | WorldEvent::Victory
+                                | WorldEvent::Defeat
+                        ) {
+                            eprintln!(
+                                "compiler_event tick={} {event:?}",
+                                lab.combat().snapshot().tick
+                            );
+                        }
+                    }
                 }
                 #[cfg(feature = "hitmarker-validation")]
                 if let Some(check) = &mut validation {

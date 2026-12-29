@@ -52,9 +52,10 @@ jobs:
         shell: pwsh
         run: |
           python tools/gpu/capture_enemy_materials.py build/ArithmeticWarfare.exe dist
-          python tools/gpu/validate_compiler.py build/ArithmeticWarfare.exe dist
+          python tools/gpu/validate_compiler.py dist
           Copy-Item compiler-effective.toml dist
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: ArithmeticWarfare-Genesis-THE-COMPILER-Resurrection-Preview-Windows-x64
           path: dist/*
