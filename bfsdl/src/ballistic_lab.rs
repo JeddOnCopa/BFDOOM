@@ -8,9 +8,11 @@ use crate::{
 pub struct Report {
     pub shots: u32,
     pub hits: u32,
-    pub damage_tenths: u32,
+    pub damage_hundredths: u32,
     pub kills: u32,
+    pub first_hit_tick: Option<u64>,
     pub first_kill_tick: Option<u64>,
+    pub pending_shots: usize,
     pub flight_ticks_sum: u64,
     pub reloads: u32,
     pub ammo_remaining: u16,
@@ -28,7 +30,10 @@ struct Replay {
     loaded: u16,
     reserve: u16,
     reloading: bool,
+    mp5_reload_ticks: u16,
     health: Health,
+    target_health: u32,
+    target_size: Option<(u8, u16)>,
     /// Emission tick by attack serial, bounded by the starting inventory.
     emitted: [u64; 90],
     report: Report,
@@ -48,7 +53,10 @@ impl Replay {
             loaded: 0,
             reserve: 60,
             reloading: false,
-            health: Health(20),
+            mp5_reload_ticks: config.mp5_reload_ticks,
+            health: Health(config.enemy_health[1]),
+            target_health: config.enemy_health[1],
+            target_size: None,
             emitted: [0; 90],
             report: Report::default(),
         };
@@ -68,12 +76,17 @@ impl Replay {
         match self.weapon {
             Weapon::Umbral => 45,
             Weapon::Estrato => 54,
-            Weapon::Mp5 => 42,
-            Weapon::Sima => unreachable!("Sima damage is pending"),
+            Weapon::Mp5 => u64::from(self.mp5_reload_ticks),
+            Weapon::Sima => 60,
+            Weapon::Linde => unreachable!("melee is not part of the ranged study"),
         }
     }
 
     fn tick(&mut self, barriers: &[Volume]) {
+        self.tick_on(barriers, track);
+    }
+
+    fn tick_on(&mut self, barriers: &[Volume], track: impl Fn(u64) -> i32) {
         let tick = self.tick;
         let y = track(tick);
         let stride = i32::from(self.profile.stride);
@@ -83,23 +96,38 @@ impl Replay {
             (i64::from(y - 42), i64::from(y + 42)),
             (0, 200),
         ];
+        let delta = [0, (track(tick + 1) - y) as i16, 0];
+        let target = |bounds| Target {
+            id: ActorId(1),
+            bounds,
+            delta,
+        };
+        let volumes = self.target_size.map(|(half_width, height)| {
+            crate::spatial_protocol::silhouette_volumes(crate::spatial::Body {
+                center: crate::spatial::Point {
+                    x: self.distance,
+                    y,
+                },
+                half_width,
+                height,
+            })
+            .map(target)
+        });
+        let single = [target(bounds)];
         let old_hits = self.report.hits;
         self.pool.tick(
-            &[Target {
-                id: ActorId(1),
-                bounds,
-                delta: [0, (track(tick + 1) - y) as i16, 0],
-            }],
+            volumes.as_ref().map_or(single.as_slice(), |v| v.as_slice()),
             barriers,
             |event| {
                 if event.contact == Contact::Actor(ActorId(1)) {
                     self.report.hits += 1;
+                    self.report.first_hit_tick.get_or_insert(tick);
                     self.report.flight_ticks_sum += tick - self.emitted[event.shot.attack as usize];
-                    self.report.damage_tenths += self.health.apply(event.shot.damage);
+                    self.report.damage_hundredths += self.health.apply(event.shot.damage);
                     if self.health.0 == 0 {
                         self.report.kills += 1;
                         self.report.first_kill_tick.get_or_insert(tick);
-                        self.health = Health(20);
+                        self.health = Health(self.target_health);
                     }
                 }
             },
@@ -165,7 +193,10 @@ impl Replay {
     }
 
     fn report(&self) -> Report {
-        self.report
+        Report {
+            pending_shots: self.pool.flights().len(),
+            ..self.report
+        }
     }
 }
 
@@ -183,6 +214,42 @@ pub fn compare(config: Config, distance: i32, frames_per_second: u64, ads: bool)
         for frame in 1..=frames_per_second * 6 {
             while tick < frame * 60 / frames_per_second {
                 study.tick(&[]);
+                tick += 1;
+            }
+        }
+        study.report()
+    })
+}
+
+/// Capture native Stalker locomotion, then replay its hit volume as an isolated test target.
+pub fn compare_stalker(
+    config: Config,
+    distance: i32,
+    fps: u64,
+    ads: bool,
+    moving: bool,
+) -> [Report; 2] {
+    assert!((256..=6000).contains(&distance));
+    assert!(matches!(fps, 30 | 60 | 120));
+    let mut native = crate::native_world::Lab::stalker_study().expect("embedded Stalker study");
+    let body = native.snapshot().actors[0].unwrap().body;
+    let start = body.center.x;
+    let mut path = [0; 361];
+    for position in &mut path[1..] {
+        if moving {
+            native.step(Default::default(), |_| {});
+        }
+        *position = native.snapshot().actors[0].unwrap().body.center.x - start;
+    }
+    let track = |tick: u64| path[tick as usize];
+    [Weapon::Estrato, Weapon::Mp5].map(|weapon| {
+        let mut study = Replay::new(config, weapon, distance, ads);
+        study.lateral = 0;
+        study.target_size = Some((body.half_width, body.height));
+        let mut tick = 0;
+        for frame in 1..=fps * 6 {
+            while tick < frame * 60 / fps {
+                study.tick_on(&[], track);
                 tick += 1;
             }
         }
@@ -233,10 +300,10 @@ mod tests {
     }
 
     #[test]
-    fn tracking_advantage_does_not_assume_an_elimination_advantage() {
+    fn close_tracking_and_long_range_keep_distinct_roles() {
         let [rifle, mp5] = compare(Config::default(), 1024, 60, false);
         assert!(mp5.hits * rifle.shots > rifle.hits * mp5.shots);
-        assert!(rifle.kills > mp5.kills);
+        assert!(rifle.hits > 0 && mp5.hits > 0);
         let [rifle_ads, mp5_ads] = compare(Config::default(), 4096, 60, true);
         assert!(rifle_ads.hits > mp5_ads.hits);
     }

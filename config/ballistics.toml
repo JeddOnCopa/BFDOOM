@@ -1,8 +1,8 @@
 # Solo para el estudio experimental. Velocidades en subunidades por tick.
-schema_version = 1
+schema_version = 2
 
 [umbral]
-damage_tenths = 30
+damage_hundredths = 1875
 speed = 140
 range = 3000
 gravity = 0
@@ -14,7 +14,7 @@ ads_ticks = 7
 stride = 12
 
 [estrato]
-damage_tenths = 25
+damage_hundredths = 3750
 speed = 192
 range = 6200
 gravity = 0
@@ -26,7 +26,8 @@ ads_ticks = 12
 stride = 10
 
 [mp5]
-damage_tenths = 19
+damage_hundredths = 2500
+reload_ticks = 42
 speed = 128
 range = 3900
 gravity = 0
@@ -38,3 +39,29 @@ stride = 14
 
 [compiler]
 health_hp = 8000
+chase_step = 5
+
+[sentinel]
+health_hp = 150
+
+[stalker]
+health_hp = 75
+
+[tank]
+health_hp = 375
+
+[linde]
+damage_hundredths = 7000
+
+[sima]
+damage_hundredths = 7500
+pellets = 6
+speed = 148
+range = 2500
+gravity = 0
+lifetime = 40
+cooldown_ticks = 30
+hip_spread = 170
+ads_spread = 110
+ads_ticks = 10
+stride = 10

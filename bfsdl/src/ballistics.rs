@@ -15,13 +15,14 @@ pub enum Weapon {
     Sima,
     Estrato,
     Mp5,
+    Linde,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Health(pub u32);
 
 impl Health {
-    /// Health and damage are stored in tenths of a virtual HP.
+    /// Health and damage are stored in hundredths of a virtual HP.
     pub fn apply(&mut self, damage: u32) -> u32 {
         let actual = damage.min(self.0);
         self.0 -= actual;
@@ -75,6 +76,8 @@ pub struct Arrival {
     pub point: Position,
     /// Incoming direction at impact, independent of the owner's current position.
     pub incoming: Position,
+    pub segment_start: Position,
+    pub segment_end: Position,
     pub contact: Contact,
 }
 
@@ -169,7 +172,8 @@ impl Pool {
 }
 
 fn valid_shot(shot: Shot) -> bool {
-    valid_position(shot.origin)
+    shot.weapon != Weapon::Linde
+        && valid_position(shot.origin)
         && shot.velocity != [0; 3]
         && shot.velocity.iter().all(|&v| (-4096..=4096).contains(&v))
         && (1..=4096).contains(&shot.lifetime)
@@ -204,6 +208,8 @@ impl Flight {
             shot: self.shot,
             point,
             incoming,
+            segment_start: start,
+            segment_end: end,
             contact,
         };
         if !valid_position(end) {

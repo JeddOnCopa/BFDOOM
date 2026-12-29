@@ -16,10 +16,30 @@ pub enum WorldEvent {
     Collected(Tile),
     DoorLocked,
     SurfaceImpact(crate::combat_vfx::Impact),
-    DoorOpened { x: i32, y: i32 },
-    PlayerDamaged { attacker: EntityId, amount: u8 },
-    GuardImpact { attacker: EntityId },
-    CompilerPhaseTwo { actor: EntityId },
+    BallisticDamage {
+        target: EntityId,
+        amount_hundredths: u32,
+    },
+    BallisticPlayerDamaged {
+        emitter: EntityId,
+        amount_hundredths: u32,
+        incoming: [i32; 3],
+    },
+    BallisticRejected(crate::ballistics::SpawnError),
+    DoorOpened {
+        x: i32,
+        y: i32,
+    },
+    PlayerDamaged {
+        attacker: EntityId,
+        amount: u8,
+    },
+    GuardImpact {
+        attacker: EntityId,
+    },
+    CompilerPhaseTwo {
+        actor: EntityId,
+    },
     Victory,
     Defeat,
 }
@@ -100,6 +120,7 @@ pub struct Lab {
     observe_surfaces: bool,
     recovery: Option<crate::regen_health::Recovery>,
     enemy_config: crate::enemy_config::Config,
+    ballistics: Option<crate::ballistic_session::Session>,
 }
 
 impl Lab {
@@ -137,6 +158,101 @@ impl Lab {
             movement,
             true,
         )
+    }
+
+    pub fn ballistic_lab(
+        movement: crate::movement_config::MovementConfig,
+        config: crate::ballistic_config::Config,
+        mp5: bool,
+    ) -> Result<Self, &'static str> {
+        let mut lab = Self::gunplay_with_movement(movement)?;
+        lab.combat.enable_precise_health(100);
+        lab.ballistics = Some(crate::ballistic_session::Session::new(
+            config,
+            mp5,
+            &lab.map,
+            lab.enemies.iter().map(|actor| actor.family),
+        ));
+        if mp5 {
+            lab.select_ballistic_rifle(true);
+        }
+        Ok(lab)
+    }
+
+    pub fn ballistic_compiler_lab(
+        movement: crate::movement_config::MovementConfig,
+        config: crate::ballistic_config::Config,
+        mp5: bool,
+    ) -> Result<Self, &'static str> {
+        let mut lab = Self::compiler_lab(movement)?;
+        lab.combat.enable_precise_health(100);
+        lab.ballistics = Some(crate::ballistic_session::Session::new(
+            config,
+            mp5,
+            &lab.map,
+            lab.enemies.iter().map(|actor| actor.family),
+        ));
+        if mp5 {
+            lab.select_ballistic_rifle(true);
+        }
+        Ok(lab)
+    }
+
+    pub fn enable_ballistic_armed_stalker(&mut self) {
+        if let Some(session) = self.ballistics.as_mut() {
+            session.armed = true;
+        }
+    }
+
+    pub fn ballistic_flights(&self) -> &[crate::ballistics::Flight] {
+        self.ballistics
+            .as_ref()
+            .map_or(&[], |session| session.frames())
+    }
+
+    pub fn ballistic_health(&self, id: EntityId) -> Option<u32> {
+        self.ballistics
+            .as_ref()?
+            .health
+            .get(id.0)
+            .map(|health| health.0)
+    }
+
+    pub fn mp5_reload_ticks(&self) -> Option<u16> {
+        let session = self.ballistics.as_ref()?;
+        (session.mp5 && self.combat.weapon().weapon == Weapon::Rifle)
+            .then_some(session.config.mp5_reload_ticks)
+    }
+
+    pub fn ballistic_ads_ticks(&self) -> Option<u16> {
+        let session = self.ballistics.as_ref()?;
+        session
+            .config
+            .profile(session.weapon(self.combat.weapon().weapon))
+            .map(|profile| profile.ads_ticks)
+    }
+
+    pub fn select_ballistic_rifle(&mut self, mp5: bool) -> bool {
+        let Some(session) = &mut self.ballistics else {
+            return false;
+        };
+        let alternate = (session.mp5 != mp5).then_some(&mut session.alternate_ammo);
+        if self.combat.experimental_rifle_slot(alternate) {
+            session.mp5 = mp5;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn ballistic_mp5(&self) -> bool {
+        self.ballistics.as_ref().is_some_and(|session| session.mp5)
+    }
+
+    pub(crate) fn stalker_study() -> Result<Self, &'static str> {
+        Self::new(Map::parse(include_str!(
+            "../assets/native/stalker-study.awmap"
+        ))?)
     }
 
     fn new(map: Map) -> Result<Self, &'static str> {
@@ -206,6 +322,7 @@ impl Lab {
             observe_surfaces: false,
             recovery: None,
             enemy_config: Default::default(),
+            ballistics: None,
         })
     }
 
@@ -361,17 +478,36 @@ impl Lab {
             (before.position.x / 16) as u16,
             (before.position.y / 16) as u16,
         );
+        let previous_enemies: [Option<Body>; SLOTS] = std::array::from_fn(|i| {
+            self.ballistics.as_ref()?;
+            self.enemies.get(i).map(|enemy| enemy.body)
+        });
         self.advance_enemies(player_body(before.position));
-        let pose = self
-            .player
-            .step(input.player, self.combat.weapon().weapon, |candidate| {
-                candidate.fits(&|x, y| self.map.tile(x, y).blocks_movement())
-                    && self.enemies.iter().enumerate().all(|(index, enemy)| {
-                        self.combat.target_health(EntityId(index)) == Some(0)
-                            || !spatial::footprint_overlaps(candidate, enemy.body)
-                    })
-            });
+        let current_weapon = self.combat.weapon().weapon;
+        let ratio = self
+            .ballistics
+            .as_ref()
+            .filter(|s| s.mp5 && current_weapon == Weapon::Rifle)
+            .map(|s| (s.config.mp5.stride, s.config.estrato.stride));
+        let pose =
+            self.player
+                .step_with_walk_ratio(input.player, current_weapon, ratio, |candidate| {
+                    candidate.fits(&|x, y| self.map.tile(x, y).blocks_movement())
+                        && self.enemies.iter().enumerate().all(|(index, enemy)| {
+                            self.combat.target_health(EntityId(index)) == Some(0)
+                                || !spatial::footprint_overlaps(candidate, enemy.body)
+                        })
+                });
         let now = self.player.snapshot();
+        if let Some(session) = &mut self.ballistics {
+            if session.ads_weapon != Some(current_weapon) || !now.ads {
+                session.ads_held = 0;
+                session.ads_weapon = Some(current_weapon);
+            }
+            if now.ads {
+                session.ads_held = session.ads_held.saturating_add(1);
+            }
+        }
         let location = cell(now.position);
         if location != cell(before.position) {
             self.collect(location, &mut emit);
@@ -379,6 +515,8 @@ impl Lab {
         if input.interact {
             self.open_door(location, now.yaw, &mut emit);
         }
+        let ballistic_impact =
+            self.advance_ballistic_flights(previous_enemies, before, now, &mut emit);
         let map = &self.map;
         let live: [bool; SLOTS] = std::array::from_fn(|index| {
             self.combat
@@ -387,16 +525,54 @@ impl Lab {
         });
         let enemies = &mut self.enemies;
         let precision = &mut self.precision;
-        let mut injured = None;
+        let mut injured = ballistic_impact;
+        let mut pending_melee = None;
         let mut surface = None;
         let observe_surfaces = self.observe_surfaces;
         let stats = &mut self.stats;
-        self.combat.step_with_weapon(
+        let mut fire_rejected = None;
+        let mut ballistics = self.ballistics.as_mut();
+        let enough_room = ballistics
+            .as_ref()
+            .is_none_or(|runtime| runtime.available());
+        let ballistic_timing = ballistics
+            .as_ref()
+            .map(|session| (session.config, session.mp5));
+        if !enough_room && input.combat.fire {
+            emit(WorldEvent::BallisticRejected(
+                crate::ballistics::SpawnError::Saturated,
+            ));
+        }
+        self.combat.step_with_timing(
             Input {
-                fire: input.combat.fire && pose.fire_allowed,
+                fire: input.combat.fire && pose.fire_allowed && enough_room,
                 ..input.combat
             },
             |weapon| {
+                let Some((config, mp5)) = ballistic_timing else {
+                    return (None, None);
+                };
+                let role = match weapon {
+                    Weapon::Pistol => crate::ballistics::Weapon::Umbral,
+                    Weapon::Shotgun => crate::ballistics::Weapon::Sima,
+                    Weapon::Knife => crate::ballistics::Weapon::Linde,
+                    Weapon::Rifle if mp5 => crate::ballistics::Weapon::Mp5,
+                    Weapon::Rifle => crate::ballistics::Weapon::Estrato,
+                };
+                (
+                    config.profile(role).map(|profile| profile.cooldown as u8),
+                    (role == crate::ballistics::Weapon::Mp5)
+                        .then_some(config.mp5_reload_ticks as u8),
+                )
+            },
+            |weapon| {
+                let effective_ads = ballistics.as_ref().map_or(now.ads, |runtime| {
+                    runtime.ads_weapon == Some(weapon)
+                        && runtime
+                            .config
+                            .profile(runtime.weapon(weapon))
+                            .is_some_and(|profile| runtime.ads_held >= profile.ads_ticks)
+                });
                 let offsets = if weapon == Weapon::Knife {
                     (0, 0)
                 } else {
@@ -405,11 +581,19 @@ impl Lab {
                         before.height > 0,
                         now.slide != 0,
                         before.body_height == 144,
-                        now.ads,
+                        effective_ads,
                     );
                     let (x, y) = precision.fire(weapon.slot(), radius);
                     (x as i16, y as i16)
                 };
+                if let Some(runtime) = &mut ballistics {
+                    if weapon != Weapon::Knife {
+                        fire_rejected = runtime
+                            .fire(weapon, pose.aim, offsets, fraction, effective_ads)
+                            .err();
+                        return None;
+                    }
+                }
                 let bodies = enemies
                     .iter()
                     .enumerate()
@@ -423,6 +607,10 @@ impl Lab {
                     bodies,
                     map.obstacles(),
                 );
+                if ballistics.is_some() {
+                    pending_melee = hit.map(|hit| hit.target);
+                    return None;
+                }
                 if observe_surfaces && hit.is_none() && weapon != Weapon::Knife {
                     let end =
                         crate::native_core::shot_endpoint(weapon, pose.aim, offsets, fraction);
@@ -444,6 +632,25 @@ impl Lab {
                 emit(WorldEvent::Combat(event));
             },
         );
+        if let Some(error) = fire_rejected {
+            emit(WorldEvent::BallisticRejected(error));
+        }
+        if let Some(target) = pending_melee {
+            let runtime = self.ballistics.as_mut().expect("experimental melee");
+            let amount = runtime.health[target.0].apply(u32::from(runtime.config.linde_damage));
+            if amount != 0 {
+                emit(WorldEvent::BallisticDamage {
+                    target,
+                    amount_hundredths: amount,
+                });
+                injured = Some(target);
+                if runtime.health[target.0].0 == 0 {
+                    self.combat.mark_experimental_target_dead(target);
+                    self.stats.kills = (self.stats.kills + 1).min(99);
+                    emit(WorldEvent::Combat(Event::Killed { target }));
+                }
+            }
+        }
         if let Some(impact) = surface {
             emit(WorldEvent::SurfaceImpact(impact));
         }
@@ -455,8 +662,13 @@ impl Lab {
                     actor.navigator.alert(now.position);
                 } else if actor.family == Family::Boss
                     && !actor.phase_two
-                    && u16::from(self.combat.target_health(id).unwrap_or(0))
-                        <= self.enemy_config.compiler.phase_health
+                    && self.ballistics.as_ref().map_or_else(
+                        || {
+                            u16::from(self.combat.target_health(id).unwrap_or(0))
+                                <= self.enemy_config.compiler.phase_health
+                        },
+                        |session| session.health[id.0].0 <= session.config.compiler_health / 2,
+                    )
                 {
                     actor.phase_two = true;
                     emit(WorldEvent::CompilerPhaseTwo { actor: id });
@@ -470,6 +682,7 @@ impl Lab {
             }
         }
         let health_before_attack = self.combat.snapshot().health;
+        self.apply_ballistic_player_hits(now, &mut emit);
         if tick % ENEMY_PERIOD == 0 {
             self.stats.turns = (self.stats.turns + 1).min(99);
         }
@@ -496,6 +709,116 @@ impl Lab {
         {
             self.outcome = Outcome::Victory;
             emit(WorldEvent::Victory);
+        }
+    }
+
+    fn advance_ballistic_flights(
+        &mut self,
+        previous: [Option<Body>; SLOTS],
+        player_before: PlayerSnapshot,
+        player_now: PlayerSnapshot,
+        emit: &mut impl FnMut(WorldEvent),
+    ) -> Option<EntityId> {
+        let session = self.ballistics.as_mut()?;
+        if session.flights.flights().is_empty() {
+            return None;
+        }
+        session.targets.clear();
+        for (index, enemy) in self.enemies.iter().enumerate() {
+            if let Some(old) = previous[index].filter(|_| session.health[index].0 > 0) {
+                session.sweep_target(index, old, enemy.body);
+            }
+        }
+        if session.armed {
+            let mut bounds = player_body(player_before.position).volume();
+            let base = i64::from(player_before.height);
+            bounds[2] = (base, base + i64::from(player_before.body_height));
+            session.targets.push(crate::ballistics::Target {
+                id: crate::ballistic_session::PLAYER,
+                bounds,
+                delta: [
+                    (player_now.position.x - player_before.position.x) as i16,
+                    (player_now.position.y - player_before.position.y) as i16,
+                    (i32::from(player_now.height) - i32::from(player_before.height)) as i16,
+                ],
+            });
+        }
+        session.obstacles.clear();
+        session.obstacles.extend(self.map.obstacles());
+        let mut injured = None;
+        let health = &mut session.health;
+        let player_hits = &mut session.player_hits;
+        session.flights.tick(
+            &session.targets,
+            &session.obstacles,
+            |arrival| match arrival.contact {
+                crate::ballistics::Contact::Actor(id) => {
+                    if id == crate::ballistic_session::PLAYER {
+                        player_hits.push(arrival);
+                        return;
+                    }
+                    if arrival.shot.owner != crate::ballistic_session::PLAYER {
+                        return; // Allied volumes stop hostile shots.
+                    }
+                    let target = EntityId(usize::from(id.0));
+                    let slot = &mut health[target.0];
+                    let amount = slot.apply(arrival.shot.damage);
+                    if amount == 0 {
+                        return;
+                    }
+                    emit(WorldEvent::BallisticDamage {
+                        target,
+                        amount_hundredths: amount,
+                    });
+                    injured = Some(target);
+                    if slot.0 == 0 {
+                        self.combat.mark_experimental_target_dead(target);
+                        self.stats.kills = (self.stats.kills + 1).min(99);
+                        emit(WorldEvent::Combat(Event::Killed { target }));
+                    }
+                }
+                crate::ballistics::Contact::Surface if self.observe_surfaces => {
+                    if let Some(surface) = crate::combat_vfx::contact(
+                        &self.map,
+                        arrival.segment_start,
+                        arrival.segment_end,
+                    ) {
+                        emit(WorldEvent::SurfaceImpact(surface));
+                    }
+                }
+                _ => (),
+            },
+        );
+        injured
+    }
+
+    fn apply_ballistic_player_hits(
+        &mut self,
+        player: PlayerSnapshot,
+        emit: &mut impl FnMut(WorldEvent),
+    ) {
+        let Some(session) = &mut self.ballistics else {
+            return;
+        };
+        for arrival in session.player_hits.drain(..) {
+            let emitter = EntityId(usize::from(arrival.shot.owner.0));
+            let (fx, fy) = crate::native::aim_vector(player.yaw);
+            let dx = -f64::from(arrival.incoming[0]);
+            let dy = -f64::from(arrival.incoming[1]);
+            if player.guard && dx * fx + dy * fy >= (dy * fx - dx * fy).abs() {
+                emit(WorldEvent::GuardImpact { attacker: emitter });
+            } else {
+                let amount = self
+                    .combat
+                    .apply_whole_hp_damage((arrival.shot.damage / 100) as u8);
+                if amount != 0 {
+                    emit(WorldEvent::BallisticPlayerDamaged {
+                        emitter,
+                        amount_hundredths: u32::from(amount) * 100,
+                        incoming: arrival.incoming,
+                    });
+                }
+            }
         }
     }
 
@@ -546,13 +869,21 @@ impl Lab {
             }
             let (earlier, rest) = self.enemies.split_at_mut(index);
             let (enemy, later) = rest.split_first_mut().expect("enemy slot");
-            if enemy.family == Family::Boss {
+            let experimental_boss = enemy.family == Family::Boss && self.ballistics.is_some();
+            if enemy.family == Family::Boss && !experimental_boss {
                 enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
                 continue;
             }
+            if let Some(session) = self.ballistics.as_ref().filter(|_| experimental_boss) {
+                enemy.navigator.config = self.enemy_config;
+                enemy.navigator.config.chase_step = session.config.compiler_stride as i16;
+                enemy.navigator.config.search_step = session.config.compiler_stride as i16;
+                enemy.navigator.config.attack_range[0] = self.enemy_config.compiler.attack_range;
+                enemy.navigator.config.detection_range = 4096;
+            }
             let obstacle =
                 |x, y| self.map.tile(x, y).blocks_movement() || self.map.tile(x, y) == Tile::Exit;
-            let (goal, speed) = if enemy.family == Family::Sentry {
+            let (goal, speed) = if enemy.family == Family::Sentry || experimental_boss {
                 enemy.navigator.destination(
                     enemy.body.center,
                     player.center,
@@ -571,7 +902,7 @@ impl Lab {
             enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
             let bound = |d: i32| d.clamp(-i32::from(speed), i32::from(speed)) as i16;
             let dx = bound(goal.x - enemy.body.center.x);
-            let budget = if enemy.family == Family::Sentry {
+            let budget = if enemy.family == Family::Sentry || experimental_boss {
                 speed - dx.abs()
             } else {
                 speed
@@ -655,6 +986,28 @@ impl Lab {
             let actor = &mut self.enemies[index];
             let dx = actor.body.center.x - player.position.x;
             let dy = actor.body.center.y - player.position.y;
+            if let Some(ballistics) = self
+                .ballistics
+                .as_mut()
+                .filter(|s| s.armed && family == Family::Stalker)
+            {
+                if dx * dx + dy * dy <= 1024 * 1024
+                    && visible(&self.map, player.position, actor.body.center)
+                {
+                    let origin = [
+                        actor.body.center.x,
+                        actor.body.center.y,
+                        i32::from(actor.body.height) * 3 / 4,
+                    ];
+                    let target = [player.position.x, player.position.y, i32::from(player.eye)];
+                    match ballistics.enemy_fire(index, tick, origin, target) {
+                        Ok(true) => actor.attack_pose = ATTACK_POSE_TICKS,
+                        Ok(false) => (),
+                        Err(error) => emit(WorldEvent::BallisticRejected(error)),
+                    }
+                }
+                continue;
+            }
             if dx * dx + dy * dy > i32::from(self.enemy_config.attack_range[slot]).pow(2)
                 || !visible(&self.map, player.position, actor.body.center)
             {
@@ -690,7 +1043,7 @@ impl Lab {
         let config = self.enemy_config.compiler;
         let actor = &self.enemies[index];
         let phase_two = actor.phase_two;
-        if phase_two && turn % u64::from(config.step_turns) == 0 {
+        if self.ballistics.is_none() && phase_two && turn % u64::from(config.step_turns) == 0 {
             let mut target = actor.body;
             target.center.x += if actor.reversed { -TILE } else { TILE };
             let blocked =
@@ -1280,5 +1633,286 @@ mod compiler_lab_tests {
         assert_eq!(cell(lab.enemies[0].body.center), (13, 8));
         lab.compiler_turn(0, 6, player, &mut |_| {});
         assert_eq!(cell(lab.enemies[0].body.center), (12, 8));
+    }
+}
+
+#[cfg(test)]
+mod ballistic_game_tests {
+    use super::*;
+
+    #[test]
+    fn playable_fire_consumes_one_round_before_real_impact() {
+        let mut lab = Lab::ballistic_lab(Default::default(), Default::default(), false).unwrap();
+        let player = lab.player();
+        lab.enemies[0].body.center = Point {
+            x: player.position.x + TILE,
+            y: player.position.y,
+        };
+        lab.enemies[0].patrol = lab.enemies[0].body.center;
+        let id = EntityId(0);
+        assert_eq!(lab.ballistic_health(id), Some(15_000));
+        let input = TickInput {
+            combat: Input {
+                fire: true,
+                ..Input::default()
+            },
+            ..TickInput::default()
+        };
+        lab.step(input, |event| {
+            assert!(!matches!(event, WorldEvent::BallisticDamage { .. }))
+        });
+        assert_eq!(lab.combat().weapon().magazine, 5);
+        assert_eq!(lab.ballistic_health(id), Some(15_000));
+        assert_eq!(lab.ballistic_flights().len(), 1);
+        let mut damage = vec![];
+        for _ in 0..8 {
+            lab.step(TickInput::default(), |event| {
+                if let WorldEvent::BallisticDamage {
+                    target,
+                    amount_hundredths,
+                } = event
+                {
+                    damage.push((target, amount_hundredths));
+                }
+            });
+        }
+        assert_eq!(damage, [(id, 1875)]);
+        assert_eq!(lab.ballistic_health(id), Some(13_125));
+        assert!(lab.ballistic_flights().is_empty());
+    }
+
+    #[test]
+    fn experimental_rifle_switch_preserves_independent_ammunition() {
+        let mut lab = Lab::ballistic_lab(Default::default(), Default::default(), false).unwrap();
+        assert!(lab.select_ballistic_rifle(false));
+        for _ in 0..16 {
+            lab.step(TickInput::default(), |_| {});
+        }
+        assert_eq!(lab.combat().weapon().weapon, Weapon::Rifle);
+        let fire = TickInput {
+            combat: Input {
+                fire: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        lab.step(fire, |_| {});
+        assert_eq!(lab.combat().weapon().magazine, 29);
+        assert!(lab.select_ballistic_rifle(true));
+        for _ in 0..16 {
+            lab.step(TickInput::default(), |_| {});
+        }
+        assert!(lab.ballistic_mp5());
+        assert_eq!(lab.combat().weapon().magazine, 30);
+        assert!(lab.select_ballistic_rifle(false));
+        for _ in 0..16 {
+            lab.step(TickInput::default(), |_| {});
+        }
+        assert_eq!(lab.combat().weapon().magazine, 29);
+    }
+
+    #[test]
+    fn armed_actor_damage_arrives_after_emission_and_keeps_the_bearing_after_its_death() {
+        let mut lab = Lab::ballistic_lab(Default::default(), Default::default(), false).unwrap();
+        lab.enable_ballistic_armed_stalker();
+        let player = lab.player();
+        let target = [player.position.x, player.position.y, i32::from(player.eye)];
+        let origin = [target[0] + TILE, target[1], target[2]];
+        assert!(lab
+            .ballistics
+            .as_mut()
+            .unwrap()
+            .enemy_fire(1, 0, origin, target)
+            .unwrap());
+        assert_eq!(lab.combat().snapshot().health, 100);
+        lab.combat.mark_experimental_target_dead(EntityId(1));
+        let mut events = Vec::new();
+        for _ in 0..8 {
+            lab.step(TickInput::default(), |event| events.push(event));
+        }
+        let harm: Vec<_> = events
+            .into_iter()
+            .filter_map(|event| match event {
+                WorldEvent::BallisticPlayerDamaged {
+                    emitter,
+                    amount_hundredths,
+                    incoming,
+                } => Some((emitter, amount_hundredths, incoming)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(harm, [(EntityId(1), 2000, [-140, 0, 0])]);
+        assert_eq!(lab.combat().snapshot().health, 80);
+    }
+
+    #[test]
+    fn pause_freezes_projectiles_and_directional_guard_nullifies_damage() {
+        let mut lab = Lab::ballistic_lab(Default::default(), Default::default(), false).unwrap();
+        lab.enable_ballistic_armed_stalker();
+        for _ in 0..18 {
+            lab.step(
+                TickInput {
+                    combat: Input {
+                        select: Some(Weapon::Knife),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                |_| {},
+            );
+        }
+        let p = lab.player();
+        let target = [p.position.x, p.position.y, i32::from(p.eye)];
+        let origin = [target[0] + 256, target[1], target[2]];
+        assert!(lab
+            .ballistics
+            .as_mut()
+            .unwrap()
+            .enemy_fire(1, 18, origin, target)
+            .unwrap());
+        let start = lab.combat().snapshot().tick;
+        let flight = lab.ballistic_flights()[0];
+        for _ in 0..4 {
+            lab.step(
+                TickInput {
+                    player: PlayerInput {
+                        paused: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                |_| panic!("paused event"),
+            );
+        }
+        assert_eq!(lab.combat().snapshot().tick, start);
+        assert_eq!(lab.ballistic_flights(), &[flight]);
+        let mut guard = false;
+        for _ in 0..8 {
+            lab.step(
+                TickInput {
+                    player: PlayerInput {
+                        guard: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                |event| {
+                    assert!(!matches!(event, WorldEvent::BallisticPlayerDamaged { .. }));
+                    guard |= matches!(
+                        event,
+                        WorldEvent::GuardImpact {
+                            attacker: EntityId(1)
+                        }
+                    );
+                },
+            );
+        }
+        assert!(guard);
+        assert_eq!(lab.combat().snapshot().health, 100);
+    }
+
+    #[test]
+    fn ballistic_victory_uses_confirmed_death_and_exit() {
+        let mut lab = Lab::ballistic_lab(Default::default(), Default::default(), false).unwrap();
+        let player = lab.player().position;
+        let stalker = EntityId(1);
+        lab.combat.mark_experimental_target_dead(EntityId(0));
+        lab.combat.mark_experimental_target_dead(EntityId(2));
+        {
+            let state = lab.ballistics.as_mut().unwrap();
+            state.health[0].0 = 0;
+            state.health[2].0 = 0;
+        }
+        lab.enemies[stalker.0].body.center = Point {
+            x: player.x + 2 * TILE,
+            y: player.y,
+        };
+        lab.enemies[stalker.0].patrol = lab.enemies[stalker.0].body.center;
+        assert_eq!(lab.ballistic_health(stalker), Some(7500));
+        assert!(lab.select_ballistic_rifle(false));
+        let mut effective_hits = 0;
+        let mut kills = 0;
+        for _ in 0..55 {
+            lab.step(
+                TickInput {
+                    combat: Input {
+                        fire: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                |event| match event {
+                    WorldEvent::BallisticDamage {
+                        target,
+                        amount_hundredths: 3750,
+                    } if target == stalker => {
+                        effective_hits += 1;
+                    }
+                    WorldEvent::Combat(Event::Killed { target }) if target == stalker => kills += 1,
+                    _ => (),
+                },
+            );
+        }
+        assert_eq!((effective_hits, kills), (2, 1));
+        assert_eq!(lab.ballistic_health(stalker), Some(0));
+        assert_eq!(lab.outcome(), Outcome::Running);
+        // Position the player on the existing exit to exercise the terminal gate.
+        lab.player = Player::with_movement(
+            Point {
+                x: 17 * TILE + TILE / 2,
+                y: 7 * TILE + TILE / 2,
+            },
+            0,
+            JumpProfile::Ms550,
+            768,
+            Default::default(),
+        )
+        .unwrap();
+        let mut victories = 0;
+        for _ in 0..3 {
+            lab.step(TickInput::default(), |event| {
+                victories += u32::from(event == WorldEvent::Victory)
+            });
+        }
+        assert_eq!((lab.outcome(), victories), (Outcome::Victory, 1));
+    }
+
+    #[test]
+    fn experimental_compiler_moves_with_collision_and_keeps_8000_hp() {
+        let config = crate::ballistic_config::Config::default();
+        let mut trial = Lab::ballistic_compiler_lab(Default::default(), config, false).unwrap();
+        let mut historical = Lab::compiler_lab(Default::default()).unwrap();
+        for lab in [&mut trial, &mut historical] {
+            let origin = lab.player().position;
+            lab.player = Player::with_movement(
+                Point {
+                    x: origin.x - 3 * TILE,
+                    y: origin.y,
+                },
+                0,
+                JumpProfile::Ms550,
+                768,
+                Default::default(),
+            )
+            .unwrap();
+        }
+        let start = trial.enemies[0].body.center;
+        let mut previous = start;
+        for _ in 0..100 {
+            trial.step(TickInput::default(), |_| {});
+            historical.step(TickInput::default(), |_| {});
+            let now = trial.enemies[0].body.center;
+            assert!(
+                (now.x - previous.x).abs() + (now.y - previous.y).abs()
+                    <= i32::from(config.compiler_stride)
+            );
+            assert!(trial.enemies[0]
+                .body
+                .fits(&|x, y| trial.map.tile(x, y).blocks_movement()));
+            previous = now;
+        }
+        assert!(previous.x < start.x);
+        assert_eq!(historical.enemies[0].body.center, start);
+        assert_eq!(trial.ballistic_health(EntityId(0)), Some(800_000));
     }
 }

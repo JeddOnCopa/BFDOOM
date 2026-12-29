@@ -4,6 +4,7 @@ pub mod anatomy;
 pub mod anatomy_rig;
 pub mod ballistic_config;
 pub mod ballistic_lab;
+mod ballistic_session;
 pub mod ballistics;
 pub mod bindings;
 pub mod bridge;

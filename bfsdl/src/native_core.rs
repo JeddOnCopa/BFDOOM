@@ -355,6 +355,28 @@ impl<const N: usize> CombatCore<N> {
         amount
     }
 
+    pub(crate) fn experimental_rifle_slot(&mut self, alternate: Option<&mut (u8, u8)>) -> bool {
+        if self.reload_remaining != 0 || self.switching.is_some() {
+            return false;
+        }
+        let Some(ammo) = self.inventory[Weapon::Rifle.slot()].as_mut() else {
+            return false;
+        };
+        if let Some(alternate) = alternate {
+            std::mem::swap(ammo, alternate);
+        } else if self.equipped == Weapon::Rifle {
+            return true;
+        }
+        self.switching = Some((Weapon::Rifle, 15));
+        true
+    }
+
+    pub(crate) fn apply_whole_hp_damage(&mut self, damage: u8) -> u8 {
+        let actual = damage.min(self.health);
+        self.health -= actual;
+        actual
+    }
+
     pub fn ammunition(&self, weapon: Weapon) -> Option<(u8, u8)> {
         self.inventory[weapon.slot()]
     }
@@ -362,6 +384,10 @@ impl<const N: usize> CombatCore<N> {
     pub(crate) fn set_initial_target_health(&mut self, id: EntityId, health: u8) {
         debug_assert_eq!(self.tick, 0);
         self.targets[id.0].health = health;
+    }
+
+    pub(crate) fn mark_experimental_target_dead(&mut self, id: EntityId) {
+        self.targets[id.0].health = 0;
     }
 
     pub fn target_health(&self, id: EntityId) -> Option<u8> {
@@ -380,6 +406,16 @@ impl<const N: usize> CombatCore<N> {
     pub(crate) fn step_with_weapon(
         &mut self,
         input: Input,
+        aim: impl FnOnce(Weapon) -> Option<Hit>,
+        emit: impl FnMut(Event),
+    ) {
+        self.step_with_timing(input, |_| (None, None), aim, emit);
+    }
+
+    pub(crate) fn step_with_timing(
+        &mut self,
+        input: Input,
+        timing: impl FnOnce(Weapon) -> (Option<u8>, Option<u8>),
         aim: impl FnOnce(Weapon) -> Option<Hit>,
         mut emit: impl FnMut(Event),
     ) {
@@ -410,13 +446,14 @@ impl<const N: usize> CombatCore<N> {
             }
         }
         let weapon = self.equipped;
-        let (capacity, delay, cadence) = weapon.timing();
+        let (capacity, delay, default_cadence) = weapon.timing();
+        let (cadence, reload) = timing(weapon);
         let ammo = self.inventory[weapon.slot()]
             .as_mut()
             .expect("equipped slot is owned");
         if self.reload_remaining == 0 && self.switching.is_none() {
             if input.reload && ammo.0 < capacity && ammo.1 > 0 {
-                self.reload_remaining = delay;
+                self.reload_remaining = reload.unwrap_or(delay);
                 emit(Event::ReloadStarted);
             } else if let Some(next) = input
                 .select
@@ -432,7 +469,7 @@ impl<const N: usize> CombatCore<N> {
         {
             return;
         }
-        self.cooldown = cadence;
+        self.cooldown = cadence.unwrap_or(default_cadence);
         if weapon != Weapon::Knife {
             let magazine = &mut self.inventory[weapon.slot()]
                 .as_mut()

@@ -1,4 +1,4 @@
-use crate::bridge::{Actor, MAX_ACTORS, Terrain, World};
+use crate::bridge::{Actor, Terrain, World, MAX_ACTORS};
 use crate::combat_feedback::Feedback;
 use crate::native::{self, RenderPose, WeaponPose};
 use crate::native_core::{Event, Weapon};
@@ -51,6 +51,21 @@ impl Default for Presentation {
             ads: 0.0,
             sprint: 0.0,
         }
+    }
+}
+
+fn damage_side(dx: f64, dy: f64, fx: f64, fy: f64) -> u8 {
+    let (forward, side) = (dx * fx + dy * fy, dy * fx - dx * fy);
+    if forward.abs() >= side.abs() {
+        if forward >= 0.0 {
+            1
+        } else {
+            3
+        }
+    } else if side >= 0.0 {
+        2
+    } else {
+        4
     }
 }
 
@@ -188,7 +203,8 @@ impl Presentation {
                     }
                     None
                 }
-                WorldEvent::Combat(Event::Damage { target, .. }) => {
+                WorldEvent::Combat(Event::Damage { target, .. })
+                | WorldEvent::BallisticDamage { target, .. } => {
                     hit = true;
                     effect.actors[target.0] = (3, 10);
                     None
@@ -197,19 +213,22 @@ impl Presentation {
                     effect.actors[target.0] = (4, 24);
                     None
                 }
+                WorldEvent::BallisticPlayerDamaged { incoming, .. } => {
+                    let (fx, fy) = native::aim_vector(state.player.yaw);
+                    damage = Some(damage_side(
+                        -f64::from(incoming[0]),
+                        -f64::from(incoming[1]),
+                        fx,
+                        fy,
+                    ));
+                    None
+                }
                 WorldEvent::PlayerDamaged { attacker, .. } => {
                     damage = Some(state.actors[attacker.0].map_or(0, |actor| {
                         let dx = f64::from(actor.body.center.x - state.player.position.x);
                         let dy = f64::from(actor.body.center.y - state.player.position.y);
                         let (fx, fy) = native::aim_vector(state.player.yaw);
-                        let (forward, side) = (dx * fx + dy * fy, dy * fx - dx * fy);
-                        if forward.abs() >= side.abs() {
-                            if forward >= 0.0 { 1 } else { 3 }
-                        } else if side >= 0.0 {
-                            2
-                        } else {
-                            4
-                        }
+                        damage_side(dx, dy, fx, fy)
                     }));
                     None
                 }
@@ -245,7 +264,10 @@ impl Presentation {
             .native_frame(state.combat.tick as u16, feedback_hp, hit, damage);
         let ads = f64::from(u8::from(state.player.ads));
         let sprint = f64::from(u8::from(state.player.sprint || state.player.slide != 0));
-        self.ads += (ads - self.ads).clamp(-0.16, 0.16);
+        let ads_step = lab
+            .ballistic_ads_ticks()
+            .map_or(0.16, |ticks| 1.0 / f64::from(ticks.max(1)));
+        self.ads += (ads - self.ads).clamp(-ads_step, ads_step);
         self.sprint += (sprint - self.sprint).clamp(-0.24, 0.24);
 
         let world = world_view(&state, &self.effects, &self.explored, false);
@@ -263,7 +285,11 @@ impl Presentation {
             return 0.;
         }
         let light = self.arsenal_shot_light();
-        if reduced { light * 0.35 } else { light }
+        if reduced {
+            light * 0.35
+        } else {
+            light
+        }
     }
 
     pub fn reticle_opacity(&self) -> f64 {
@@ -566,12 +592,10 @@ mod tests {
         );
         let previously_seen = explored;
         discover(lab.map(), lab.player().position, 128, 90.0, &mut explored);
-        assert!(
-            previously_seen
-                .iter()
-                .zip(explored)
-                .all(|(before, after)| !*before || after)
-        );
+        assert!(previously_seen
+            .iter()
+            .zip(explored)
+            .all(|(before, after)| !*before || after));
     }
 
     #[test]

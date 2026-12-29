@@ -217,7 +217,9 @@ impl GpuActors {
     ) {
         use crate::{native_core::Event, native_world::WorldEvent};
         for event in events {
-            if let WorldEvent::Combat(Event::Damage { target, .. }) = event {
+            if let WorldEvent::Combat(Event::Damage { target, .. })
+            | WorldEvent::BallisticDamage { target, .. } = event
+            {
                 if let Some(until) = self.damage_until.get_mut(target.0) {
                     if let Some(actor) = state.actors.get(target.0).copied().flatten() {
                         let slot = crate::enemy_config::Config::slot(actor.family);

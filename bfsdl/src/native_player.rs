@@ -128,6 +128,16 @@ impl Player {
         weapon: Weapon,
         clear: impl Fn(Body) -> bool,
     ) -> CombatPose {
+        self.step_with_walk_ratio(input, weapon, None, clear)
+    }
+
+    pub(crate) fn step_with_walk_ratio(
+        &mut self,
+        input: PlayerInput,
+        weapon: Weapon,
+        ratio: Option<(u16, u16)>,
+        clear: impl Fn(Body) -> bool,
+    ) -> CombatPose {
         let pose = |state: PlayerSnapshot, enabled| CombatPose {
             aim: Aim {
                 eye: [state.position.x, state.position.y, i32::from(state.eye)],
@@ -178,11 +188,11 @@ impl Player {
             self.remainder = [0; 2];
         }
         state.ads = input.ads && weapon != Weapon::Knife && state.recovery == 0 && !input.guard;
-        let custom_walk = self.movement.walk_speed_percent != 100
-            && state.slide == 0
-            && !state.sprint
-            && !state.ads
-            && !input.crouch;
+        let walk_percent = ratio.map_or(self.movement.walk_speed_percent, |(agile, baseline)| {
+            self.movement.walk_speed_percent * i32::from(agile) / i32::from(baseline.max(1))
+        });
+        let custom_walk =
+            walk_percent != 100 && state.slide == 0 && !state.sprint && !state.ads && !input.crouch;
         if !custom_walk {
             self.custom_walk_remainder = [0; 2];
         }
@@ -231,8 +241,8 @@ impl Player {
                     // Only an explicitly tuned standing walk uses hundredths of intent.
                     // The default profile follows the original signed-byte calculation.
                     self.remainder[axis] = 0;
-                    let sum = i32::from(component) * self.movement.walk_speed_percent
-                        + self.custom_walk_remainder[axis];
+                    let sum =
+                        i32::from(component) * walk_percent + self.custom_walk_remainder[axis];
                     let divisor = i32::from(divisor) * 100;
                     self.custom_walk_remainder[axis] = sum % divisor;
                     (sum / divisor) as i16 * 16
