@@ -5,8 +5,10 @@ on:
 permissions:
   contents: read
   actions: read
+  actions: read
 jobs:
   windows:
+    if: ${{ !contains(github.event.head_commit.message, '[ballistic-evidence-only]') }}
     runs-on: windows-latest
     timeout-minutes: 38
     env:
@@ -56,4 +58,32 @@ jobs:
         with:
           name: ArithmeticWarfare-Genesis-Ballistic-Ascension-Preview-Windows-x64
           path: dist/*
+          if-no-files-found: error
+  packaged-armed:
+    if: ${{ contains(github.event.head_commit.message, '[ballistic-evidence-only]') }}
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      AW_PACKAGE_BALLISTIC: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ArithmeticWarfare-Genesis-Ballistic-Ascension-Preview-Windows-x64
+          run-id: 52612210712
+          github-token: ${{ github.token }}
+          path: artifact
+      - name: Verify armed Stalker damage and restart using the published ZIP
+        shell: pwsh
+        run: python tools/gpu/validate_ballistic_armed.py artifact evidence
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: Ballistic-Armed-Diagnostics
+          path: evidence/*
           if-no-files-found: error
