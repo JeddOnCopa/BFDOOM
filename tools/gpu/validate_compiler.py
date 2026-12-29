@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-from package_environment import capture_bmp, EXE, NAME
+from package_environment import capture_bmp, EXE, NAME, PERFORMANCE
 from zipfile import ZipFile
 
 
@@ -45,6 +45,7 @@ def main(binary, output):
         with log.open("wb") as stream, subprocess.Popen([
             binary.resolve(), "--compiler-combat-lab", "--resolution", "960x540",
             "--fps", "60", "--no-mouse", "--seconds", "35", "--bindings", bindings,
+            *(("--gpu-timing",) if PERFORMANCE else ()),
         ], cwd=binary.parent, stdout=stream, stderr=subprocess.STDOUT) as process:
             def until(callable_, seconds=12):
                 deadline = time.monotonic() + seconds

@@ -36,6 +36,17 @@ PROFILES = {
     "Compiler-Visual-Study": ("1280x720", "60", (*VFX, "--compiler-visual-study")),
     "Exploration": ("1280x720", "60", (*VFX, "--gpu-exploration")),
 }
+PERFORMANCE = os.environ.get("AW_PACKAGE_MS05") == "1"
+if PERFORMANCE:
+    NAME = "ArithmeticWarfare-Genesis-Performance-Stability-Ascension-Preview-Windows-x64"
+    PROFILES.update({
+        "Performance-540p-60FPS": ("960x540", "60", VFX),
+        "Performance-720p-60FPS": ("1280x720", "60", VFX),
+        "Performance-720p-120FPS": ("1280x720", "120", VFX),
+        "Benchmark-Exploration": ("1280x720", "60", (*VFX, "--gpu-exploration", "--gpu-timing", "--seconds", "60")),
+        "Benchmark-Gunplay": ("1280x720", "60", (*VFX, "--gpu-timing", "--seconds", "60")),
+        "Benchmark-Compiler": ("1280x720", "60", ("--compiler-combat-lab", "--gpu-timing", "--seconds", "60")),
+    })
 EXE = "ArithmeticWarfare.exe"
 
 
@@ -133,7 +144,7 @@ def smoke(stage, report):
             if arg.startswith("config/"):
                 if not (stage / arg).is_file():
                     raise ValueError(f"Missing configuration {arg}")
-            elif arg not in help_text:
+            elif arg.startswith("--") and arg not in help_text:
                 raise ValueError(f"Unknown launch argument {arg}")
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
@@ -284,13 +295,15 @@ def main():
         shutil.copy2("docs/gameplay-configuration-reference.md", stage / "CONFIGURATION.md")
         for profile in PROFILES:
             args = " ".join(command(profile))
-            (stage / f"Play-{profile}.bat").write_text(
+            filename = f"{profile}.bat" if profile.startswith("Benchmark-") else f"Play-{profile}.bat"
+            (stage / filename).write_text(
                 f'@echo off\npushd "%~dp0" || exit /b 1\n'
                 f'"%~dp0{EXE}" {args} 2>"{profile}.log"\n'
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# THE COMPILER Resurrection Preview\n\n"
+            ("# Performance & Stability Ascension Preview\n\n" if PERFORMANCE
+             else "# THE COMPILER Resurrection Preview\n\n") +
             "Abre Play-Compiler-Combat-60FPS.bat para el combate nativo. "
             "Mata al jefe y alcanza la salida para ganar. R reinicia desde pausa o resultados. "
             "Play-Compiler-Combat-120FPS.bat usa el perfil experimental.\n\n"
@@ -303,6 +316,9 @@ def main():
             "Los mapas, la geometría, los atlas de 512 y los shaders están embebidos. "
             "D3D12 necesita un adaptador y controlador compatibles.\n\n"
             f"Build commit: `{os.environ.get('GITHUB_SHA', 'local')}`\n", encoding="utf-8")
+        if PERFORMANCE:
+            for document in ("ms05-performance-stability.md", "performance-measurement-guide.md"):
+                shutil.copy2(Path("docs") / document, stage / document)
         entries = {p.relative_to(stage).as_posix(): digest(p) for p in sorted(stage.rglob("*")) if p.is_file()}
         (stage / "SHA256SUMS").write_text(
             "".join(f"{sha}  {name}\n" for name, sha in entries.items()), encoding="ascii")
