@@ -16,6 +16,12 @@ pub struct Profile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Regeneration {
+    Never,
+    PlayerTiming,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     pub sima: Profile,
     pub sima_pellets: u16,
@@ -27,6 +33,8 @@ pub struct Config {
     pub mp5: Profile,
     pub compiler_health: u32,
     pub compiler_stride: u16,
+    pub regeneration: [Regeneration; 4],
+    pub compiler_reserves: [u16; 2],
 }
 
 impl Default for Config {
@@ -86,6 +94,8 @@ impl Default for Config {
             enemy_health: [15_000, 7_500, 37_500],
             compiler_health: 800_000,
             compiler_stride: 5,
+            regeneration: [Regeneration::Never; 4],
+            compiler_reserves: [360; 2],
         }
     }
 }
@@ -137,6 +147,38 @@ impl Config {
                 } else {
                     Err("se requiere schema_version = 2 (centesimas)".into())
                 };
+            }
+            if key == "regeneration" {
+                let slot = match table {
+                    "sentinel" => 0,
+                    "stalker" => 1,
+                    "tank" => 2,
+                    "compiler" => 3,
+                    _ => return Err("familia desconocida".into()),
+                };
+                config.regeneration[slot] = match raw {
+                    "\"never\"" => Regeneration::Never,
+                    "\"player_timing\"" if slot != 3 => Regeneration::PlayerTiming,
+                    _ => {
+                        return Err(
+                            "politica incompatible: los jefes convencionales no regeneran".into(),
+                        )
+                    }
+                };
+                return Ok(());
+            }
+            if table == "compiler" {
+                match key {
+                    "estrato_reserve" => {
+                        config.compiler_reserves[0] = bounded(0, 4000)?;
+                        return Ok(());
+                    }
+                    "mp5_reserve" => {
+                        config.compiler_reserves[1] = bounded(0, 4000)?;
+                        return Ok(());
+                    }
+                    _ => (),
+                }
             }
             if table == "compiler" && key == "chase_step" {
                 config.compiler_stride = bounded(1, 24)?;

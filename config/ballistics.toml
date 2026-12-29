@@ -40,14 +40,20 @@ stride = 14
 [compiler]
 health_hp = 8000
 chase_step = 5
+regeneration = "never"
+estrato_reserve = 360
+mp5_reserve = 360
 
 [sentinel]
+regeneration = "never"
 health_hp = 150
 
 [stalker]
+regeneration = "never"
 health_hp = 75
 
 [tank]
+regeneration = "never"
 health_hp = 375
 
 [linde]

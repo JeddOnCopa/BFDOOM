@@ -617,7 +617,12 @@ impl Arsenal {
             "SALUD {}   CARGADOR {}   RESERVA {}   OBJETIVOS {}",
             state.combat.health,
             state.weapon.magazine,
-            state.weapon.reserve,
+            if state.weapon.weapon == bfsdl::native_core::Weapon::Rifle {
+                lab.ballistic_metrics()
+                    .map_or(u16::from(state.weapon.reserve), |(_, _, reserve)| reserve)
+            } else {
+                u16::from(state.weapon.reserve)
+            },
             state
                 .actors
                 .iter()

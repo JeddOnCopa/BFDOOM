@@ -15,6 +15,12 @@ pub(super) struct Session {
     pub mp5: bool,
     pub alternate_ammo: (u8, u8),
     pub health: [Health; 4],
+    pub recovery: [EntityRecovery; 4],
+    pub reserve_stock: [u16; 2],
+    pub hits: u32,
+    pub shots: u32,
+    pub timing: bool,
+    pub last_sweep: Option<std::time::Duration>,
     pub flights: Pool,
     pub targets: Vec<Target>,
     pub obstacles: Vec<Volume>,
@@ -43,6 +49,32 @@ impl Default for EnemyAmmo {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct EntityRecovery {
+    maximum: u32,
+    damage: Option<(u64, u32)>,
+}
+
+impl EntityRecovery {
+    pub fn hurt(&mut self, tick: u64, health: Health) {
+        if self.maximum != 0 {
+            self.damage = Some((tick, health.0));
+        }
+    }
+
+    pub fn step(&mut self, tick: u64, health: &mut Health) {
+        if let Some((start, initial)) = self.damage.filter(|_| health.0 > 0) {
+            let elapsed = tick.saturating_sub(start).saturating_sub(282).min(102);
+            health.0 = health
+                .0
+                .max(initial + (((self.maximum - initial) as u64 * elapsed) / 102) as u32);
+            if elapsed == 102 {
+                self.damage = None;
+            }
+        }
+    }
+}
+
 impl Session {
     pub fn new(
         config: Config,
@@ -51,8 +83,21 @@ impl Session {
         families: impl Iterator<Item = Family>,
     ) -> Self {
         let mut health = [Health(0); 4];
-        for (slot, family) in health.iter_mut().zip(families) {
-            *slot = Health(config.health(family));
+        let mut recovery = [EntityRecovery::default(); 4];
+        for (index, family) in families.enumerate() {
+            health[index] = Health(config.health(family));
+            let family_slot = match family {
+                Family::Sentry => 0,
+                Family::Stalker => 1,
+                Family::Tank => 2,
+                Family::Boss => 3,
+            };
+            if family_slot != 3
+                && config.regeneration[family_slot]
+                    == crate::ballistic_config::Regeneration::PlayerTiming
+            {
+                recovery[index].maximum = health[index].0;
+            }
         }
         let (width, height) = map.dimensions();
         Self {
@@ -60,6 +105,12 @@ impl Session {
             mp5,
             alternate_ammo: (30, 60),
             health,
+            recovery,
+            reserve_stock: [0; 2],
+            hits: 0,
+            shots: 0,
+            timing: false,
+            last_sweep: None,
             flights: Pool::new(PROJECTILE_CAPACITY).expect("ballistic capacity"),
             targets: Vec::with_capacity(12),
             obstacles: Vec::with_capacity(width * height),
@@ -222,5 +273,34 @@ impl Session {
         }
         self.flights.spawn_group(&shots[..usize::from(count)])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn configured_recovery_obeys_delay_duration_and_lethal_priority() {
+        let mut recovery = EntityRecovery {
+            maximum: 7500,
+            damage: None,
+        };
+        let mut health = Health(2500);
+        recovery.hurt(10, health);
+        recovery.step(292, &mut health);
+        assert_eq!(health.0, 2500);
+        recovery.step(343, &mut health);
+        assert_eq!(health.0, 5000);
+        health.apply(1000);
+        recovery.hurt(344, health);
+        recovery.step(626, &mut health);
+        assert_eq!(health.0, 4000);
+        recovery.step(728, &mut health);
+        assert_eq!(health.0, 7500);
+        health.apply(8000);
+        recovery.hurt(729, health);
+        recovery.step(2000, &mut health);
+        assert_eq!(health.0, 0);
     }
 }

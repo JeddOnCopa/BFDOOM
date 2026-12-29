@@ -192,6 +192,15 @@ impl Lab {
             &lab.map,
             lab.enemies.iter().map(|actor| actor.family),
         ));
+        if let Some(session) = &mut lab.ballistics {
+            session.reserve_stock = config.compiler_reserves;
+            lab.combat.set_experimental_rifle_reserve(0);
+            lab.combat
+                .fill_experimental_rifle_reserve(&mut session.reserve_stock[0]);
+            let reserve = config.compiler_reserves[1].min(u16::from(u8::MAX));
+            session.alternate_ammo.1 = reserve as u8;
+            session.reserve_stock[1] -= reserve;
+        }
         if mp5 {
             lab.select_ballistic_rifle(true);
         }
@@ -208,6 +217,26 @@ impl Lab {
         self.ballistics
             .as_ref()
             .map_or(&[], |session| session.frames())
+    }
+
+    pub fn ballistic_timing(&mut self, enabled: bool) {
+        if let Some(session) = self.ballistics.as_mut() {
+            session.timing = enabled;
+        }
+    }
+
+    pub fn take_ballistic_sweep_cost(&mut self) -> Option<std::time::Duration> {
+        self.ballistics.as_mut()?.last_sweep.take()
+    }
+
+    pub fn ballistic_metrics(&self) -> Option<(u32, u32, u16)> {
+        let session = self.ballistics.as_ref()?;
+        let rifle = self.combat.ammunition(Weapon::Rifle)?;
+        Some((
+            session.shots,
+            session.hits,
+            u16::from(rifle.1) + session.reserve_stock[usize::from(session.mp5)],
+        ))
     }
 
     pub fn ballistic_health(&self, id: EntityId) -> Option<u32> {
@@ -412,7 +441,9 @@ impl Lab {
 
     pub fn enable_regeneration(&mut self, config: crate::regen_health::Config) {
         if config.enabled && self.recovery.is_none() {
-            self.combat.enable_precise_health(config.maximum);
+            if self.ballistics.is_none() {
+                self.combat.enable_precise_health(config.maximum);
+            }
             self.recovery = Some(crate::regen_health::Recovery::new(config));
         }
     }
@@ -472,6 +503,16 @@ impl Lab {
         }
         let before = self.player.snapshot();
         let tick = self.combat.snapshot().tick + 1;
+        if let Some(session) = &mut self.ballistics {
+            for (recovery, health) in session.recovery.iter_mut().zip(&mut session.health) {
+                recovery.step(tick, health);
+            }
+            if input.combat.reload && self.combat.weapon().weapon == Weapon::Rifle {
+                self.combat.fill_experimental_rifle_reserve(
+                    &mut session.reserve_stock[usize::from(session.mp5)],
+                );
+            }
+        }
         self.precision.tick(
             1,
             tick as u16,
@@ -591,6 +632,9 @@ impl Lab {
                         fire_rejected = runtime
                             .fire(weapon, pose.aim, offsets, fraction, effective_ads)
                             .err();
+                        if fire_rejected.is_none() {
+                            runtime.shots = runtime.shots.saturating_add(1);
+                        }
                         return None;
                     }
                 }
@@ -639,6 +683,7 @@ impl Lab {
             let runtime = self.ballistics.as_mut().expect("experimental melee");
             let amount = runtime.health[target.0].apply(u32::from(runtime.config.linde_damage));
             if amount != 0 {
+                runtime.recovery[target.0].hurt(tick, runtime.health[target.0]);
                 emit(WorldEvent::BallisticDamage {
                     target,
                     amount_hundredths: amount,
@@ -746,8 +791,12 @@ impl Lab {
         session.obstacles.clear();
         session.obstacles.extend(self.map.obstacles());
         let mut injured = None;
+        let tick = self.combat.snapshot().tick + 1;
         let health = &mut session.health;
+        let recovery = &mut session.recovery;
+        let hits = &mut session.hits;
         let player_hits = &mut session.player_hits;
+        let timing = session.timing.then(std::time::Instant::now);
         session.flights.tick(
             &session.targets,
             &session.obstacles,
@@ -766,6 +815,8 @@ impl Lab {
                     if amount == 0 {
                         return;
                     }
+                    recovery[target.0].hurt(tick, *slot);
+                    *hits = hits.saturating_add(1);
                     emit(WorldEvent::BallisticDamage {
                         target,
                         amount_hundredths: amount,
@@ -789,6 +840,7 @@ impl Lab {
                 _ => (),
             },
         );
+        session.last_sweep = timing.map(|start| start.elapsed());
         injured
     }
 
@@ -1914,5 +1966,71 @@ mod ballistic_game_tests {
         assert!(previous.x < start.x);
         assert_eq!(historical.enemies[0].body.center, start);
         assert_eq!(trial.ballistic_health(EntityId(0)), Some(800_000));
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_three_tests {
+    use super::*;
+
+    #[test]
+    fn compiler_retains_damage_across_phase_pause_and_loss_of_sight() {
+        let mut lab =
+            Lab::ballistic_compiler_lab(Default::default(), Default::default(), false).unwrap();
+        lab.enable_regeneration(crate::regen_health::Config::default());
+        assert_eq!(lab.combat().snapshot().health, 100);
+        let config = crate::ballistic_config::Config::default();
+        let id = EntityId(0);
+        let session = lab.ballistics.as_mut().unwrap();
+        session.health[0].apply(400_001);
+        session.recovery[0].hurt(0, session.health[0]);
+        lab.enemies[0].phase_two = true;
+        // Opposite side of the court wall, from the legal starting map.
+        lab.player = Player::with_movement(
+            Point {
+                x: 2 * TILE + TILE / 2,
+                y: 10 * TILE + TILE / 2,
+            },
+            0,
+            JumpProfile::Ms550,
+            768,
+            Default::default(),
+        )
+        .unwrap();
+        assert!(!visible(
+            &lab.map,
+            lab.player().position,
+            lab.enemies[0].body.center
+        ));
+        let paused = TickInput {
+            player: PlayerInput {
+                paused: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        lab.step(paused, |_| panic!("paused event"));
+        for _ in 0..500 {
+            lab.step(TickInput::default(), |_| {});
+        }
+        assert_eq!(lab.ballistic_health(id), Some(399_999));
+        let reset = Lab::ballistic_compiler_lab(Default::default(), config, false).unwrap();
+        assert_eq!(reset.ballistic_health(id), Some(800_000));
+        assert!(!reset.enemies[0].phase_two);
+    }
+
+    #[test]
+    fn compiler_supplies_are_finite_and_bank_specific() {
+        let mut lab =
+            Lab::ballistic_compiler_lab(Default::default(), Default::default(), false).unwrap();
+        assert_eq!(lab.ballistic_metrics(), Some((0, 0, 360)));
+        assert_eq!(lab.combat.ammunition(Weapon::Rifle), Some((30, 255)));
+        let session = lab.ballistics.as_ref().unwrap();
+        assert_eq!(session.reserve_stock, [105, 105]);
+        assert_eq!(session.alternate_ammo, (30, 255));
+        assert!(lab.select_ballistic_rifle(true));
+        let session = lab.ballistics.as_ref().unwrap();
+        assert_eq!(session.reserve_stock, [105, 105]);
+        assert_eq!(lab.ballistic_metrics(), Some((0, 0, 360)));
     }
 }

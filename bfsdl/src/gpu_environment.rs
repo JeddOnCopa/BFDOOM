@@ -404,6 +404,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
         }
     };
     let mut lab = new_lab()?;
+    lab.ballistic_timing(args.gpu_timing);
     if let Some(settings) = &settings {
         settings.configure(&mut lab);
         let ceiling = settings.environment.value;
@@ -516,6 +517,8 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let mut fences_submitted = 0;
     let mut fences_completed = 0;
     let mut simulated = Samples::default();
+    let mut ballistic_sweeps = Samples::default();
+    let mut ballistic_tracers = Samples::default();
     let mut actors_prepared = Samples::default();
     let mut compiler_rig = Samples::default();
     let mut compiler_skin = Samples::default();
@@ -559,6 +562,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     && (lab.outcome() != Outcome::Running || controls.paused) =>
                 {
                     lab = new_lab()?;
+                    lab.ballistic_timing(args.gpu_timing);
                     lab.enable_surface_feedback();
                     if let Some(settings) = &settings {
                         settings.configure(&mut lab);
@@ -761,6 +765,34 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                         }
                     }
                 }
+                if let Some(time) = lab.take_ballistic_sweep_cost() {
+                    ballistic_sweeps.push(time);
+                }
+                if args.ballistic_combat_lab && args.gpu_timing {
+                    use bfsdl::native_world::WorldEvent;
+                    let tick = lab.combat().snapshot().tick;
+                    for event in presentation.events() {
+                        if matches!(
+                            event,
+                            WorldEvent::BallisticDamage { .. }
+                                | WorldEvent::BallisticPlayerDamaged { .. }
+                                | WorldEvent::Victory
+                                | WorldEvent::Defeat
+                                | WorldEvent::CompilerPhaseTwo { .. }
+                        ) {
+                            eprintln!("ballistic_event tick={tick} {event:?}");
+                        }
+                    }
+                    if tick % 30 == 0 {
+                        if let Some(actor) = lab.snapshot().actors[0] {
+                            eprintln!(
+                                "ballistic_actor tick={tick} position={:?} health={:?}",
+                                actor.body.center,
+                                lab.ballistic_health(actor.id)
+                            );
+                        }
+                    }
+                }
                 #[cfg(feature = "hitmarker-validation")]
                 if let Some(check) = &mut validation {
                     check.confirmed = presentation.events().iter().any(|event| {
@@ -925,7 +957,14 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                     }
                                 }
                                 weapon.add_world(effects, uniforms);
-                                weapon.add_ballistic(lab.ballistic_flights(), uniforms);
+                                let flights = lab.ballistic_flights();
+                                if !flights.is_empty() {
+                                    let tracer_start = args.gpu_timing.then(Instant::now);
+                                    weapon.add_ballistic(flights, uniforms);
+                                    if let Some(start) = tracer_start {
+                                        ballistic_tracers.push(start.elapsed());
+                                    }
+                                }
                             }
                             if let Err(error) = weapon.upload(&gpu, &command) {
                                 Pending::submit(&gpu, command)?.finish()?;
@@ -1098,6 +1137,13 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     if args.arsenal_ascension {
         eprintln!(
             "gpu_arsenal_slots={arsenal_slots:x} gpu_arsenal_ads={arsenal_ads:x} gpu_arsenal_lit={arsenal_lit:x}"
+        );
+    }
+    ballistic_sweeps.report("ballistic_sweep_and_impact_cpu");
+    ballistic_tracers.report("ballistic_tracer_geometry_cpu");
+    if let Some((shots, hits, reserve)) = lab.ballistic_metrics() {
+        eprintln!(
+            "ballistic_shots={shots} ballistic_hits={hits} ballistic_rifle_reserve={reserve}"
         );
     }
     if frames == 0 {

@@ -355,6 +355,20 @@ impl<const N: usize> CombatCore<N> {
         amount
     }
 
+    pub(crate) fn set_experimental_rifle_reserve(&mut self, reserve: u8) {
+        if let Some((_, existing)) = self.inventory[Weapon::Rifle.slot()].as_mut() {
+            *existing = reserve;
+        }
+    }
+
+    pub(crate) fn fill_experimental_rifle_reserve(&mut self, stock: &mut u16) {
+        if let Some((_, reserve)) = self.inventory[Weapon::Rifle.slot()].as_mut() {
+            let amount = (u16::from(u8::MAX - *reserve)).min(*stock);
+            *reserve += amount as u8;
+            *stock -= amount;
+        }
+    }
+
     pub(crate) fn experimental_rifle_slot(&mut self, alternate: Option<&mut (u8, u8)>) -> bool {
         if self.reload_remaining != 0 || self.switching.is_some() {
             return false;
