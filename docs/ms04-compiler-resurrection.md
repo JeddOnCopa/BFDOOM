@@ -35,3 +35,11 @@ WASD mueve, 1–4 selecciona arma, clic izquierdo o F ataca, R recarga, clic der
 Los replays locales de la biblioteca ejecutan la simulación sin SDL. El workflow Windows ejecuta el perfil D3D12 por separado, recoge capturas y registra arranque, estado terminal, reinicio y liberación de fences. Los tiempos de simulación, preparación de actores, codificación y envío registrados por el frontend son tiempos CPU; no se dispone de timestamps GPU ni se deduce el rendimiento de Iris Xe a partir del runner.
 
 Los registros locales y el bundle incremental se depositan en `build/genesis-ms04-compiler-resurrection/`. La aprobación física y artística corresponde al fundador.
+
+## Resultado local
+
+Pasaron 121 pruebas Rust y se omitió el benchmark manual. Las cuatro armas provocaron impactos confirmados contra el jefe. La traza reproduce victoria en el tick 139 y derrota en el 270, con el mismo resultado a 30, 60 y 120 FPS. El A/B/A con TOML externo restauró HP 12 → 14 → 12 y daño efectivo 40 → 20 → 40 con el mismo binario de prueba.
+
+Los ocho hashes históricos coinciden. Las trazas Configuration First y regeneración coinciden byte por byte con MS-03. Se verificó el tipado de SDL3 y se compilaron los shaders DXBC con el compilador de Windows. La sonda CPU incluye la creación de trazas: 57,77 µs de media para el replay de victoria y 20,15 µs para el de derrota, en 100 ejecuciones de cada uno.
+
+La revisión automática rechazó el push de la rama propuesta `validation/arithmetic-warfare-compiler-resurrection` a `JeddOnCopa/BFDOOM`. El ZIP, las capturas D3D12 nuevas, la presentación completa y sus métricas siguen pendientes.
