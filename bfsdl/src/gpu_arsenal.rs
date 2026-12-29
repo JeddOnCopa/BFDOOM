@@ -1,5 +1,5 @@
 //! Experimental pistol and baked hands on the GPU environment pass.
-use super::{Result, submission::Pending};
+use super::{submission::Pending, Result};
 use bfsdl::GpuViewmodel;
 use sdl3::{gpu::*, video::Window};
 
@@ -56,6 +56,7 @@ impl Arsenal {
         ascension: bool,
         combat_vfx: bool,
         enemy_materials: bool,
+        experimental_mp5: bool,
     ) -> Result<Self> {
         let vertex_shader: &[u8] = if combat_vfx {
             include_bytes!("../assets/gpu/combat_arsenal.vert.dxbc")
@@ -222,7 +223,13 @@ impl Arsenal {
         } else {
             GpuViewmodel::capacity()
         };
-        let capacity = capacity + if combat_vfx { 24576 } else { 0 };
+        let capacity = capacity
+            + if combat_vfx { 24576 } else { 0 }
+            + if experimental_mp5 {
+                GpuViewmodel::mp5_vertex_count()?
+            } else {
+                0
+            };
         let bytes = (capacity * 48) as u32;
         let vertices = gpu
             .create_buffer()
@@ -265,15 +272,18 @@ impl Arsenal {
         fov: f64,
         now: std::time::Instant,
     ) -> Result<bool> {
-        let Some(pose) =
+        let Some(mut pose) =
             presentation.gpu_pistol_pose(lab, sway, vibration, effects, self.ascension)
         else {
             return Ok(false);
         };
+        if let Some(ticks) = lab.mp5_reload_ticks() {
+            pose.reload = ((u16::from(pose.reload) * 54) / ticks).min(54) as u8;
+        }
         if self.ascension {
             let player = lab.player();
             let moving = player.velocity.x != 0 || player.velocity.y != 0;
-            self.mesh.prepare_ascension(
+            self.mesh.prepare_ascension_with_mp5(
                 pose,
                 lab.combat().snapshot().tick,
                 moving,
@@ -290,6 +300,7 @@ impl Arsenal {
                     0.
                 },
                 presentation.arsenal_flash(lab.combat().weapon().weapon, !effects),
+                lab.ballistic_mp5(),
             )?;
             let state = lab.snapshot();
             let slot = lab.combat().weapon().weapon.slot();
@@ -301,8 +312,9 @@ impl Arsenal {
             let opacity = presentation.reticle_opacity() as f32;
             let lens = bfsdl::native::Lens::new(size, 1, fov)?;
             let visible = opacity > 0. && lab.outcome() == bfsdl::native_world::Outcome::Running;
+            let mp5 = lab.ballistic_mp5() && slot == 3;
             let mut extent = (0_isize, 0_isize);
-            bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
+            bfsdl::native::lab_reticle_pixels(lens, slot as u8, radius, mp5, |x, y| {
                 extent.0 = extent.0.max(x.abs());
                 extent.1 = extent.1.max(y.abs());
             });
@@ -345,7 +357,7 @@ impl Arsenal {
                 ]
                 .map(|v| v / 255.);
                 if visible {
-                    bfsdl::native::reticle_pixels(lens, slot as u8, radius, |x, y| {
+                    bfsdl::native::lab_reticle_pixels(lens, slot as u8, radius, mp5, |x, y| {
                         if opacity == 1. {
                             for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                                 quad(x + dx, y + dy, 0.159, [18. / 255., 23. / 255., 31. / 255.]);
@@ -539,7 +551,7 @@ impl Arsenal {
         paused: bool,
     ) {
         use bfsdl::native_world::Outcome;
-        use font8x8::{BASIC_FONTS, UnicodeFonts};
+        use font8x8::{UnicodeFonts, BASIC_FONTS};
         use std::fmt::Write;
         let (w, h) = (size.0 as f32, size.1 as f32);
         let text_size = (w / 480.).floor().max(1.);
@@ -614,6 +626,24 @@ impl Arsenal {
                 .count()
         );
         text(10., h - 12. - text_size * 8., hud.text());
+        if let Some(health) = lab.ballistic_health(bfsdl::native_core::EntityId(0)) {
+            let mut detail = Line::default();
+            let name = if lab.ballistic_mp5()
+                && state.weapon.weapon == bfsdl::native_core::Weapon::Rifle
+            {
+                "MP5 PROTOTIPO"
+            } else {
+                "BALISTICA"
+            };
+            let _ = write!(
+                detail,
+                "{}   OBJ 1 {}.{:02} HP",
+                name,
+                health / 100,
+                health % 100
+            );
+            text(10., h - 12. - text_size * 18., detail.text());
+        }
         if state.outcome != Outcome::Running || paused {
             let title = match state.outcome {
                 Outcome::Victory => "VICTORIA",
@@ -732,6 +762,50 @@ impl Arsenal {
         }
     }
 
+    pub(super) fn add_ballistic(
+        &mut self,
+        flights: &[bfsdl::ballistics::Flight],
+        [origin, heading, _]: [[f32; 4]; 3],
+    ) {
+        for flight in flights {
+            if flight.previous == flight.position {
+                continue;
+            }
+            let project = |point: [i32; 3]| {
+                let [x, y, z] = point.map(|v| v as f32 / 256.);
+                let x = x - origin[0];
+                let y = y - origin[1];
+                let depth = x * heading[0] + y * heading[1];
+                [
+                    (-x * heading[1] + y * heading[0]) * heading[2],
+                    (z - origin[2] - origin[3] * depth) * heading[3],
+                    depth,
+                ]
+            };
+            let ends = [project(flight.previous), project(flight.position)];
+            if ends.iter().any(|p| p[2] <= 0.14) {
+                continue;
+            }
+            for (index, side) in [(0, -1.), (1, -1.), (1, 1.), (0, -1.), (1, 1.), (0, 1.)] {
+                let [x, y, depth] = ends[index];
+                self.mesh.vertices.push([
+                    x + side * 0.012,
+                    y + side * 0.012,
+                    depth,
+                    side * 0.50,
+                    (index as f32 - 0.5) * 1.20,
+                    1.,
+                    0.67,
+                    0.28,
+                    3.75,
+                    0.86,
+                    0.,
+                    0.,
+                ]);
+            }
+        }
+    }
+
     pub(super) fn add_world(
         &mut self,
         effects: &bfsdl::combat_vfx::Effects,
@@ -846,7 +920,7 @@ impl Arsenal {
 }
 
 fn upload_enemy_atlas(gpu: &Device) -> Result<(Texture<'static>, Sampler)> {
-    use bfsdl::native::hostility::{ENEMY_ATLAS, ENEMY_MIPS, validate_enemy_materials};
+    use bfsdl::native::hostility::{validate_enemy_materials, ENEMY_ATLAS, ENEMY_MIPS};
     validate_enemy_materials()?;
     let atlas = gpu.create_texture(
         TextureCreateInfo::new()

@@ -373,8 +373,29 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     } else {
         bfsdl::movement_config::MovementConfig::load(args.movement_config.as_deref())?
     };
+    let ballistic = args
+        .ballistic_combat_lab
+        .then(|| load_ballistic_config(&args))
+        .transpose()?;
+    if ballistic.is_some()
+        && settings
+            .as_ref()
+            .is_some_and(|s| s.health.value.maximum != 100)
+    {
+        return Err("El laboratorio balistico requiere 100 HP de jugador".into());
+    }
     let new_lab = || {
-        if args.compiler_combat_lab {
+        if let Some(profile) = &ballistic {
+            if args.ballistic_compiler {
+                Lab::ballistic_compiler_lab(movement, profile.value, args.ballistic_mp5)
+            } else {
+                let mut lab = Lab::ballistic_lab(movement, profile.value, args.ballistic_mp5)?;
+                if args.ballistic_armed {
+                    lab.enable_ballistic_armed_stalker();
+                }
+                Ok(lab)
+            }
+        } else if args.compiler_combat_lab {
             Lab::compiler_lab(movement)
         } else if args.gpu_exploration {
             Lab::exploration(movement)
@@ -465,6 +486,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 args.arsenal_ascension,
                 args.combat_vfx,
                 args.combat_identity && !args.enemy_material_reference,
+                args.ballistic_combat_lab,
             )
         })
         .transpose()?;
@@ -508,6 +530,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
     let mut arsenal_slots = 0u8;
     let mut arsenal_ads = 0u8;
     let mut arsenal_lit = 0u8;
+    let mut pending_ballistic_rifle = None;
     'session: loop {
         let now = Instant::now();
         if args
@@ -650,6 +673,16 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     keycode: Some(key),
                     repeat: false,
                     ..
+                } if args.ballistic_combat_lab && matches!(key.name().as_str(), "4" | "5") => {
+                    if controls.focused && !controls.paused {
+                        pending_ballistic_rifle = Some(key.name() == "5");
+                    }
+                    false
+                }
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat: false,
+                    ..
                 } => {
                     bindings.event(&key.name(), true, &mut controls, &mut packets, true, true);
                     false
@@ -663,6 +696,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                 _ => false,
             };
             if reset {
+                pending_ballistic_rifle = None;
                 bindings.reset();
                 sway = native::WeaponMotion::default();
                 mouse.set_relative_mouse_mode(
@@ -683,6 +717,11 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                     &mut packets,
                 );
                 state.drain(&mut packets, lab.player().pitch)?;
+                if let Some(mp5) = pending_ballistic_rifle {
+                    if lab.select_ballistic_rifle(mp5) {
+                        pending_ballistic_rifle = None;
+                    }
+                }
                 let input = state.next_tick();
                 #[cfg(feature = "hitmarker-validation")]
                 let input = if let Some(check) = &validation {
@@ -886,6 +925,7 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                                     }
                                 }
                                 weapon.add_world(effects, uniforms);
+                                weapon.add_ballistic(lab.ballistic_flights(), uniforms);
                             }
                             if let Err(error) = weapon.upload(&gpu, &command) {
                                 Pending::submit(&gpu, command)?.finish()?;

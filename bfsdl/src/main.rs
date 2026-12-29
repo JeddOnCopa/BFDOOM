@@ -54,6 +54,10 @@ struct Args {
     dump_effective_config: bool,
     gpu_timing: bool,
     ballistic_study: bool,
+    ballistic_combat_lab: bool,
+    ballistic_mp5: bool,
+    ballistic_compiler: bool,
+    ballistic_armed: bool,
     ballistic_config: Option<std::path::PathBuf>,
     enemy_config: Option<PathBuf>,
     graphics_config: Option<PathBuf>,
@@ -91,7 +95,7 @@ fn options() -> Result<Option<Args>> {
         match value.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--gpu-timing] [--ballistic-study [--ballistic-config FILE]] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
+                    "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--gpu-timing] [--ballistic-study | --ballistic-combat-lab [--ballistic-mp5] [--ballistic-compiler | --ballistic-armed]] [--ballistic-config FILE] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
                 return Ok(None);
             }
@@ -115,6 +119,10 @@ fn options() -> Result<Option<Args>> {
             Some("--enemy-config") => {
                 args.enemy_config = Some(raw.next().ok_or("--enemy-config requires a file")?.into())
             }
+            Some("--ballistic-combat-lab") => args.ballistic_combat_lab = true,
+            Some("--ballistic-armed") => args.ballistic_armed = true,
+            Some("--ballistic-compiler") => args.ballistic_compiler = true,
+            Some("--ballistic-mp5") => args.ballistic_mp5 = true,
             Some("--ballistic-study") => args.ballistic_study = true,
             Some("--ballistic-config") => {
                 args.ballistic_config = Some(
@@ -246,8 +254,28 @@ fn options() -> Result<Option<Args>> {
             _ => return Err("expected one Brainfuck artifact".into()),
         }
     }
-    if args.ballistic_config.is_some() && !args.ballistic_study {
-        return Err("--ballistic-config requires --ballistic-study".into());
+    if args.ballistic_config.is_some() && !args.ballistic_study && !args.ballistic_combat_lab {
+        return Err("--ballistic-config requires a ballistic study or lab".into());
+    }
+    if (args.ballistic_mp5 || args.ballistic_compiler || args.ballistic_armed)
+        && !args.ballistic_combat_lab
+    {
+        return Err("ballistic variants require --ballistic-combat-lab".into());
+    }
+    if args.ballistic_combat_lab {
+        if (args.ballistic_armed && args.ballistic_compiler)
+            || args.ballistic_study
+            || args.compiler_combat_lab
+            || args.gpu_exploration
+            || args.enemy_material_study
+            || args.compiler_visual_study
+            || args.arsenal_ascension
+        {
+            return Err("--ballistic-combat-lab requires a dedicated session".into());
+        }
+        args.native = true;
+        args.native_core_preview = true;
+        args.combat_identity = true;
     }
     if args.ballistic_study && args.source.is_some() {
         return Err("--ballistic-study uses an embedded synthetic target track".into());
@@ -1441,20 +1469,26 @@ fn launcher() -> Result<()> {
     }
 }
 
+fn load_ballistic_config(
+    args: &Args,
+) -> Result<bfsdl::settings::Loaded<bfsdl::ballistic_config::Config>> {
+    let directory = std::env::current_exe()?.with_file_name("config");
+    Ok(bfsdl::settings::load(
+        &directory,
+        args.ballistic_config.as_deref(),
+        "ballistics.toml",
+        include_str!("../../config/ballistics.toml"),
+        bfsdl::ballistic_config::Config::parse,
+    )?)
+}
+
 pub(crate) fn main() -> Result<()> {
     if std::env::args_os().len() == 1 {
         return launcher();
     }
     if let Some(args) = options()? {
         if args.ballistic_study {
-            let directory = std::env::current_exe()?.with_file_name("config");
-            let loaded = bfsdl::settings::load(
-                &directory,
-                args.ballistic_config.as_deref(),
-                "ballistics.toml",
-                include_str!("../../config/ballistics.toml"),
-                bfsdl::ballistic_config::Config::parse,
-            )?;
+            let loaded = load_ballistic_config(&args)?;
             println!("{}", bfsdl::settings::diagnostic("ballistics", &loaded));
             if !args.dump_effective_config {
                 for distance in [512, 1024, 4096] {
@@ -1468,6 +1502,20 @@ pub(crate) fn main() -> Result<()> {
                     }
                 }
             }
+        } else if args.ballistic_combat_lab && args.dump_effective_config {
+            let profile = load_ballistic_config(&args)?;
+            println!("schema_version = 2\nmode = \"ballistic_combat_lab\"");
+            let origin = profile
+                .source
+                .as_ref()
+                .map(|path| path.to_string_lossy())
+                .unwrap_or_else(|| "embedded:ballistics.toml".into());
+            println!("source = {origin:?}");
+            println!("profile = {:?}", format!("{:?}", profile.value));
+            println!(
+                "mp5 = {}\narmed = {}\ncompiler = {}",
+                args.ballistic_mp5, args.ballistic_armed, args.ballistic_compiler
+            );
         } else if args.dump_effective_config {
             native_preview::dump_effective_config(&args)?;
         } else if args.native_core_preview {

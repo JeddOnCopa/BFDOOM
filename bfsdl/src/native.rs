@@ -1157,6 +1157,26 @@ fn gunplay_reticle(rgb: &mut [u8], lens: Lens, slot: u8, radius: f64, opacity: f
     reticle_pixels(lens, slot, radius, pixel);
 }
 
+pub fn lab_reticle_pixels(
+    lens: Lens,
+    slot: u8,
+    radius: f64,
+    mp5: bool,
+    mut pixel: impl FnMut(isize, isize),
+) {
+    if !mp5 {
+        return reticle_pixels(lens, slot, radius, pixel);
+    }
+    let scale = (lens.size.0 / 320).max(1) as isize;
+    let gap = ((lens.focal * radius / 256.).round() as isize).max(scale * 2);
+    pixel(0, 0);
+    for offset in 0..2 * scale {
+        for (x, y) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            pixel(x * (gap + offset), y * (gap + offset));
+        }
+    }
+}
+
 pub fn reticle_pixels(lens: Lens, slot: u8, radius: f64, mut pixel: impl FnMut(isize, isize)) {
     let width = lens.size.0;
     let scale = (width / 320).max(1) as isize;

@@ -109,6 +109,11 @@ float4 PSMain(Varying p) : SV_Target0 {
         float threshold = float((pixel.x % 2u) + 2u * (pixel.y % 2u)) * 0.25;
         clip(p.uv.x - threshold - 0.01);
         rgb = p.material.rgb;
+    } else if (p.material.w > 8.5) {
+        float3 n = normalize(p.normal);
+        float lighting = 0.57 + 0.43 * saturate(dot(n, normalize(float3(-0.45,-0.8,-0.40))));
+        rgb = saturate(p.material.rgb * lighting + p.uv.x * float3(.24,.135,.052)
+                       + p.uv.y * float3(.015,.065,.066));
     } else {
         float layer = 1.0 + 2.0 * (round(p.material.w) - 5.0);
         float4 base = atlas.Sample(surfaceSampler, float3(p.uv, layer));

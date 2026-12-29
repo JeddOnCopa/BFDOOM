@@ -463,11 +463,9 @@ mod tests {
             }
         }
         assert_eq!(idle[2], pixels(2, 20, 0.0, false));
-        assert!(
-            !pixels(2, 0, 0.8, false)
-                .iter()
-                .any(|(_, _, rgb)| *rgb == [255, 247, 192])
-        );
+        assert!(!pixels(2, 0, 0.8, false)
+            .iter()
+            .any(|(_, _, rgb)| *rgb == [255, 247, 192]));
     }
     #[test]
     fn projected_grip_and_muzzle_converge_on_ads_center() {
@@ -1339,6 +1337,35 @@ pub mod volume {
             shot_light: f32,
             flash: f32,
         ) -> Result<(), &'static str> {
+            self.prepare_ascension_with_mp5(
+                pose,
+                tick,
+                moving,
+                height,
+                slide_ticks,
+                contact_light,
+                shot_light,
+                flash,
+                false,
+            )
+        }
+
+        pub fn mp5_vertex_count() -> Result<usize, &'static str> {
+            Ok(mp5_model()?.len())
+        }
+
+        pub fn prepare_ascension_with_mp5(
+            &mut self,
+            pose: Pose,
+            tick: u64,
+            moving: bool,
+            height: u16,
+            slide_ticks: u8,
+            contact_light: f32,
+            shot_light: f32,
+            flash: f32,
+            mp5: bool,
+        ) -> Result<(), &'static str> {
             let slot = match pose.weapon {
                 Weapon::Pistol => 0,
                 Weapon::Shotgun => 1,
@@ -1375,32 +1402,58 @@ pub mod volume {
             for vertex in &mut self.vertices {
                 vertex[7] = shot_light;
             }
-            for &[x, y, z, u, v, nx, ny, nz] in &models[slot] {
-                let [x, y, z] = transform.apply([x, y, z]);
-                let [nx, ny, nz] = transform.direction([nx, ny, nz]);
-                self.vertices.push([
-                    x,
-                    y,
-                    z,
-                    u,
-                    v,
-                    pose.recoil,
-                    contact_light,
-                    shot_light,
-                    5. + slot as f32,
-                    nx,
-                    ny,
-                    nz,
-                ]);
+            let mp5 = mp5 && slot == 3;
+            if mp5 {
+                for &[x, y, z, nx, ny, nz, r, g, b] in mp5_model()? {
+                    let [x, y, z] = transform.apply([x, y, z]);
+                    let [nx, ny, nz] = transform.direction([nx, ny, nz]);
+                    self.vertices.push([
+                        x,
+                        y,
+                        z,
+                        shot_light,
+                        contact_light,
+                        r,
+                        g,
+                        b,
+                        9.,
+                        nx,
+                        ny,
+                        nz,
+                    ]);
+                }
+            } else {
+                for &[x, y, z, u, v, nx, ny, nz] in &models[slot] {
+                    let [x, y, z] = transform.apply([x, y, z]);
+                    let [nx, ny, nz] = transform.direction([nx, ny, nz]);
+                    self.vertices.push([
+                        x,
+                        y,
+                        z,
+                        u,
+                        v,
+                        pose.recoil,
+                        contact_light,
+                        shot_light,
+                        5. + slot as f32,
+                        nx,
+                        ny,
+                        nz,
+                    ]);
+                }
             }
             if slot != 2 && flash > 0.08 {
                 // Place the plume beyond the barrel in the same depth space
                 // as the weapon and hands. The iron sights can occlude it.
-                let muzzle = transform.apply([
-                    0.,
-                    [0.085, 0.11, 0., 0.14][slot],
-                    [2.36, 3.01, 0., 3.26][slot],
-                ]);
+                let muzzle = transform.apply(if mp5 {
+                    [0., 0.168, 2.73]
+                } else {
+                    [
+                        0.,
+                        [0.085, 0.11, 0., 0.14][slot],
+                        [2.36, 3.01, 0., 3.26][slot],
+                    ]
+                });
                 if muzzle[2] > 0.15 {
                     let size = [0.115, 0.178, 0., 0.150][slot] * flash.sqrt();
                     for [u, v] in [
@@ -1679,6 +1732,37 @@ pub mod volume {
         u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
     }
 
+    fn mp5_model() -> Result<&'static [[f32; 9]], &'static str> {
+        type Mesh = Result<Vec<[f32; 9]>, &'static str>;
+        static MESH: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
+        MESH.get_or_init(|| {
+            let data = include_bytes!("../assets/gpu/mp5-viewmodel.awm");
+            let data = data
+                .strip_prefix(b"AWM1")
+                .ok_or("invalid MP5 mesh header")?;
+            let (header, vertices) = data.split_at_checked(4).ok_or("missing MP5 vertex count")?;
+            let count = u32::from_le_bytes(header.try_into().unwrap()) as usize;
+            if count == 0 || count > 60_000 || count % 3 != 0 || vertices.len() != count * 36 {
+                return Err("invalid MP5 mesh size");
+            }
+            vertices
+                .chunks_exact(36)
+                .map(|bytes| {
+                    let vertex: [f32; 9] = std::array::from_fn(|i| read_f32(bytes, i * 4));
+                    if vertex.into_iter().all(f32::is_finite)
+                        && vertex[6..].iter().all(|v| (0.0..=1.0).contains(v))
+                    {
+                        Ok(vertex)
+                    } else {
+                        Err("invalid MP5 vertex")
+                    }
+                })
+                .collect()
+        })
+        .as_deref()
+        .map_err(|err| *err)
+    }
+
     fn ascension_models() -> Result<&'static [Vec<[f32; 8]>; 4], &'static str> {
         static MODELS: std::sync::OnceLock<Result<[Vec<[f32; 8]>; 4], &'static str>> =
             std::sync::OnceLock::new();
@@ -1819,6 +1903,28 @@ pub mod volume {
         }
 
         #[test]
+        fn mp5_uses_its_original_mesh_and_retains_legacy_rifle_geometry() {
+            let pose = pose(Weapon::Rifle);
+            let mut stream = GpuViewmodel::default();
+            stream
+                .prepare_ascension(pose, 1, false, 0, 0, 0., 0., 0.)
+                .unwrap();
+            let rifle = stream.vertices.clone();
+            stream
+                .prepare_ascension_with_mp5(pose, 1, false, 0, 0, 0., 0., 0., true)
+                .unwrap();
+            assert_ne!(stream.vertices, rifle);
+            assert_eq!(
+                stream.vertices.iter().filter(|v| v[8] == 9.).count(),
+                GpuViewmodel::mp5_vertex_count().unwrap()
+            );
+            stream
+                .prepare_ascension(pose, 1, false, 0, 0, 0., 0., 0.)
+                .unwrap();
+            assert_eq!(stream.vertices, rifle);
+        }
+
+        #[test]
         fn ascension_loads_four_distinct_meshes_and_shared_corrected_hands() {
             assert!(parse_ascension(b"AWA1").is_err());
             let mut stream = GpuViewmodel::default();
@@ -1840,12 +1946,10 @@ pub mod volume {
                     .unwrap();
                 assert!(stream.vertices.iter().any(|v| v[8] == 0.));
                 assert!(stream.vertices.iter().any(|v| v[8] == 5. + slot as f32));
-                assert!(
-                    stream
-                        .vertices
-                        .iter()
-                        .all(|v| v.iter().all(|x| x.is_finite()))
-                );
+                assert!(stream
+                    .vertices
+                    .iter()
+                    .all(|v| v.iter().all(|x| x.is_finite())));
                 assert!(counts.insert(stream.vertices.len()));
                 let baseline = stream.vertices.clone();
                 stream
