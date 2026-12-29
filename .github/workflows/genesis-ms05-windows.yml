@@ -4,10 +4,11 @@ on:
     branches: [validation/arithmetic-warfare-performance-stability]
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 38
     env:
       AW_PACKAGE_MS05: "1"
       RUSTFLAGS: -C target-feature=+crt-static
@@ -28,14 +29,9 @@ jobs:
           export CMAKE_TOOLCHAIN_FILE="$(cygpath -m "$RUNNER_TEMP/gpu-crt.cmake")"
           cargo +stable build --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare --message-format=json-render-diagnostics > gpu-build.jsonl
           python -c 'import json, shutil; from pathlib import Path; rows=map(json.loads, Path("gpu-build.jsonl").read_text(encoding="utf-8").splitlines()); source=next(row["executable"] for row in rows if row.get("executable") and row["target"]["name"] == "ArithmeticWarfare"); shutil.copy2(source, "build/ArithmeticWarfare.exe")'
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare hitmarker_tests
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib gunplay_reticle_tests
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib regen_health
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib combat_feedback
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib enemy_rig
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ms01_assets
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ceiling
-          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib compiler
+          SDL_VIDEODRIVER=dummy cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --bin ArithmeticWarfare precision_sdl_input_and_menu_evidence -- --ignored
           build/ArithmeticWarfare.exe --compiler-combat-lab --resolution 960x540 --fps 60 --dump-effective-config > compiler-effective.toml
           python -c 'import tomllib; p=tomllib.load(open("compiler-effective.toml","rb")); assert p["profile"]=="compiler_combat_lab" and p["ceiling_percent"]==150'
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
@@ -61,3 +57,23 @@ jobs:
           name: ArithmeticWarfare-Genesis-Performance-Stability-Ascension-Preview-Windows-x64
           path: dist/*
           if-no-files-found: error
+      - name: Retrieve pinned MS-04 baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: ArithmeticWarfare-Genesis-THE-COMPILER-Resurrection-Preview-Windows-x64
+          run-id: 52539579979
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Compare same-runner GPU pacing and exercise real-time endurance
+        shell: pwsh
+        run: python tools/gpu/measure_ms05.py baseline dist 900
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: MS05-Performance-Diagnostics
+          path: |
+            dist/*-rss.csv
+            dist/*-ms05.log
+            dist/a-*.log
+            dist/ms05-runner-results.json
+          if-no-files-found: ignore
