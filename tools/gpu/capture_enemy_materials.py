@@ -21,9 +21,9 @@ def main():
     user.PostMessageW.restype = ctypes.c_int
     expected = "Arithmetic Warfare — GPU environment preview"
     cases = [
-        ("color-por-cara", ["--enemy-material-reference"],100),
-        ("atlas", [],100),
-        ("compiler", ["--compiler-visual-study"],100),
+        ("color-por-cara", ["--enemy-material-reference"],150),
+        ("atlas", [],150),
+        ("compiler", ["--compiler-visual-study"],150),
         ("techo-a", ["--environment-config","config/environment-original.toml"],100),
         ("techo-b", ["--environment-config","config/environment-150.toml"],150),
         ("techo-a-restaurado", ["--environment-config","config/environment-original.toml"],100),

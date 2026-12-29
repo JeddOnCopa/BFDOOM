@@ -15,9 +15,11 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_bfsdl import dependency_notices, digest
 
-NAME = "ArithmeticWarfare-Genesis-Skeletal-Animation-Evolution-Windows-x64"
+NAME = "ArithmeticWarfare-Genesis-THE-COMPILER-Resurrection-Preview-Windows-x64"
 VFX = ("--combat-identity-preview", "--health-config", "config/health.toml", "--enemy-config", "config/enemies.toml")
 PROFILES = {
+    "Compiler-Combat-60FPS": ("1280x720", "60", ("--compiler-combat-lab",)),
+    "Compiler-Combat-120FPS": ("1280x720", "120", ("--compiler-combat-lab",)),
     "Full-Arsenal-60FPS": ("1280x720", "60", VFX),
     "Full-Arsenal-120FPS": ("1280x720", "120", VFX),
     "Performance": ("960x540", "60", VFX),
@@ -256,7 +258,7 @@ def main():
     verify_pe(binary, linkage)
     assets = Path("bfsdl/assets")
     data = binary.read_bytes()
-    for filename in ("founder-skin.rgb", "gpu/full-arsenal.awa", "gpu/full-arsenal-atlas.rgba",
+    for filename in ("native/compiler-court.awmap", "gpu/enemy-rigs.aws", "gpu/enemy-materials.rgba", "founder-skin.rgb", "gpu/full-arsenal.awa", "gpu/full-arsenal-atlas.rgba",
                      "gpu/full_arsenal.vert.dxbc", "gpu/full_arsenal.frag.dxbc"):
         if (assets / filename).read_bytes() not in data:
             raise ValueError(f"Embedded asset missing: {filename}")
@@ -278,6 +280,8 @@ def main():
         for path in ("movement.toml", "movement.default.toml", "graphics-low.toml", "graphics-medium.toml", "graphics-high.toml", "health.toml", "enemies.toml", "environment.toml", "environment-original.toml", "combat-identity.toml", "environment-125.toml", "environment-150.toml", "environment-175.toml"):
             shutil.copy2(Path("config") / path, stage / "config" / path)
         shutil.copy2("docs/ms02-skeletal-animation-evolution.md", stage / "MS02.md")
+        shutil.copy2("docs/ms04-compiler-resurrection.md", stage / "MS04.md")
+        shutil.copy2("docs/gameplay-configuration-reference.md", stage / "CONFIGURATION.md")
         for profile in PROFILES:
             args = " ".join(command(profile))
             (stage / f"Play-{profile}.bat").write_text(
@@ -286,7 +290,10 @@ def main():
                 f'set "RESULT=%ERRORLEVEL%"\nif exist "{profile}.log" type "{profile}.log"\n'
                 f'popd\nexit /b %RESULT%\n', encoding="ascii")
         (stage / "RUN.md").write_text(
-            "# Hostility Combat Identity\n\n"
+            "# THE COMPILER Resurrection Preview\n\n"
+            "Abre Play-Compiler-Combat-60FPS.bat para el combate nativo. "
+            "Mata al jefe y alcanza la salida para ganar. R reinicia desde pausa o resultados. "
+            "Play-Compiler-Combat-120FPS.bat usa el perfil experimental.\n\n"
             "Extrae el ZIP y ejecuta Play-Full-Arsenal-60FPS.bat. El perfil 120 FPS es experimental. "
             "Play-Performance.bat usa 960 × 540; Play-Software-Reference.bat abre la referencia industrial. "
             "Los perfiles GPU abren el combate. Play-Exploration.bat permite recorrer el laboratorio sin enemigos. Play-Low.bat, Play-Medium.bat y Play-High.bat cargan sus TOML editables. Play-Historical-No-Regen.bat restaura el perfil anterior. Play-Ceiling-150.bat abre el perfil propuesto de techo ampliado. Los estudios son visuales y no incluyen combate del jefe.\n\n"

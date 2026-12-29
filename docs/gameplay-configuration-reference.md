@@ -27,7 +27,7 @@ Valores por Sentinel, Stalker y Tank. Una unidad espacial representa 1/256 de ca
 | `search_step` | Subunidades/tick, 1–24 | 5 | Solo Sentinel. Avance hacia la posición recordada. Pruebe 6. |
 | `chase_step` | Subunidades/tick, 1–24 | 8 | Solo Sentinel. Avance con contacto visual. Pruebe 12. |
 
-La búsqueda usa la última posición conocida. No existe un radio de búsqueda independiente. Las restricciones del mapa y la separación derivada del cuerpo permanecen invariantes. THE COMPILER dispone de un perfil visual de estudio. Su combate y progresión siguen reservados a MS-04.
+La búsqueda usa la última posición conocida. No existe un radio de búsqueda independiente. Las restricciones del mapa y la separación derivada del cuerpo permanecen invariantes. THE COMPILER dispone de un perfil visual de estudio. Su combate experimental y sus parámetros se documentan en [MS-04](ms04-compiler-resurrection.md).
 
 ## Animaciones · `combat-identity.toml`
 
@@ -44,7 +44,7 @@ Las tablas `[animation.sentinel]`, `[animation.stalker]`, `[animation.tank]` y `
 | `defeat_ticks` | Ticks, 1–180 | 25 | Reproducción visual de derrota del enemigo. Pruebe 30. |
 | `loop_idle`, `loop_locomotion` | Booleanos | true | Ponga false para retener el final del clip correspondiente. |
 
-Los estados y la selección de clips y materiales siguen ligados a los recursos AWS1 aprobados. Esta versión configura la reproducción, mezcla y reacciones. Sustituir clips o materiales desde TOML queda pendiente.
+Los estados y la selección de clips y materiales siguen ligados a los recursos AWS1 aprobados. Esta versión configura la reproducción, mezcla y reacciones. MS-04 incorpora referencias a clips y materiales existentes mediante TOML.
 
 ## Salud · `health.toml`
 
@@ -73,7 +73,7 @@ Las duraciones se almacenan en milisegundos y se convierten a ticks mediante red
 | `splat_opacity`, `splat_reduced` | Factor 0–1 | 0,72 / 0,25 | Opacidad en presentación normal y reducida; pruebe 0.6 y 0.2. |
 | `reduced_strength` | Factor 0–1 | 0,63 | Atenuación cromática con efectos reducidos; pruebe 0.5. |
 
-El matiz base de la derrota sigue en el shader. Durante la recuperación se modifica el color sin crear un nuevo evento de daño. Los crosshairs y el hitmarker no forman parte de este esquema.
+El matiz base se ajusta mediante `defeat_hue_shift`; 0 conserva el violeta. Durante la recuperación se modifica el color sin crear un nuevo evento de daño. Los crosshairs y el hitmarker no forman parte de este esquema.
 
 ## Entorno · `environment.toml`
 

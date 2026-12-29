@@ -1,7 +1,7 @@
-name: GPU Skeletal Animation Evolution Windows
+name: GPU THE COMPILER Resurrection Windows
 on:
   push:
-    branches: [validation/arithmetic-warfare-skeletal-animation-evolution]
+    branches: [validation/arithmetic-warfare-compiler-resurrection]
 permissions:
   contents: read
 jobs:
@@ -34,6 +34,9 @@ jobs:
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib enemy_rig
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ms01_assets
           cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib ceiling
+          cargo +stable test --locked --release --manifest-path bfsdl/Cargo.toml --target "$target" --lib compiler
+          build/ArithmeticWarfare.exe --compiler-combat-lab --dump-effective-config > compiler-effective.toml
+          python -c 'import tomllib; p=tomllib.load(open("compiler-effective.toml","rb")); assert p["profile"]=="compiler_combat_lab" and p["ceiling_percent"]==150'
           cargo +stable metadata --locked --manifest-path bfsdl/Cargo.toml --format-version 1 --filter-platform "$target" > metadata.json
           cargo +stable tree --locked --manifest-path bfsdl/Cargo.toml --target "$target" --edges normal,build --prefix none --format '{p}' > dependencies.txt
       - name: Verify linkage and package
@@ -47,9 +50,12 @@ jobs:
           python tools/gpu/package_environment.py
       - name: Capture D3D12 materials, rig and ceiling A/B/A
         shell: pwsh
-        run: python tools/gpu/capture_enemy_materials.py build/ArithmeticWarfare.exe dist
+        run: |
+          python tools/gpu/capture_enemy_materials.py build/ArithmeticWarfare.exe dist
+          python tools/gpu/validate_compiler.py build/ArithmeticWarfare.exe dist
+          Copy-Item compiler-effective.toml dist
       - uses: actions/upload-artifact@v7
         with:
-          name: ArithmeticWarfare-Genesis-Skeletal-Animation-Evolution-Windows-x64
+          name: ArithmeticWarfare-Genesis-THE-COMPILER-Resurrection-Preview-Windows-x64
           path: dist/*
           if-no-files-found: error
