@@ -1398,11 +1398,11 @@ pub mod volume {
             transform.shift[0] += correction[0];
             transform.shift[1] += correction[1];
             self.vertices.clear();
-            hands.draw(slot, &pose, transform, &mut self.vertices);
+            let mp5 = mp5 && slot == 3;
+            hands.draw(slot, &pose, transform, mp5, &mut self.vertices);
             for vertex in &mut self.vertices {
                 vertex[7] = shot_light;
             }
-            let mp5 = mp5 && slot == 3;
             if mp5 {
                 for &[x, y, z, nx, ny, nz, r, g, b] in mp5_model()? {
                     let [x, y, z] = transform.apply([x, y, z]);
@@ -1615,6 +1615,7 @@ pub mod volume {
             slot: usize,
             pose: &Pose,
             transform: Transform,
+            mp5: bool,
             vertices: &mut Vec<[f32; 12]>,
         ) {
             let data = include_bytes!("../assets/gpu/full-arsenal-anchors.aac");
@@ -1623,7 +1624,14 @@ pub mod volume {
                     continue;
                 }
                 let offset = 4 + (slot * 2 + side) * 48;
-                let affine: [f32; 12] = std::array::from_fn(|i| read_f32(data, offset + i * 4));
+                let mut affine: [f32; 12] = std::array::from_fn(|i| read_f32(data, offset + i * 4));
+                if mp5 && side == 1 {
+                    let reach = reload_pose(pose.weapon, pose.reload).reach;
+                    // The MP5 fore-end is narrower and sits lower than Estrato's.
+                    affine[9] += 0.09 - reach * 0.04;
+                    affine[10] += 0.14 - reach * 0.30;
+                    affine[11] -= 0.15 + reach * 0.11;
+                }
                 let grip = if side == 0 {
                     0.68 + pose.ads * 0.25
                 } else {

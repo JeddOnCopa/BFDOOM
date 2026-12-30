@@ -7,14 +7,21 @@ import bpy
 from mathutils import Vector
 
 
-def material(name, rgb, metal):
+def material(name, rgb, metal, roughness):
     surface = bpy.data.materials.new(name)
     surface.diffuse_color = (*rgb, 1)
     surface.use_nodes = True
     shader = surface.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = (*rgb, 1)
     shader.inputs["Metallic"].default_value = metal
-    shader.inputs["Roughness"].default_value = .46
+    shader.inputs["Roughness"].default_value = roughness
+    grain = surface.node_tree.nodes.new("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 145
+    bump = surface.node_tree.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = .13
+    bump.inputs["Distance"].default_value = .007
+    surface.node_tree.links.new(grain.outputs["Fac"], bump.inputs["Height"])
+    surface.node_tree.links.new(bump.outputs["Normal"], shader.inputs["Normal"])
     return surface
 
 
@@ -70,24 +77,30 @@ def camera(name, point, focus, lens):
 def main(destination):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     destination.mkdir(parents=True, exist_ok=True)
-    dark = material("Grafito oscuro", (.07, .095, .11), .70)
-    blue = material("Compuesto gris azulado", (.20, .26, .28), .12)
-    amber = material("Esmalte cobre", (.49, .24, .10), .20)
+    dark = material("Acero pavonado", (.058, .073, .08), .78, .31)
+    blue = material("Polimero gris azulado", (.12, .16, .17), .05, .59)
+    amber = material("Esmalte cobre", (.37, .17, .07), .17, .42)
+    worn = material("Acero expuesto", (.23, .26, .27), .88, .33)
     shell("Carcasa superior facetada", [(-.64,.12),(-.53,.27),(.52,.27),(.68,.16),(.58,.06),(-.56,.06)], .13, dark)
     shell("Cubierta frontal", [(.26,.12),(.68,.13),(.66,-.08),(.45,-.17),(.15,-.12)], .15, blue)
     shell("Agarre posterior", [(-.43,.08),(-.20,.06),(-.32,-.41),(-.53,-.37)], .078, dark)
     shell("Cargador visual curvo", [(0,.03),(.19,.03),(.22,-.18),(.34,-.43),(.17,-.47),(.03,-.22)], .073, blue)
     shell("Apoyo angular", [(-.58,.22),(-.71,.22),(-1.06,.06),(-1.12,-.22),(-1.02,-.28),(-.92,-.02)], .057, dark)
     block("Terminacion frontal estilizada", (0,.72,.145), (.15,.20,.15), dark)
-    block("Mira frontal", (0,.58,.30), (.036,.052,.075), dark)
+    block("Mira frontal", (0,.58,.30), (.028,.047,.075), worn)
     for side in (-1, 1):
         block("Aleta trasera", (side * .041,-.43,.31), (.025,.075,.075), dark)
+        block("Protector frontal", (side * .052,.58,.302), (.024,.069,.092), dark)
+        block("Reborde superior", (side * .127,-.07,.242), (.024,.76,.033), dark)
+        block("Arista desgastada", (side * .14,-.34,.247), (.009,.14,.015), worn)
         for i in range(4):
             block("Estria", (side*.149,.24+i*.085,-.023), (.034,.029,.135), dark)
         block("Acento esmaltado", (side*.131,-.09,.211), (.019,.28,.029), amber)
     for name, p in [
         ("Anclaje mano dominante", (0,-.32,-.15)),
-        ("Anclaje mano de apoyo", (0,.36,-.15)),
+        ("Anclaje mano de apoyo", (-.19,.32,-.12)),
+        ("Anclaje visual superior", (0,.03,.28)),
+        ("Anclaje visual frontal", (0,.60,.08)),
     ]:
         bpy.ops.object.empty_add(type="PLAIN_AXES", location=p)
         bpy.context.object.name = name
