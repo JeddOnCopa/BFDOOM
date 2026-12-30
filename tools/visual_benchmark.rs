@@ -1,27 +1,20 @@
 //! Headless native benchmark and captures from the production rasterizer.
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
 #[path = "../bfsdl/src/ballistic_config.rs"]
 mod ballistic_config;
-#[cfg(test)]
 #[path = "../bfsdl/src/ballistic_session.rs"]
 mod ballistic_session;
-#[cfg(test)]
 #[path = "../bfsdl/src/ballistics.rs"]
 mod ballistics;
 #[path = "../bfsdl/src/enemy_config.rs"]
 mod enemy_config;
-#[cfg(test)]
 #[path = "../bfsdl/src/enemy_rig.rs"]
 mod enemy_rig;
-#[cfg(test)]
 #[path = "../bfsdl/src/environment_config.rs"]
 mod environment_config;
-#[cfg(test)]
 #[path = "../bfsdl/src/identity_config.rs"]
 mod identity_config;
-#[cfg(test)]
 #[path = "../bfsdl/src/regen_health.rs"]
 mod regen_health;
 
@@ -32,7 +25,6 @@ mod bindings;
 mod bridge;
 #[path = "../bfsdl/src/combat_feedback.rs"]
 mod combat_feedback;
-#[cfg(test)]
 #[path = "../bfsdl/src/combat_vfx.rs"]
 mod combat_vfx;
 #[path = "../bfvm/src/compiler.rs"]
@@ -58,12 +50,10 @@ mod industrial;
 mod materials;
 #[path = "../bfvm/src/memory.rs"]
 mod memory;
-#[cfg(test)]
 #[path = "../bfsdl/src/movement_config.rs"]
 mod movement_config;
 #[path = "../bfsdl/src/native.rs"]
 mod native;
-#[cfg(test)]
 #[path = "../bfsdl/src/native_core.rs"]
 mod native_core;
 #[path = "../bfsdl/src/native_map.rs"]
@@ -73,7 +63,6 @@ mod native_player;
 #[cfg(test)]
 #[path = "../bfsdl/src/native_presentation.rs"]
 mod native_presentation;
-#[cfg(test)]
 #[path = "../bfsdl/src/native_world.rs"]
 mod native_world;
 #[path = "../bfsdl/src/navigation.rs"]
