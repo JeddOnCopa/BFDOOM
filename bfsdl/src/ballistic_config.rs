@@ -32,7 +32,7 @@ pub struct Config {
     pub estrato: Profile,
     pub mp5: Profile,
     pub compiler_health: u32,
-    pub compiler_stride: u16,
+    pub compiler_stalker_speed_percent: u16,
     pub regeneration: [Regeneration; 4],
     pub compiler_reserves: [u16; 2],
 }
@@ -93,7 +93,7 @@ impl Default for Config {
             mp5_reload_ticks: 42,
             enemy_health: [15_000, 7_500, 37_500],
             compiler_health: 800_000,
-            compiler_stride: 5,
+            compiler_stalker_speed_percent: 50,
             regeneration: [Regeneration::Never; 4],
             compiler_reserves: [360; 2],
         }
@@ -180,8 +180,8 @@ impl Config {
                     _ => (),
                 }
             }
-            if table == "compiler" && key == "chase_step" {
-                config.compiler_stride = bounded(1, 24)?;
+            if table == "compiler" && key == "stalker_speed_percent" {
+                config.compiler_stalker_speed_percent = bounded(1, 100)?;
                 return Ok(());
             }
             if key == "health_hp" {

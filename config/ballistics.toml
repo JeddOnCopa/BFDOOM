@@ -39,7 +39,7 @@ stride = 14
 
 [compiler]
 health_hp = 8000
-chase_step = 5
+stalker_speed_percent = 50
 regeneration = "never"
 estrato_reserve = 360
 mp5_reserve = 360

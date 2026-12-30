@@ -926,16 +926,38 @@ impl Lab {
                 enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
                 continue;
             }
-            if let Some(session) = self.ballistics.as_ref().filter(|_| experimental_boss) {
-                enemy.navigator.config = self.enemy_config;
-                enemy.navigator.config.chase_step = session.config.compiler_stride as i16;
-                enemy.navigator.config.search_step = session.config.compiler_stride as i16;
-                enemy.navigator.config.attack_range[0] = self.enemy_config.compiler.attack_range;
-                enemy.navigator.config.detection_range = 4096;
-            }
             let obstacle =
                 |x, y| self.map.tile(x, y).blocks_movement() || self.map.tile(x, y) == Tile::Exit;
-            let (goal, speed) = if enemy.family == Family::Sentry || experimental_boss {
+            let (goal, speed) = if let Some(session) =
+                self.ballistics.as_ref().filter(|_| experimental_boss)
+            {
+                enemy.navigator.config.search_ticks = self.enemy_config.search_ticks;
+                let can_see = visible(&self.map, enemy.body.center, player.center);
+                let goal = enemy.navigator.pursuit(
+                    enemy.body.center,
+                    player.center,
+                    can_see,
+                    &|x, y| !obstacle(x, y),
+                );
+                let stalker_step =
+                    self.enemy_config.patrol_step[crate::enemy_config::Config::slot(Family::Stalker)];
+                let speed = enemy.navigator.relative_stride(
+                    stalker_step,
+                    session.config.compiler_stalker_speed_percent,
+                );
+                let mut goal = goal.unwrap_or(enemy.body.center);
+                let separation = player.center;
+                let reach = i32::from(self.enemy_config.compiler.attack_range);
+                let approach = (reach - 2 * i32::from(speed)).max(0);
+                if can_see
+                    && (enemy.body.center.x - separation.x).pow(2)
+                        + (enemy.body.center.y - separation.y).pow(2)
+                        <= approach.pow(2)
+                {
+                    goal = enemy.body.center;
+                }
+                (goal, speed)
+            } else if enemy.family == Family::Sentry {
                 enemy.navigator.destination(
                     enemy.body.center,
                     player.center,
@@ -953,13 +975,17 @@ impl Lab {
             };
             enemy.attack_pose = enemy.attack_pose.saturating_sub(1);
             let bound = |d: i32| d.clamp(-i32::from(speed), i32::from(speed)) as i16;
-            let dx = bound(goal.x - enemy.body.center.x);
-            let budget = if enemy.family == Family::Sentry || experimental_boss {
-                speed - dx.abs()
+            let [dx, dy] = if experimental_boss {
+                enemy.navigator.pursuit_delta(enemy.body.center, goal, speed)
             } else {
-                speed
+                let dx = bound(goal.x - enemy.body.center.x);
+                let budget = if enemy.family == Family::Sentry {
+                    speed - dx.abs()
+                } else {
+                    speed
+                };
+                [dx, bound(goal.y - enemy.body.center.y).clamp(-budget, budget)]
             };
-            let dy = bound(goal.y - enemy.body.center.y).clamp(-budget, budget);
             let before = enemy.body.center;
             enemy.body.advance_with(dx, dy, |body| {
                 body.fits(&obstacle)
@@ -974,7 +1000,7 @@ impl Lab {
                                 || !spatial::footprint_overlaps(body, actor.body)
                         })
             });
-            if before == enemy.body.center && before != goal {
+            if speed != 0 && before == enemy.body.center && before != goal {
                 enemy.navigator.blocked();
             }
         }
@@ -1955,8 +1981,8 @@ mod ballistic_game_tests {
             historical.step(TickInput::default(), |_| {});
             let now = trial.enemies[0].body.center;
             assert!(
-                (now.x - previous.x).abs() + (now.y - previous.y).abs()
-                    <= i32::from(config.compiler_stride)
+                (now.x - previous.x).abs().max((now.y - previous.y).abs())
+                    <= (i32::from(trial.enemy_config.patrol_step[1]) + 1) / 2
             );
             assert!(trial.enemies[0]
                 .body
@@ -1966,6 +1992,27 @@ mod ballistic_game_tests {
         assert!(previous.x < start.x);
         assert_eq!(historical.enemies[0].body.center, start);
         assert_eq!(trial.ballistic_health(EntityId(0)), Some(800_000));
+    }
+
+    #[test]
+    fn compiler_covers_exactly_half_the_stalker_distance_in_open_space() {
+        let mut lab =
+            Lab::ballistic_compiler_lab(Default::default(), Default::default(), false).unwrap();
+        let point = |x| Point { x: x * TILE + TILE / 2, y: 8 * TILE + TILE / 2 };
+        for stalker_step in [7, 18, 23] {
+            lab.enemy_config.patrol_step[1] = stalker_step;
+            lab.enemies[0].body.center = point(6);
+            lab.enemies[0].navigator = Navigator::default();
+            let mut stalker = lab.enemies[0].body;
+            for _ in 0..60 {
+                lab.advance_enemies(player_body(point(13)));
+                stalker.advance(stalker_step, 0, |_, _| false);
+            }
+            let boss = lab.enemies[0].body.center;
+            assert_eq!(boss.y, point(6).y);
+            assert_eq!(2 * (boss.x - point(6).x), stalker.center.x - point(6).x);
+            assert_eq!(lab.enemies[0].navigator.intent, crate::navigation::Intent::Chase);
+        }
     }
 }
 

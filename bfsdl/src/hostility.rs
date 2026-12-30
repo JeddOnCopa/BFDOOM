@@ -351,6 +351,9 @@ impl GpuActors {
             };
             let mut pose = self.tracks[slot].observe(0, slot, position, visual, now);
             pose.enhance(visual, forward);
+            if actor.family == Family::Boss && actor.visual_intent == 2 {
+                pose.facing = Some(forward);
+            }
             if !production && pose.death >= 1. {
                 continue;
             }
