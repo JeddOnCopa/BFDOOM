@@ -31,6 +31,7 @@ pub mod settings;
 pub mod identity_config;
 mod enemy_rig;
 pub mod environment_config;
+pub mod environmental_scene;
 mod navigation;
 pub mod pacing;
 mod runtime_anatomy;

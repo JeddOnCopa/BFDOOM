@@ -1,6 +1,6 @@
 # ADR · Geometría ambiental
 
-**Decisión experimental EA-00.** Usar mallas estáticas con instancias en la escena Blender y en GLB. El primer consumidor Rust admite OBJ triangulado con transformaciones horneadas y materiales remapeados al atlas industrial. Una AABB global y rangos por objeto permitan auditar el coste y preparar la siguiente etapa. La GPU reutiliza el búfer persistente, profundidad y atlas actuales. No se añade un formato binario ni dependencias de runtime.
+**Decisión experimental EA-00.** Usar mallas estáticas con instancias en la escena Blender y en GLB. El primer consumidor Rust admite OBJ triangulado con transformaciones horneadas y materiales remapeados al atlas industrial. Una AABB global y rangos por objeto permiten auditar el coste y preparar la siguiente etapa. La GPU reutiliza el búfer persistente, profundidad y atlas actuales. No se añade un formato binario ni dependencias de runtime.
 
 | Dependencia actual | Estrategia |
 | --- | --- |

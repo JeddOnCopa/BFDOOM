@@ -39,6 +39,7 @@ struct Args {
     industrial_preview: bool,
     gpu_preview: bool,
     gpu_exploration: bool,
+    environmental_preview: Option<PathBuf>,
     gpu_arsenal: bool,
     arsenal_ascension: bool,
     combat_vfx: bool,
@@ -97,6 +98,7 @@ fn options() -> Result<Option<Args>> {
                 println!(
                     "usage: ArithmeticWarfare [--bindings FILE] [--movement-config FILE] [--industrial-preview] [--gpu-preview | --gpu-exploration] [--gpu-arsenal] [--arsenal-ascension-preview] [--combat-vfx-preview] [--hostility-ascension-preview] [--combat-identity-preview] [--enemy-material-study] [--compiler-visual-study | --compiler-combat-lab] [--enemy-material-reference] [--health-config FILE] [--environment-config FILE] [--identity-config FILE] [--dump-effective-config] [--gpu-timing] [--ballistic-study | --ballistic-combat-lab [--ballistic-mp5] [--ballistic-compiler | --ballistic-armed]] [--ballistic-config FILE] [--enemy-config FILE] [--graphics-config FILE] [--anatomical-preview] [--extended-knife] [--hostility-preview] [--gunplay-preview] [--combat-intelligence-preview] [--layered-viewmodel] [--combat-input] [--hybrid | --native | --native-core-preview] [--resolution 160x100|240x150|320x200|640x360|960x540|1280x720] [--fov N] [--rays N] [--fps 30|60|120] [--sensitivity-x N] [--sensitivity-y N] [--invert-y] [--reduced-effects] [--weapon-vibration 0..1] [--no-mouse] [--mono] [--fullscreen] [--seconds N] SOURCE"
                 );
+                println!("Environmental inspection: --environmental-preview FILE.obj [--gpu-timing]");
                 return Ok(None);
             }
             Some("--movement-config") => {
@@ -111,6 +113,13 @@ fn options() -> Result<Option<Args>> {
             }
             Some("--anatomical-preview") => args.anatomical_preview = true,
             Some("--gpu-preview") => args.gpu_preview = true,
+            Some("--environmental-preview") => {
+                args.environmental_preview = Some(
+                    raw.next()
+                        .ok_or("--environmental-preview requires an OBJ path")?
+                        .into(),
+                );
+            }
             Some("--compiler-combat-lab") => args.compiler_combat_lab = true,
             Some("--compiler-visual-study") => args.compiler_visual_study = true,
             Some("--enemy-material-study") => args.enemy_material_study = true,
@@ -295,6 +304,23 @@ fn options() -> Result<Option<Args>> {
         args.native_core_preview = true;
         args.native = true;
         args.combat_identity = true;
+    }
+    if args.environmental_preview.is_some() {
+        if args.source.is_some()
+            || args.gpu_arsenal
+            || args.arsenal_ascension
+            || args.combat_vfx
+            || args.hostility_ascension
+            || args.combat_identity
+            || args.compiler_visual_study
+            || args.enemy_material_study
+            || args.ballistic_study
+        {
+            return Err("--environmental-preview requires a dedicated inspection session".into());
+        }
+        args.native = true;
+        args.native_core_preview = true;
+        args.gpu_exploration = true;
     }
     if args.size == Some((1280, 720)) && !args.native_core_preview {
         return Err("1280x720 requires --native-core-preview".into());

@@ -30,9 +30,24 @@ impl Scene {
         window: &sdl3::video::Window,
         map: &bfsdl::native_map::Map,
         combat_vfx: bool,
+        environmental: Option<&std::path::Path>,
     ) -> Result<Self> {
         let start = Instant::now();
-        let geometry = Environment::from_map(map);
+        let geometry = if let Some(path) = environmental {
+            let mesh = bfsdl::environmental_scene::StaticScene::load(path)?;
+            eprintln!(
+                "environmental_objects={} environmental_bounds={:?}",
+                mesh.objects.len(),
+                mesh.bounds
+            );
+            Environment {
+                fixed: 0..mesh.vertices.len() as u32,
+                vertices: mesh.vertices,
+                doors: Vec::new(),
+            }
+        } else {
+            Environment::from_map(map)
+        };
         let target = gpu.get_swapchain_texture_format(window);
         let encode = !matches!(
             target,
@@ -477,7 +492,13 @@ pub(super) fn run(mut args: Args) -> Result<()> {
             .with_format(TextureFormat::D16Unorm)
             .with_usage(TextureUsage::DEPTH_STENCIL_TARGET),
     )?;
-    let scene = Scene::new(&gpu, &window, lab.map(), args.combat_vfx)?;
+    let scene = Scene::new(
+        &gpu,
+        &window,
+        lab.map(),
+        args.combat_vfx,
+        args.environmental_preview.as_deref(),
+    )?;
     let mut arsenal = args
         .gpu_arsenal
         .then(|| {
@@ -869,6 +890,11 @@ pub(super) fn run(mut args: Args) -> Result<()> {
                             (state.yaw, state.pitch),
                             controls.look_fraction(),
                         );
+                    let (origin, eye, direction, pitch) = if args.environmental_preview.is_some() {
+                        ((-7., -4.), 1.65, (0.6, 0.8), 8.)
+                    } else {
+                        (origin, eye, direction, pitch)
+                    };
                     let mut uniforms = gpu_scene::camera_uniform(
                         origin,
                         eye,
