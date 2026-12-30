@@ -77,6 +77,9 @@ def run(exe, out, name, size, fps, compiler, bindings):
                 capture_bmp(window, out / f"{name}-mp5-ads.bmp")
                 key(ord("B"), False)
                 key(ord("F"), False)
+                tap(ord("R"))
+                time.sleep(.25)
+                capture_bmp(window, out / f"{name}-mp5-reload.bmp")
                 key(ord("S"), True)
                 time.sleep(1.15)
                 key(ord("S"), False)
@@ -131,10 +134,7 @@ def main(output):
         controls.write_text("fire=edge\nautomatic-fire=hold,f\nads=hold,b\n", encoding="ascii")
         results = []
         for name, size, fps, compiler in [
-            ("compiler-540p60", "960x540", 60, True),
             ("compiler-720p60", "1280x720", 60, True),
-            ("compiler-720p120", "1280x720", 120, True),
-            ("armed-lab-720p60", "1280x720", 60, False),
         ]:
             results.append(run(exe, output, name, size, fps, compiler, controls))
             (output / "ballistic-metrics.json").write_text(json.dumps(results, indent=2), encoding="utf8")

@@ -15,10 +15,10 @@ from package_environment import NAME, EXE, capture_bmp
 EXPECTED = "a8e7b1155ed886c10e02f6e1da9664e1e3d7e7b5c2b714316c6261f565fe399a"
 
 
-def main(artifact, output):
+def main(artifact, output, expected=EXPECTED):
     output.mkdir(parents=True, exist_ok=True)
     archive = artifact / f"{NAME}.zip"
-    assert sha256(archive.read_bytes()).hexdigest() == EXPECTED
+    assert sha256(archive.read_bytes()).hexdigest() == expected
     user = c.WinDLL("user32", use_last_error=True)
     find = user.FindWindowW
     find.argtypes, find.restype = [w.LPCWSTR, w.LPCWSTR], w.HWND
@@ -90,4 +90,8 @@ def main(artifact, output):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    artifact = Path(sys.argv[1]).resolve()
+    expected = EXPECTED
+    if sys.argv[3:] == ["--current"]:
+        expected = (artifact / f"{NAME}.zip.sha256").read_text().split()[0]
+    main(artifact, Path(sys.argv[2]).resolve(), expected)

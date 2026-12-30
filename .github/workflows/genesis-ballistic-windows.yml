@@ -52,6 +52,8 @@ jobs:
           Copy-Item ballistic-effective.toml,historical-hashes.txt dist
           python tools/gpu/validate_ballistic_preview.py dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/gpu/validate_ballistic_armed.py dist dist/armed-evidence --current
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
