@@ -2,12 +2,39 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
+#[path = "../bfsdl/src/ballistic_config.rs"]
+mod ballistic_config;
+#[cfg(test)]
+#[path = "../bfsdl/src/ballistic_session.rs"]
+mod ballistic_session;
+#[cfg(test)]
+#[path = "../bfsdl/src/ballistics.rs"]
+mod ballistics;
+#[path = "../bfsdl/src/enemy_config.rs"]
+mod enemy_config;
+#[cfg(test)]
+#[path = "../bfsdl/src/enemy_rig.rs"]
+mod enemy_rig;
+#[cfg(test)]
+#[path = "../bfsdl/src/environment_config.rs"]
+mod environment_config;
+#[cfg(test)]
+#[path = "../bfsdl/src/identity_config.rs"]
+mod identity_config;
+#[cfg(test)]
+#[path = "../bfsdl/src/regen_health.rs"]
+mod regen_health;
+
+#[cfg(test)]
 #[path = "../bfsdl/src/bindings.rs"]
 mod bindings;
 #[path = "../bfsdl/src/bridge.rs"]
 mod bridge;
 #[path = "../bfsdl/src/combat_feedback.rs"]
 mod combat_feedback;
+#[cfg(test)]
+#[path = "../bfsdl/src/combat_vfx.rs"]
+mod combat_vfx;
 #[path = "../bfvm/src/compiler.rs"]
 mod compiler;
 #[cfg(test)]
@@ -55,6 +82,8 @@ mod navigation;
 mod optimizer;
 #[path = "../bfvm/src/parser.rs"]
 mod parser;
+#[path = "../bfsdl/src/settings.rs"]
+mod settings;
 #[path = "../bfsdl/src/spatial.rs"]
 mod spatial;
 #[path = "../bfsdl/src/spatial_protocol.rs"]

@@ -34,7 +34,9 @@ def render(root, revision, pose):
     bpy.ops.object.camera_add(location=(0, 0, 0))
     camera = bpy.context.object
     camera.rotation_euler = Vector((0, 1, 0)).to_track_quat("-Z", "Y").to_euler()
-    camera.data.lens = 46
+    camera.data.lens = 36 * 1.68 * 540 / (2 * 960)
+    camera.data.clip_start = .15
+    camera.data.clip_end = 8
     scene = bpy.context.scene
     scene.camera = camera
     scene.render.engine = "BLENDER_WORKBENCH"

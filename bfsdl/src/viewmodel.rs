@@ -1625,12 +1625,16 @@ pub mod volume {
                 }
                 let offset = 4 + (slot * 2 + side) * 48;
                 let mut affine: [f32; 12] = std::array::from_fn(|i| read_f32(data, offset + i * 4));
-                if mp5 && side == 1 {
-                    let reach = reload_pose(pose.weapon, pose.reload).reach;
-                    // The MP5 fore-end is narrower and sits lower than Estrato's.
-                    affine[9] += 0.09 - reach * 0.04;
-                    affine[10] += 0.14 - reach * 0.30;
-                    affine[11] -= 0.15 + reach * 0.11;
+                if mp5 {
+                    let shift = if side == 0 {
+                        [-0.16, 0.23, -0.13]
+                    } else {
+                        let reach = reload_pose(pose.weapon, pose.reload).reach;
+                        [0.09 - reach * 0.04, 0.14 - reach * 0.30, -0.15 - reach * 0.11]
+                    };
+                    for (position, offset) in affine[9..].iter_mut().zip(shift) {
+                        *position += offset;
+                    }
                 }
                 let grip = if side == 0 {
                     0.68 + pose.ads * 0.25
